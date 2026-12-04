@@ -12,7 +12,7 @@ if not exist "local_server\paper.jar" (
     exit /b 1
 )
 echo.
-echo   DriftAI is starting. Your browser opens http://localhost:3001 in a few seconds.
+echo   PvpBot is starting. Your browser opens http://localhost:3001 in a few seconds.
 echo   Keep this window open. Press Ctrl+C here to stop everything (training is saved first).
 echo.
 start "" /b cmd /c "%~dp0open_when_ready.bat"

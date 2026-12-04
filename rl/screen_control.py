@@ -1,4 +1,4 @@
-"""Control My Screen: turn DriftAI's actions into real keyboard / mouse input for YOUR Minecraft window.
+"""Control My Screen: turn PvpBot's actions into real keyboard / mouse input for YOUR Minecraft window.
 
 Safety first:
   * F8 is the emergency stop: every key and mouse button is released at once and control ends.
@@ -230,11 +230,11 @@ class WindowsInput:
 
 
 def make_screen_controller(settings: dict) -> ScreenController:
-    if os.name != "nt" and not os.environ.get("DRIFTAI_FAKE_SCREEN"):
+    if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
         raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). "
                           "Use Fight Bot instead.")
     if os.name != "nt":
-        backend = _NullInput()  # DRIFTAI_FAKE_SCREEN=1: dry run for testing on Linux / macOS
+        backend = _NullInput()  # MCPVP_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:
         backend = WindowsInput()
     return ScreenController(settings, backend)

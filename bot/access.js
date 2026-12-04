@@ -9,7 +9,7 @@
 
 const crypto = require('crypto');
 
-const COOKIE = 'driftai_pin';
+const COOKIE = 'pvprl_pin';
 const PER_CLIENT_FAILS = 5; // wrong PINs before one visitor is locked out for a minute
 const CLIENT_LOCK_MS = 60 * 1000;
 const GLOBAL_FAILS = 30; // wrong PINs from everyone before PIN login is frozen
@@ -130,7 +130,10 @@ class Access {
   /** Cross-site request guard for POSTs: JSON only, and the Origin (when sent) must be this site. */
   static sameOrigin(req) {
     const h = req.headers || {};
-    if (!String(h['content-type'] || '').toLowerCase().startsWith('application/json')) return false;
+    const type = String(h['content-type'] || '').toLowerCase();
+    // JSON, or a raw .zip brain upload: the custom X-Filename header forces a CORS preflight, so other sites cannot send it.
+    const upload = type.startsWith('application/octet-stream') && !!h['x-filename'];
+    if (!type.startsWith('application/json') && !upload) return false;
     if (!h.origin) return true;
     try {
       return new URL(h.origin).host.toLowerCase() === String(h.host || '').toLowerCase();

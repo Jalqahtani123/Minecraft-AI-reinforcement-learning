@@ -19,7 +19,7 @@ const BOT_NAME = /^(Red|Blue)(_\d+|\d+_\d+)$/;
 const COMMANDS = ['save', 'pause', 'resume', 'duel', 'train', 'watch', 'kit', 'team', 'status', 'quit', 'help'];
 const HELP = '!bot save [tag] | pause | resume | duel | train | watch <n> | kit <sword|axe|utility> | team <1-10> | status | skill <1-10> | arenas <n> | mannequin [stand|strafe|jump]';
 
-/** Owns the referee, the N team arenas, the dashboard and the DriftAI play session. */
+/** Owns the referee, the N team arenas, the dashboard and the PvpBot play session. */
 class Manager {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
@@ -79,8 +79,8 @@ class Manager {
   }
 
   isBotName(name) {
-    const eyes = (this.cfg.screen && this.cfg.screen.observer_name) || 'DriftEyes';
-    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || name === eyes || /^DriftAI(_\d+)?$/.test(name);
+    const eyes = (this.cfg.screen && this.cfg.screen.observer_name) || 'PvpEyes';
+    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || name === eyes || /^PvpBot(_\d+)?$/.test(name);
   }
 
   /**
@@ -231,7 +231,7 @@ class Manager {
         this.screen = new ScreenSession(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
           player: this.screenPlayer,
           external: this.external || away,
-          observerName: (this.cfg.screen && this.cfg.screen.observer_name) || 'DriftEyes',
+          observerName: (this.cfg.screen && this.cfg.screen.observer_name) || 'PvpEyes',
           onProblem: (text, level) => this.report(text, level),
         });
         this.screen.targetKey = this._targetKey();

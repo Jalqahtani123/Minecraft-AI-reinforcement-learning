@@ -9,6 +9,7 @@
 //   GET  /api/ping, /api/state, /api/rewards, /api/settings
 //   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
 //   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
+//   GET  /api/models, /api/models/download/<name>.zip     POST /api/models/upload (raw .zip, X-Filename), /api/models/select {name}
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -23,6 +24,7 @@ const { ROOT } = require('./config');
 const { validateCount, validateTeamSize } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
+const { Models, readRaw, MAX_UPLOAD_BYTES } = require('./models');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
@@ -126,6 +128,7 @@ class Viewer {
     this.v = cfg.viewer;
     this.rewardsFile = opts.rewardsFile || REWARDS_FILE;
     this.settingsFile = opts.settingsFile || SETTINGS_FILE;
+    this.models = opts.models || new Models(cfg);
     this.access = opts.access || new Access({ pin: opts.pin });
     this.share = opts.share || new Share({ port: this.v.port });
     this.share.pinHint = this.access.pin;
@@ -326,6 +329,18 @@ class Viewer {
       }
       if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
       if (p === '/api/settings') return send(res, 200, this.hardware());
+      if (p === '/api/models' || p.startsWith('/api/models/download/')) {
+        if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brain files.' });
+        try {
+          if (p === '/api/models') return send(res, 200, this.models.list());
+          const name = decodeURIComponent(p.slice('/api/models/download/'.length));
+          const file = this.models.filePath(name);
+          res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(file).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
+          return fs.createReadStream(file).pipe(res);
+        } catch (e) {
+          return send(res, e.status || 400, { error: e.message });
+        }
+      }
       return res.writeHead(404).end();
     }
     if (req.method !== 'POST' || !p.startsWith('/api/')) return res.writeHead(404).end();
@@ -342,6 +357,11 @@ class Viewer {
       return send(res, 403, { error: 'Spectator mode: you can watch, but only the host (or someone with the 4-digit Host PIN) can control the bot.' });
     }
     try {
+      if (p === '/api/models/upload') {
+        const buf = await readRaw(req, MAX_UPLOAD_BYTES);
+        const r = this.models.importZip(decodeURIComponent(String(req.headers['x-filename'] || 'imported.zip')), buf);
+        return send(res, 200, { ok: true, imported: r.name, removed: r.removed, ...this.models.list(), message: `Imported ${r.name}${r.removed.length ? ` (removed ${r.removed.join(', ')} to stay inside the disk cap)` : ''}` });
+      }
       const body = await readBody(req);
       return send(res, 200, { ok: true, ...(await this._post(p, body, req)) });
     } catch (e) {
@@ -368,6 +388,11 @@ class Viewer {
             : `Compute Hardware: ${label} saved - used when the AI brain starts`,
         };
       }
+      case '/api/models/select': {
+        const list = this.models.select(String(body.name || ''));
+        const live = m.push({ type: 'brain', source: 'dashboard' });
+        return { ...list, message: live ? `Now using ${body.name} - loaded into the running brain` : `Now using ${body.name} - loaded when the AI brain starts` };
+      }
       case '/api/watch':
         await m.watch(parseInt(body.arena, 10));
         return {};
@@ -378,7 +403,7 @@ class Viewer {
         }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
-        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} DriftAI bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
+        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
         return { message: `${label}...` };
       }
       case '/api/stop':

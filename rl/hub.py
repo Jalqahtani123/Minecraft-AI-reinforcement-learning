@@ -1,11 +1,11 @@
 """START.bat backend: one Python process that waits for the dashboard's welcome wizard.
 
     1. Start Learning Cycle  -> the 6-stage curriculum, resumed where it left off (rl.train.run_training)
-    2. Fight Bot             -> 1-10 DriftAI bots join the chosen server (rl.play.run_inference)
+    2. Fight Bot             -> 1-10 PvpBot bots join the chosen server (rl.play.run_inference)
     3. Control My Screen     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
 Starts idle: open http://localhost:3001 and click a card. Terminal commands (save, pause, duel, ...)
-work as in train.bat; Ctrl+C saves models/latest.zip if training and exits cleanly.
+work as in the terminal; Ctrl+C saves models/checkpoint_latest.zip if training and exits cleanly.
 """
 from __future__ import annotations
 

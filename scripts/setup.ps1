@@ -1,6 +1,6 @@
 # Minecraft RL PvP bot - Windows 10/11 setup. Detects the GPU and installs the matching PyTorch build:
 #   NVIDIA (nvidia-smi) -> CUDA wheels | Intel Arc / Iris -> XPU wheels | anything else -> CPU wheels.
-# Override with the DRIFTAI_TORCH environment variable: cu128, cu126, xpu or cpu.
+# Override with the MCPVP_TORCH environment variable: cu128, cu126, xpu or cpu.
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -57,7 +57,7 @@ function Get-GpuNames {
     try { return @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { return @() }
 }
 function Get-TorchFlavor {
-    if ($env:DRIFTAI_TORCH) { return $env:DRIFTAI_TORCH.ToLower() }
+    if ($env:MCPVP_TORCH) { return $env:MCPVP_TORCH.ToLower() }
     if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
         try {
             & cmd /c "nvidia-smi -L >nul 2>nul"
@@ -76,7 +76,7 @@ $TorchIndex = @{
     "cpu"   = "https://download.pytorch.org/whl/cpu"
 }
 $Flavor = Get-TorchFlavor
-if (-not $TorchIndex.ContainsKey($Flavor)) { throw "DRIFTAI_TORCH=$Flavor is not one of: $($TorchIndex.Keys -join ', ')" }
+if (-not $TorchIndex.ContainsKey($Flavor)) { throw "MCPVP_TORCH=$Flavor is not one of: $($TorchIndex.Keys -join ', ')" }
 $Gpus = (Get-GpuNames) -join ", "
 if ($Gpus) { Write-Host "Graphics found: $Gpus" }
 switch ($Flavor) {
@@ -108,4 +108,4 @@ Run "node" @("scripts/setup_local_server.js")
 Write-Host "Checking which compute hardware PyTorch can use..." -ForegroundColor Cyan
 & $py -m rl.device   # lists Auto / CPU / Intel Arc XPU / NVIDIA CUDA and what this PC would really use
 
-Write-Host "Setup complete. Next: scripts\train.bat (starts the local server for you)" -ForegroundColor Green
+Write-Host "Setup complete. Next: double-click START.bat (starts everything and opens the dashboard)" -ForegroundColor Green

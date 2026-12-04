@@ -8,7 +8,7 @@
 Every learner bot of every arena is stepped in ONE batched request per 50 ms tick and the policy
 runs on a single [total_bots, obs] tensor. Type commands while it trains (save, pause, duel, kit,
 team, watch, status, quit) or use the dashboard at http://<LAN-IP>:3001. Ctrl+C saves
-models/latest.zip and exits cleanly; a second Ctrl+C forces the exit.
+models/checkpoint_latest.zip and exits cleanly; a second Ctrl+C forces the exit.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecFrameStack
 
 from rl.bridge import BridgeError
-from rl.checkpoints import RollingCheckpoints
+from rl.checkpoints import RollingCheckpoints, load_weights
 from rl.config import ROOT, load_settings
 from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.dashboard import Dashboard
@@ -121,6 +121,18 @@ class Session:
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
 
+    def reload_brain(self) -> None:
+        path = self.ckpts.latest_path
+        try:
+            load_weights(self.model, path)
+        except Exception as exc:  # bad / incompatible file: keep training with the current brain
+            print(f"\n[brain] {exc}")
+            self.bridge.notify({"type": "notice", "level": "error", "text": f"Could not load that brain: {exc}"})
+            return
+        if self.pool is not None:
+            self.pool.refresh(self.model.policy)
+        print(f"\n[brain] loaded {path.name} into the running model")
+
     def apply_pending_device(self) -> None:
         """Compute Hardware Selector: move the model to the newly chosen device without restarting training."""
         if self.pending_device is None:
@@ -205,6 +217,9 @@ class Session:
     def handle_event(self, ev):
         """In-game `!bot` events (mode / resize) and dashboard device changes. Returns a stop reason or None."""
         kind = ev.get("type")
+        if kind == "brain":  # dashboard: "Use this brain" copied a .zip over checkpoint_latest.zip
+            self.reload_brain()
+            return None
         if kind == "device":  # applied at the end of the current rollout
             self.pending_device = (ev.get("compute_device", "auto"), ev.get("custom_device", ""))
             return None
@@ -391,7 +406,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     n = validate_arenas(request.get("arenas") or settings["parallel_arenas"])
     team = validate_team_size(request.get("team_size") or settings["team_size"])
-    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "driftai", s["max_checkpoints"], s["max_total_mb"])
+    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "checkpoint", s["max_checkpoints"], s["max_total_mb"])
     meta = ckpts.read_meta()
 
     if request["mode"] == "mannequin":

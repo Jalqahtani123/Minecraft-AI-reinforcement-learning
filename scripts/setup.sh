@@ -13,8 +13,8 @@ PY=.venv/bin/python
 $PY -m pip install --upgrade pip
 
 # Smart PyTorch installer: NVIDIA -> CUDA wheels, AMD ROCm -> ROCm wheels, Intel Arc/Iris -> XPU wheels,
-# macOS -> default wheels (Apple MPS), anything else -> CPU wheels. Override: DRIFTAI_TORCH=cu128|cu126|rocm6.4|xpu|cpu|default
-flavor="${DRIFTAI_TORCH:-}"
+# macOS -> default wheels (Apple MPS), anything else -> CPU wheels. Override: MCPVP_TORCH=cu128|cu126|rocm6.4|xpu|cpu|default
+flavor="${MCPVP_TORCH:-}"
 if [ -z "$flavor" ]; then
   if [ "$(uname -s)" = "Darwin" ]; then flavor=default
   elif command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then flavor=cu128

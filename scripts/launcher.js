@@ -12,7 +12,7 @@
 // The command (e.g. the Python trainer) runs in the foreground with inherited stdio.
 //
 // Ctrl+C: the helpers run detached (own process group, hidden window on Windows), so Ctrl+C only
-// reaches the foreground command and this launcher. The trainer saves models/latest.zip and exits
+// reaches the foreground command and this launcher. The trainer saves models/checkpoint_latest.zip and exits
 // on the 1st press (os._exit on the 2nd); the launcher then stops the bot server and sends `stop`
 // to Paper so the world is saved. A 3rd press kills everything immediately.
 
@@ -217,8 +217,8 @@ async function main() {
       process.exit(130);
     }
     if (running) {
-      // The trainer saw the same Ctrl+C: it saves latest.zip and exits; we clean up after it.
-      if (interrupts === 1) log('Ctrl+C: letting Python finish (training saves latest.zip), then stopping the servers (Ctrl+C x3 = kill all)');
+      // The trainer saw the same Ctrl+C: it saves checkpoint_latest.zip and exits; we clean up after it.
+      if (interrupts === 1) log('Ctrl+C: letting Python finish (training saves checkpoint_latest.zip), then stopping the servers (Ctrl+C x3 = kill all)');
     } else {
       state.aborting = true;
       log('Ctrl+C: stopping the servers cleanly (press again to kill them)');

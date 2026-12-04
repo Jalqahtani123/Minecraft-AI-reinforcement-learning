@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Jassem (DRIFTPVP)
+Copyright (c) 2026 MC-PvP-RL-Bot Contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -24,22 +24,22 @@ SOFTWARE.
 
 NON-AFFILIATION NOTICE
 
-DRIFTPVP-RL-Bot is an independent open-source project. It is not affiliated
+MC-PvP-RL-Bot is an independent open-source project. It is not affiliated
 with, endorsed by, sponsored by, or associated with Mojang Studios, Microsoft
-Corporation, or any third-party Minecraft server, server staff or supervisors,
-or anti-cheat developer. "Minecraft" is a trademark of Mojang Studios /
-Microsoft Corporation and is used here only to describe compatibility.
+Corporation, or any third-party Minecraft server, server staff, or anti-cheat
+developer. "Minecraft" is a trademark of Mojang Studios / Microsoft Corporation
+and is used here only to describe compatibility.
 
-USE AT YOUR OWN RISK
+USE AT YOUR OWN RISK / ZERO-LIABILITY WAIVER
 
 This software is provided for educational purposes, offline research, and
-testing on private servers where you have the owner's permission. The author
-(Jassem / DRIFTPVP) takes zero responsibility for how users deploy this
-software and is not liable for any account bans, server suspensions, IP
-blocks, or other consequences resulting from its use. Users assume 100%
-responsibility for their own actions, including compliance with the Minecraft
-EULA, the Microsoft Services Agreement, and the rules of any server they
-connect to.
+testing on private servers where you have the owner's permission. Users are
+solely responsible for their own actions and for how they use this software.
+The authors and contributors accept no liability for any account bans, server
+suspensions, IP blocks, lost progress, or any other consequence resulting from
+its use, and users assume 100% of the risk, including compliance with the
+Minecraft EULA, the Microsoft Services Agreement, and the rules of any server
+they connect to.
 
 -------------------------------------------------------------------------------
 

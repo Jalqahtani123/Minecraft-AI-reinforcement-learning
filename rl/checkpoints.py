@@ -1,10 +1,10 @@
 """Checkpoint store with a hard cap: at most `max_checkpoints` (2) zips and `max_total_mb` (10 MB).
 
-`models/latest.zip` is overwritten by autosaves and by the clean Ctrl+C / `quit` shutdown.
-`save <tag>` writes `models/driftai_<tag>.zip`; the oldest extra file is deleted whenever the cap
-would be exceeded (latest.zip is never pruned). `models/meta.json` (stage + Elo) is a few bytes.
+`models/checkpoint_latest.zip` is overwritten by autosaves and by the clean Ctrl+C / `quit` shutdown.
+`save <tag>` writes `models/checkpoint_<tag>.zip`; the oldest extra file is deleted whenever the cap
+would be exceeded (checkpoint_latest.zip is never pruned). `models/meta.json` (stage + Elo) is a few bytes.
 
-`models/starter_pro.zip` is the small warm-up brain shipped with the project (rl/starter.py, < 2 MB,
+`models/checkpoint_starter.zip` is the small warm-up brain shipped with the project (rl/starter.py, < 2 MB,
 no optimizer state). It counts toward the same 2-file / 10 MB cap and is the first file pruned once
 you have trained checkpoints of your own; until then play and training start from it automatically.
 """
@@ -14,18 +14,18 @@ import json
 import re
 from pathlib import Path
 
-LATEST = "latest.zip"
-STARTER = "starter_pro.zip"
+LATEST = "checkpoint_latest.zip"
+STARTER = "checkpoint_starter.zip"
 _TAG = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def clean_tag(tag: str) -> str:
-    tag = _TAG.sub("-", str(tag)).strip("-")[:40]
-    return tag or "manual"
+    tag = _TAG.sub("-", str(tag)).strip("-")[:40] or "manual"
+    return tag + "-1" if tag in ("latest", "starter") else tag  # never collide with the two reserved names
 
 
 class RollingCheckpoints:
-    def __init__(self, directory, prefix="driftai", max_checkpoints=2, max_total_mb=10.0):
+    def __init__(self, directory, prefix="checkpoint", max_checkpoints=2, max_total_mb=10.0):
         self.dir = Path(directory)
         self.prefix = prefix
         self.max_checkpoints = max(1, int(max_checkpoints))
@@ -40,7 +40,7 @@ class RollingCheckpoints:
         return self.dir / LATEST
 
     def list(self):
-        """Checkpoint zips (latest.zip, driftai_*.zip, starter_pro.zip), oldest -> newest by modification time."""
+        """Checkpoint zips (checkpoint_latest.zip, checkpoint_*.zip, checkpoint_starter.zip), oldest -> newest by modification time."""
         if not self.dir.is_dir():
             return []
         items = [p for p in self.dir.iterdir()
@@ -48,7 +48,7 @@ class RollingCheckpoints:
         return sorted(items, key=lambda p: (p.stat().st_mtime, p.name))
 
     def latest(self):
-        """The checkpoint to load: latest.zip, else the newest tagged save, else the shipped starter brain."""
+        """The checkpoint to load: checkpoint_latest.zip, else the newest tagged save, else the shipped starter brain."""
         if self.latest_path.exists():
             return self.latest_path
         items = self.list()
@@ -86,7 +86,7 @@ class RollingCheckpoints:
         while extras and self.total_bytes() > self.max_total_bytes:
             extras.pop(0).unlink()
         if self.total_bytes() > self.max_total_bytes:
-            print("WARNING: latest.zip alone exceeds the disk cap (storage.max_total_mb)")
+            print("WARNING: checkpoint_latest.zip alone exceeds the disk cap (storage.max_total_mb)")
 
     # Curriculum stage + Elo (a few dozen bytes). Written by training only, read by play.
     def read_meta(self) -> dict:
@@ -98,3 +98,18 @@ class RollingCheckpoints:
     def write_meta(self, meta: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def load_weights(model, path) -> None:
+    """Swap the brain of a running SB3 model for the weights in `path` (dashboard "Use this brain").
+
+    Raises ValueError when the file was trained with another observation / action layout."""
+    from stable_baselines3 import PPO
+
+    other = PPO.load(str(path), device="cpu", print_system_info=False)
+    if other.observation_space.shape != model.observation_space.shape or other.action_space != model.action_space:
+        raise ValueError(f"{Path(path).name} was trained with a different observation / action layout")
+    try:
+        model.policy.load_state_dict(other.policy.state_dict())  # copies onto the model's current device
+    except RuntimeError as exc:
+        raise ValueError(f"{Path(path).name} has a different network size ({str(exc).splitlines()[0]})") from exc

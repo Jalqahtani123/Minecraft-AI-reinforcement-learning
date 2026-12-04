@@ -1,6 +1,6 @@
 'use strict';
 
-// 1.21.11 PvP kit presets (no mace). A fixed hotbar layout maps item actions to slots
+// 1.21.11 PvP kit presets. A fixed hotbar layout maps item actions to slots
 // deterministically inside the training arenas; on external servers the hotbar is scanned.
 
 const HOTBAR = {

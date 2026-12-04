@@ -1,6 +1,6 @@
 """Mode C: pure real-match play. STRICT INFERENCE ONLY.
 
-1-10 DriftAI bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
+1-10 PvpBot bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
 humans. The same loop also runs Control My Screen (mode "screen"): the policy's actions go to the
 real keyboard / mouse of the focused Minecraft window instead of a bot (see rl/screen_control.py; F8 stops). The trained policy picks actions for all of them in one batched call per tick
 (deterministic by default; `train` in the terminal switches to stochastic sampling, `duel` back). Nothing here trains, fills a
@@ -26,7 +26,7 @@ import torch
 from stable_baselines3 import PPO
 
 from rl.bridge import BridgeError
-from rl.checkpoints import RollingCheckpoints
+from rl.checkpoints import RollingCheckpoints, load_weights
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay
@@ -53,14 +53,14 @@ HELLO_KEYS = ("host", "port", "kit", "player", "microsoft")
 
 
 def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
-    """Drive k DriftAI bots (one team) - or your own Minecraft window in screen mode - with one batched
+    """Drive k PvpBot bots (one team) - or your own Minecraft window in screen mode - with one batched
     policy call per 50 ms tick. Writes nothing."""
     request = request or {}
     mode = "screen" if request.get("mode") == "screen" else "play"
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     s, env_cfg = settings["storage"], settings["env"]
-    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "driftai", s["max_checkpoints"], s["max_total_mb"])
-    ckpt = ckpts.latest()  # newest checkpoint: latest.zip, a tagged save, or the shipped starter_pro.zip
+    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "checkpoint", s["max_checkpoints"], s["max_total_mb"])
+    ckpt = ckpts.latest()  # newest checkpoint: checkpoint_latest.zip, a tagged save, or the shipped checkpoint_starter.zip
     if ckpt is None:
         print("No trained model found in models/. Run scripts/train first. Pausing.")
         _notice(bridge, "No trained model found in models/ - click Start Learning Cycle first.")
@@ -150,6 +150,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if ev.get("type") == "skill":
                 value = [sk.set_skill(ev.get("value", 10)) for sk in skills][0]
                 print(f"\nSkill set to {value}/10")
+            if ev.get("type") == "brain":  # dashboard "Use this brain": read-only reload of checkpoint_latest.zip
+                try:
+                    load_weights(model, ckpts.latest_path)
+                    print(f"\n[brain] loaded {ckpts.latest_path.name}")
+                except Exception as exc:
+                    _notice(bridge, f"Could not load that brain: {exc}")
             if ev.get("type") == "device":  # Compute Hardware Selector: move the policy live
                 r = select_device(ev.get("compute_device", "auto"), ev.get("custom_device", ""))
                 if r.device != device:
@@ -180,11 +186,11 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             elif cmd == "save":
                 print("\n[save] play mode is inference-only and never writes to disk")
             elif cmd == "team":
-                print("\n[team] restart play.bat to change the number of DriftAI bots")
+                print("\n[team] restart the fight to change the number of bots")
             elif cmd == "watch":
-                print("\n[watch] the dashboard follows the DriftAI bots in play mode")
+                print("\n[watch] the dashboard follows the PvpBot bots in play mode")
             elif cmd == "status":
-                print(f"\n{k} DriftAI bot(s) | {ckpt.name} | skill {skills[0].skill}/10 | deterministic={deterministic}"
+                print(f"\n{k} PvpBot bot(s) | {ckpt.name} | skill {skills[0].skill}/10 | deterministic={deterministic}"
                       f"{' | PAUSED' if paused else ''} | Elo {meta.get('elo', '--')} | 0 B collected")
             hud()
 
@@ -235,7 +241,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
 
 
 def start_bot_server(target: PlayTarget):
-    """Start the Node side: k DriftAI bots joining `target`. Returns (process, last_error_lines)."""
+    """Start the Node side: k PvpBot bots joining `target`. Returns (process, last_error_lines)."""
     node = shutil.which("node")
     if not node:
         raise SystemExit("Node.js was not found on PATH. Run scripts/setup first.")
@@ -269,11 +275,11 @@ def watch_bot_server(proc, tail, terminal=None) -> None:
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="DriftAI real-match mode (inference only, 1-10 bots)")
+    p = argparse.ArgumentParser(description="PvpBot real-match mode (inference only, 1-10 bots)")
     p.add_argument("--lan", metavar="PORT", help="Singleplayer world open to LAN: connect to 127.0.0.1:PORT")
     p.add_argument("--server", metavar="HOST:PORT", help="Multiplayer server address")
     p.add_argument("--microsoft", action="store_true", help="log in with a Microsoft account (online-mode servers)")
-    p.add_argument("--bots", metavar="N", help="DriftAI bots on one team: 1 (1v1) .. 10 (10v10); asks when omitted")
+    p.add_argument("--bots", metavar="N", help="PvpBot bots on one team: 1 (1v1) .. 10 (10v10); asks when omitted")
     return p.parse_args(argv)
 
 
@@ -299,7 +305,7 @@ def main(argv=None) -> None:
     settings = load_settings()
     device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
-    print(f"Connecting {target.bots} DriftAI bot(s) ({target.bots}v{target.bots}) to {target.label()} "
+    print(f"Connecting {target.bots} PvpBot bot(s) ({target.bots}v{target.bots}) to {target.label()} "
           "- inference only, nothing is stored.")
 
     proc, tail = start_bot_server(target)

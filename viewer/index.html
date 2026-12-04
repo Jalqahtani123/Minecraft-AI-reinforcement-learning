@@ -3,99 +3,162 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#090d16">
-  <title>DriftAI - Arena Viewer</title>
+  <title>PVP RL - Arena Viewer</title>
   <link rel="stylesheet" href="/style.css">
-  <!-- three@0.187.0 bundled in viewer/vendor/ (build/three.module.js + three.core.js + OrbitControls.js):
-       the wireframe visualizer works 100% offline, no CDN. -->
+  <!-- three@0.187.0 is bundled in viewer/vendor/: the wireframe view works 100% offline, no CDN. -->
   <script type="importmap">
-    {
-      "imports": {
-        "three": "/vendor/three.module.js",
-        "three/addons/": "/vendor/"
-      }
-    }
+    { "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/" } }
   </script>
 </head>
 <body>
-  <!-- 3D wireframe scene (behind everything) -->
-  <div id="scene"></div>
-  <div id="labels"></div>
-  <div id="flashes"></div>
+<div id="app">
 
-  <!-- top HUD -->
-  <header id="hud">
-    <div class="brand">DRIFT<span>AI</span></div>
-    <!-- big status badges -->
-    <div class="badge gpu" title="Where the neural network runs"><label>GPU</label><b id="gpu">--</b></div>
-    <div class="badge" title="Learning-cycle stage (1-6)"><label>Stage</label><b id="stage">--</b></div>
-    <div class="badge" title="Skill rating: higher = stronger"><label>Elo</label><b id="elo">--</b></div>
-    <div class="badge" title="Training speed: game steps learned per second"><label>Steps/sec</label><b id="sps">--</b></div>
-    <div class="stat"><label>Win</label><b id="win">--</b></div>
-    <div class="stat"><label>Mode</label><b id="mode">--</b></div>
-    <div class="stat"><label>Team</label><b id="team">--</b></div>
-    <div class="stat"><label>Kit</label><b id="kit">--</b></div>
-    <div id="conn" class="pill off">offline</div>
-    <div class="top-actions">
-      <!-- Compute Hardware Selector (also in the Brain & Rewards drawer) -->
-      <label class="hw-pill" data-control title="Compute Hardware: where the neural network runs. Switches live, no restart.">
-        <span>Compute</span>
-        <select id="hw-top" class="hw-select" aria-label="Compute Hardware">
-          <option value="auto">Auto (Fastest Available)</option>
-          <option value="cpu">CPU (Any PC)</option>
-          <option value="xpu">Integrated Graphics (Intel Arc / iGPU)</option>
-          <option value="cuda">NVIDIA GPU (CUDA)</option>
-          <option value="other">Other GPU (AMD / Apple / Custom)</option>
-        </select>
-      </label>
-      <span id="role" class="pill role" title="What you can do on this dashboard">--</span>
-      <button id="btn-pin" class="ghost" hidden>Enter PIN</button>
-      <button id="btn-menu" class="ghost" data-control hidden>Stop &amp; Menu</button>
-      <button id="btn-share" class="share" data-thispc hidden>Share Online</button>
+  <!-- row 1: top bar (56px) -->
+  <header id="topbar">
+    <div class="brand">PVP <span>RL</span></div>
+    <div class="pills">
+      <div class="pill" id="pill-hw" title="Hardware the AI brain runs on"><label>Hardware</label><b id="gpu">--</b></div>
+      <div class="pill"><label>Mode</label><b id="mode">--</b></div>
+      <div class="pill"><label>Elo</label><b id="elo">--</b></div>
+      <div class="pill"><label>Steps/s</label><b id="sps">--</b></div>
+      <div class="pill"><label>Win %</label><b id="win">--</b></div>
+      <div class="pill live off" id="conn">offline</div>
+    </div>
+    <div class="actions">
+      <button id="btn-learn" data-control class="primary">Start Learning</button>
+      <button id="btn-fight" data-control>Fight Bot</button>
+      <button id="btn-screen" data-thispc>Screen Control [F8]</button>
+      <button id="btn-stop" data-control hidden>Stop</button>
+      <button id="btn-pause" data-control data-cmd="pause">Pause</button>
+      <button id="btn-save" data-control data-cmd="save">Save</button>
+      <button id="btn-brains" data-control>Brains (.zip)</button>
+      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer">Rewards &amp; Hardware</button>
     </div>
   </header>
 
-  <!-- Share Online: public trycloudflare.com link -->
-  <section id="share-panel" hidden>
-    <div class="share-row">
-      <span id="share-state">Starting the public link...</span>
-      <input id="share-url" readonly placeholder="https://....trycloudflare.com">
-      <button id="btn-copy" disabled>Copy Link</button>
+  <!-- row 2: arena selector strip (40px) -->
+  <nav id="arenas" aria-label="Arena selector"></nav>
+
+  <!-- row 3: 3D view with its overlays -->
+  <main id="stage-area">
+    <div id="scene"></div>
+    <div id="labels"></div>
+    <div id="flashes"></div>
+
+    <div id="notices">
+      <div id="banner" class="banner" hidden role="alert">
+        <div><b id="banner-title"></b><p id="banner-help"></p><small id="banner-raw"></small></div>
+        <button id="banner-close" class="ghost" aria-label="Dismiss">&times;</button>
+      </div>
+      <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
-    <p class="hint">Visitors on this link can <b>watch</b> (Spectator Mode). To let a friend control the bot, tell them the
-      Host PIN <b id="share-pin">----</b>. The PIN is also printed in the black START.bat window.</p>
-  </section>
 
-  <!-- Plain-English Error Translator banner -->
-  <div id="banner" class="banner" hidden role="alert">
-    <div><b id="banner-title"></b><p id="banner-help"></p><small id="banner-raw"></small></div>
-    <button id="banner-close" class="ghost" aria-label="Dismiss">&times;</button>
-  </div>
-  <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
+    <div id="hud-left">
+      <section id="teams">
+        <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
+        <div class="team b"><h4>TEAM B</h4><div id="team-b"></div></div>
+      </section>
+      <div id="keys" aria-label="Live keystrokes">
+        <div class="row"><kbd data-key="w">W</kbd></div>
+        <div class="row"><kbd data-key="a">A</kbd><kbd data-key="s">S</kbd><kbd data-key="d">D</kbd></div>
+        <div class="row"><kbd data-key="sprint" class="wide">SPRINT</kbd><kbd data-key="jump" class="wide">JUMP</kbd></div>
+        <div class="row"><kbd data-key="lmb" class="wide">LMB</kbd><kbd data-key="rmb" class="wide">RMB</kbd></div>
+        <small id="keys-who">--</small>
+      </div>
+    </div>
 
-  <!-- Welcome wizard (shown while idle) -->
-  <section id="wizard" hidden>
-    <h2>What do you want to do?</h2>
+    <!-- collapsible right drawer (closed by default) -->
+    <aside id="drawer" class="closed" aria-label="Rewards and hardware">
+      <div class="drawer-body">
+        <h3>Compute Hardware <small>where the neural network runs; switches live, no restart</small></h3>
+        <select id="hw-select" aria-label="Compute Hardware">
+          <option value="auto">Auto (Fastest Available)</option>
+          <option value="cpu">CPU (Any PC)</option>
+          <option value="xpu">Integrated Graphics [Intel Arc XPU]</option>
+          <option value="cuda">NVIDIA GPU [CUDA]</option>
+          <option value="other">Other GPU (AMD / Apple / Custom)</option>
+        </select>
+        <input id="hw-custom" hidden maxlength="20" spellcheck="false" autocomplete="off"
+          placeholder="custom device: mps, cuda:1, xpu:0 (empty = detect)">
+        <p class="hint" id="hw-active">Active: --</p>
+        <div id="hw-status" class="status"></div>
+
+        <div data-control>
+          <h3>Team Size &amp; Kit</h3>
+          <label class="field">Team size
+            <select id="team-select" aria-label="Team size">
+              <option value="1">1v1</option><option value="2">2v2</option><option value="3">3v3</option>
+              <option value="4">4v4</option><option value="5">5v5</option><option value="6">6v6</option>
+              <option value="7">7v7</option><option value="8">8v8</option><option value="9">9v9</option>
+              <option value="10">10v10</option>
+            </select>
+          </label>
+          <div class="buttons" id="kits">
+            <button data-cmd="kit" data-arg="sword">Sword</button>
+            <button data-cmd="kit" data-arg="axe">Axe+Shield</button>
+            <button data-cmd="kit" data-arg="utility">Full Utility</button>
+          </div>
+          <div class="buttons"><button id="btn-duel" data-cmd="duel">Duel Mode</button></div>
+          <div id="cmd-status" class="status"></div>
+
+          <h3>Live Reward Sliders <small>saved to config/rewards.json, used from the next rollout</small></h3>
+          <div class="buttons" id="presets"></div>
+          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it.</p>
+          <form id="rewards" autocomplete="off"></form>
+          <div class="buttons"><button type="button" id="rewards-reset">Reset to defaults</button></div>
+          <div id="rewards-status" class="status"></div>
+        </div>
+
+        <h3>Share &amp; Access</h3>
+        <p class="hint">You are: <b id="role">--</b></p>
+        <div class="buttons">
+          <button id="btn-pin" class="ghost" hidden>Enter PIN</button>
+          <button id="btn-share" data-thispc>Share Online</button>
+        </div>
+        <div id="share-panel" hidden>
+          <p class="status" id="share-state"></p>
+          <div class="share-row"><input id="share-url" readonly placeholder="https://....trycloudflare.com"><button id="btn-copy" disabled>Copy</button></div>
+          <p class="hint">Visitors can <b>watch</b>. To let a friend control the bot, give them the Host PIN <b id="share-pin">----</b>.</p>
+        </div>
+
+        <h3>View</h3>
+        <div class="buttons cams">
+          <button data-cam="follow" class="on">Follow</button><button data-cam="side">Side</button><button data-cam="top">Top</button>
+        </div>
+        <div class="toggles">
+          <label><input type="checkbox" data-layer="cage" checked>Cage</label>
+          <label><input type="checkbox" data-layer="grid" checked>Grid</label>
+          <label><input type="checkbox" data-layer="rigs" checked>Fighters</label>
+          <label><input type="checkbox" data-layer="hitboxes">Hitboxes</label>
+          <label><input type="checkbox" data-layer="reach" checked>Reach</label>
+          <label><input type="checkbox" data-layer="rays" checked>Rays</label>
+          <label><input type="checkbox" data-layer="velocity" checked>Velocity</label>
+          <label><input type="checkbox" data-layer="labels" checked>Labels</label>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- startup chooser modal -->
+<div id="chooser" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="chooser-title">
+    <button class="modal-close ghost" data-close="chooser" aria-label="Close">&times;</button>
+    <h2 id="chooser-title">What do you want to do?</h2>
     <p class="sub" id="spectator-note" hidden>You're watching as a <b>spectator</b>. Ask the host for the 4-digit PIN to take control.</p>
     <div class="cards">
       <button class="card" id="card-train" data-card="train" data-control>
-        <span class="icon">&#9881;</span>
         <b>1. Start Learning Cycle</b>
-        <span>One click: DriftAI climbs 6 stages, from aiming at a dummy to 1v1 and team self-play, in parallel arenas. Progress saves automatically.</span>
-        <span class="go">Start learning</span>
+        <span>One click: the bot climbs 6 stages, from aiming at a dummy to team self-play. Progress saves automatically.</span>
       </button>
       <button class="card" id="card-fight" data-card="fight" data-control>
-        <span class="icon">&#9876;</span>
-        <b>2. Fight Bot (1v1 / Team Battle)</b>
-        <span>DriftAI joins a Minecraft server or your Open-to-LAN world and fights you and your friends, 1v1 up to 10v10.</span>
-        <span class="go">Set up a fight</span>
+        <b>2. Fight Bot [1v1 - 10v10]</b>
+        <span>The bot joins a Minecraft server or your Open-to-LAN world and fights you and your friends.</span>
       </button>
       <button class="card" id="card-screen" data-card="screen" data-thispc>
-        <span class="icon">&#128433;</span>
         <b>3. Control My Screen [F8 Stop]</b>
-        <span>DriftAI plays through your own Minecraft window with your keyboard and mouse. F8 stops it instantly.</span>
-        <span class="go">Show me how</span>
+        <span>The bot plays through your own Minecraft window with your keyboard and mouse. F8 stops it instantly.</span>
       </button>
     </div>
 
@@ -119,123 +182,54 @@
       <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and
         online-mode servers; 1 bot per Minecraft account)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
-      <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). Join it from Minecraft 1.21.11:
-        Multiplayer &rarr; Direct Connection &rarr; <b>127.0.0.1</b>. For a Singleplayer world: Esc &rarr; Open to LAN &rarr;
-        type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
+      <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). For a Singleplayer world:
+        Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
     </form>
 
     <form id="screen-form" class="panel" hidden autocomplete="off">
       <ol class="steps">
-        <li><b>1</b><span>Open Minecraft 1.21.11 and join the same world: Multiplayer &rarr; Direct Connection &rarr; <b>127.0.0.1</b>
-          (or the server below). Hold a sword in slot 1 (axe in slot 2, shield in your off-hand).</span></li>
+        <li><b>1</b><span>Open Minecraft 1.21.11 and join the same world. Hold a sword in slot 1 (axe in slot 2, shield in your off-hand).</span></li>
         <li><b>2</b><span>Type your Minecraft name and press <b>START SCREEN CONTROL</b>.</span></li>
-        <li><b>3</b><span>Click back into the Minecraft window within 5 seconds. DriftAI moves, aims and attacks for you.</span></li>
+        <li><b>3</b><span>Click back into the Minecraft window within 5 seconds. The bot moves, aims and attacks for you.</span></li>
       </ol>
       <label>Your Minecraft name <input name="player" placeholder="Steve" maxlength="16" spellcheck="false" required></label>
       <label>Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false"></label>
       <button type="submit" class="giant">START SCREEN CONTROL</button>
-      <p class="f8"><kbd>F8</kbd> = EMERGENCY STOP. Press it at any time: every key and mouse button is released instantly.
-        Switching away from the Minecraft window also pauses all input.</p>
+      <p class="f8"><kbd class="f8k">F8</kbd> = EMERGENCY STOP: every key and mouse button is released instantly. Switching away from
+        the Minecraft window also pauses all input.</p>
     </form>
     <div id="wizard-status" class="status"></div>
-  </section>
-
-  <!-- PIN dialog for remote visitors -->
-  <dialog id="pin-dialog">
-    <form method="dialog" id="pin-form">
-      <h3>Enter the Host PIN</h3>
-      <p>The host sees a 4-digit PIN in their START.bat window. Enter it to control the bot.</p>
-      <input id="pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code" required>
-      <div class="buttons"><button value="cancel" formnovalidate class="ghost">Cancel</button><button id="pin-ok" value="ok">Unlock</button></div>
-      <div id="pin-status" class="status"></div>
-    </form>
-  </dialog>
-
-  <nav id="arenas" aria-label="Arena selector"></nav>
-
-  <!-- live virtual keystrokes of the followed fighter (or of your own keyboard in screen control) -->
-  <div id="keys" aria-label="Live keystrokes">
-    <div class="row"><kbd data-key="w">W</kbd></div>
-    <div class="row"><kbd data-key="a">A</kbd><kbd data-key="s">S</kbd><kbd data-key="d">D</kbd></div>
-    <div class="row"><kbd data-key="sprint" class="wide">SPRINT</kbd><kbd data-key="jump" class="wide">JUMP</kbd></div>
-    <div class="row"><kbd data-key="lmb" class="wide">LMB</kbd><kbd data-key="rmb" class="wide">RMB</kbd></div>
-    <small id="keys-who">--</small>
   </div>
+</div>
 
-  <section id="teams">
-    <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
-    <div class="team b"><h4>TEAM B</h4><div id="team-b"></div></div>
-  </section>
-
-  <!-- camera presets + layer toggles -->
-  <div id="toolbar">
-    <div class="group">
-      <button data-cam="follow" class="on">Follow</button>
-      <button data-cam="side">Side</button>
-      <button data-cam="top">Top</button>
+<!-- AI brain (.zip) transfer modal -->
+<div id="brains" class="modal" hidden>
+  <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="brains-title">
+    <button class="modal-close ghost" data-close="brains" aria-label="Close">&times;</button>
+    <h2 id="brains-title">AI Brains (.zip)</h2>
+    <p class="hint" id="brains-info">Download a brain to share it, or import one from a friend.</p>
+    <ul id="brain-list"></ul>
+    <div class="panel one">
+      <label>Import a .zip brain (smaller than 15 MB)
+        <input type="file" id="brain-file" accept=".zip,application/zip">
+      </label>
+      <button id="brain-upload" class="giant small" disabled>Import brain</button>
     </div>
-    <div class="group toggles">
-      <label><input type="checkbox" data-layer="cage" checked>Cage</label>
-      <label><input type="checkbox" data-layer="grid" checked>Grid</label>
-      <label><input type="checkbox" data-layer="hitboxes" checked>Hitboxes</label>
-      <label><input type="checkbox" data-layer="heads" checked>Heads</label>
-      <label><input type="checkbox" data-layer="reach" checked>Reach</label>
-      <label><input type="checkbox" data-layer="rays" checked>Rays</label>
-      <label><input type="checkbox" data-layer="velocity" checked>Velocity</label>
-      <label><input type="checkbox" data-layer="labels" checked>Labels</label>
-    </div>
+    <div id="brains-status" class="status"></div>
   </div>
+</div>
 
-  <!-- Brain & Rewards drawer -->
-  <aside id="drawer" class="closed" data-control>
-    <button id="drawer-toggle" aria-expanded="false">Brain &amp; Rewards</button>
-    <div class="drawer-body">
-      <h3>Controls</h3>
-      <div class="buttons">
-        <button data-cmd="save">Save Checkpoint</button>
-        <button id="btn-pause" data-cmd="pause">Pause</button>
-        <button id="btn-duel" data-cmd="duel">Duel Mode</button>
-      </div>
-      <h5>Kit Preset</h5>
-      <div class="buttons" id="kits">
-        <button data-cmd="kit" data-arg="sword">Sword</button>
-        <button data-cmd="kit" data-arg="axe">Axe+Shield</button>
-        <button data-cmd="kit" data-arg="utility">Full Utility</button>
-      </div>
-      <h5>Team Size</h5>
-      <div class="buttons" id="sizes">
-        <button data-cmd="team" data-arg="1">1v1</button>
-        <button data-cmd="team" data-arg="2">2v2</button>
-        <button data-cmd="team" data-arg="3">3v3</button>
-        <button data-cmd="team" data-arg="5">5v5</button>
-      </div>
-      <div id="cmd-status" class="status"></div>
+<!-- PIN dialog for remote visitors -->
+<dialog id="pin-dialog">
+  <form method="dialog" id="pin-form">
+    <h3>Enter the Host PIN</h3>
+    <p>The host sees a 4-digit PIN in the START.bat window. Enter it to control the bot.</p>
+    <input id="pin-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="one-time-code" required>
+    <div class="buttons"><button value="cancel" formnovalidate class="ghost">Cancel</button><button id="pin-ok" value="ok">Unlock</button></div>
+    <div id="pin-status" class="status"></div>
+  </form>
+</dialog>
 
-      <h3>Compute Hardware <small>where the neural network runs - switches live, no restart</small></h3>
-      <select id="hw-select" class="hw-select" aria-label="Compute Hardware">
-          <option value="auto">Auto (Fastest Available)</option>
-          <option value="cpu">CPU (Any PC)</option>
-          <option value="xpu">Integrated Graphics (Intel Arc / iGPU)</option>
-          <option value="cuda">NVIDIA GPU (CUDA)</option>
-          <option value="other">Other GPU (AMD / Apple / Custom)</option>
-      </select>
-      <input id="hw-custom" hidden maxlength="20" spellcheck="false" autocomplete="off"
-        placeholder="custom device: mps, cuda:1, xpu:0, privateuseone:0 (empty = detect)">
-      <p class="hint" id="hw-active">Active: --</p>
-      <div id="hw-status" class="status"></div>
-
-      <h3>What the brain is rewarded for <small>saved to config/rewards.json, used from the next rollout</small></h3>
-      <h5>One-click presets</h5>
-      <div class="buttons" id="presets"></div>
-      <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Bigger = stronger.</p>
-      <form id="rewards" autocomplete="off"></form>
-      <div class="buttons">
-        <button type="button" id="rewards-reset">Reset to defaults</button>
-      </div>
-      <div id="rewards-status" class="status"></div>
-    </div>
-  </aside>
-
-  <script type="module" src="/app.js"></script>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

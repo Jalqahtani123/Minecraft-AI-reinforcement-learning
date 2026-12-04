@@ -7,7 +7,7 @@ The same commands arrive from the dashboard buttons and `!bot ...` chat (pushed 
 {"type": "command", ...}); the trainer handles all three sources identically.
 
 Ctrl+C: the first press asks for a clean shutdown - the current step finishes, every bot's keys
-are released, models/latest.zip is saved (2 checkpoints / 10 MB cap) and the local Paper server
+are released, models/checkpoint_latest.zip is saved (2 checkpoints / 10 MB cap) and the local Paper server
 is stopped by the launcher. A second press exits immediately (os._exit(1)).
 """
 from __future__ import annotations
@@ -104,7 +104,7 @@ class Terminal:
     def _on_sigint(self, signum=None, frame=None) -> None:
         self.interrupts += 1
         if self.interrupts == 1:
-            what = "saving models/latest.zip, stopping the server" if self.saves else "disconnecting the bots (nothing is saved)"
+            what = "saving models/checkpoint_latest.zip, stopping the server" if self.saves else "disconnecting the bots (nothing is saved)"
             self._print(f"[Ctrl+C] finishing this step, releasing inputs, {what}... (press Ctrl+C again to force quit)")
             self.stop_requested.set()
             self.queue.put(("quit", None, "ctrl+c"))

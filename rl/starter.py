@@ -1,12 +1,12 @@
-"""Build models/starter_pro.zip: a short headless warm-up so a first-time user never starts from a
+"""Build models/checkpoint_starter.zip: a short headless warm-up so a first-time user never starts from a
 completely random (spinning) policy.
 
     node scripts/launcher.js --local-server --bot "--arenas 4 --mode idle" -- python -m rl.starter
 
 Trains a fresh PPO model for --steps (default 2,500) environment steps against the local Paper server
-(no game window, no dashboard needed), then writes a slim copy to models/starter_pro.zip: the
+(no game window, no dashboard needed), then writes a slim copy to models/checkpoint_starter.zip: the
 policy/value weights plus a fresh (empty) optimizer state, so the file stays well under 2 MB and fits
-the 2-checkpoint / 10 MB cap next to latest.zip. Your own checkpoints are never touched: the warm-up
+the 2-checkpoint / 10 MB cap next to checkpoint_latest.zip. Your own checkpoints are never touched: the warm-up
 runs in a temporary folder.
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ def warmup_settings(settings: dict, model_dir: Path, n_steps: int) -> dict:
 
 
 def main(argv=None) -> None:
-    p = argparse.ArgumentParser(description="Build models/starter_pro.zip with a short headless warm-up")
+    p = argparse.ArgumentParser(description="Build models/checkpoint_starter.zip with a short headless warm-up")
     p.add_argument("--steps", type=int, default=2500, help="environment steps (default 2,500)")
     p.add_argument("--arenas", type=int, default=4, help="parallel 1v1 arenas (default 4)")
     p.add_argument("--n-steps", type=int, default=128, help="PPO rollout length per bot (default 128)")
@@ -65,14 +65,14 @@ def main(argv=None) -> None:
 
     device = get_device()
     torch.set_default_dtype(torch.float32)
-    tmp = Path(tempfile.mkdtemp(prefix="driftai_starter_"))
+    tmp = Path(tempfile.mkdtemp(prefix="pvprl_starter_"))
     try:
         settings = warmup_settings(load_settings(), tmp, args.n_steps)
         request = {"mode": "train", "arenas": args.arenas, "team_size": 1, "stage": args.stage,
                    "curriculum": True, "max_steps": args.steps}
         terminal = Terminal(read_stdin=False, install_sigint=True, saves=True).start()
         run(request, settings, device, train_fn=run_training, resume=False, terminal=terminal)
-        trained = tmp / "latest.zip"
+        trained = tmp / "checkpoint_latest.zip"
         if not trained.exists():
             raise SystemExit("warm-up did not produce a checkpoint")
         model = PPO.load(str(trained), device="cpu", print_system_info=False)

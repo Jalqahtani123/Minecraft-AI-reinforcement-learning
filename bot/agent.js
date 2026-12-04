@@ -37,7 +37,7 @@ const blankPending = () => ({
 
 const decay = (since, now, ms) => Math.max(0, 1 - (now - since) / ms);
 
-/** One headless mineflayer client: arena fighter, dummy, scripted opponent or a DriftAI play bot. */
+/** One headless mineflayer client: arena fighter, dummy, scripted opponent or a PvpBot play bot. */
 /** Plain text of a kick reason (a string, JSON text, or a chat component object). */
 function reasonText(reason) {
   if (reason === null || reason === undefined) return '';

@@ -86,7 +86,7 @@ const OBS_FIELDS = [
   'hp', 'self_vy', 'on_ground', 'cooldown', 'self_speed', 'sprinting', 'hurt_recent', 'fall_dist', 'self_in_web',
   // target
   't_hp', 't_on_ground', 't_hurt_recent', 't_blocking', 't_shield_cd', 't_in_web', 't_facing_me', 't_missed_recent',
-  // kit / utility (no mace)
+  // kit / utility
   'weapon_axe', 'blocking', 'shield_cd', 'has_shield', 'wind_ready', 'pearl_ready', 'web_ready', 'apple_ready',
   'heal_ready', 'buff_ready', 'bow_ready', 'draw_progress', 'busy',
   // team / arena

@@ -114,7 +114,7 @@ class Referee {
 
 /**
  * Stand-in used on external servers (singleplayer LAN world / multiplayer): there is no op'd referee,
- * so no arenas, kits or teleports. `say` is routed to a sink (a DriftAI bot's chat) when one is set.
+ * so no arenas, kits or teleports. `say` is routed to a sink (a PvpBot bot's chat) when one is set.
  */
 class NullReferee {
   constructor() {

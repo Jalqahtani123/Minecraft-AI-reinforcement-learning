@@ -11,7 +11,7 @@
     "version": null,
     "auth": "offline",
     "referee_name": "Referee",
-    "play_name": "DriftAI",
+    "play_name": "PvpBot",
     "join_stagger_ms": 250,
     "command_interval_ms": 20
   },
@@ -134,7 +134,7 @@
     "skill": 10
   },
   "screen": {
-    "observer_name": "DriftEyes",
+    "observer_name": "PvpEyes",
     "mc_sensitivity": 0.5,
     "countdown_s": 5,
     "window_title": "Minecraft"

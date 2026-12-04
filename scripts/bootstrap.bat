@@ -1,5 +1,5 @@
 @echo off
-rem First-run bootstrap shared by train.bat, train_mannequin.bat and play.bat.
+rem First-run bootstrap used by START.bat.
 rem If .venv or node_modules is missing, runs scripts\setup.ps1 once (Java, PyTorch XPU, Python and Node
 rem dependencies, local Paper server files), then returns so the caller can launch straight away.
 cd /d "%~dp0.."

@@ -2,7 +2,7 @@
 
 The dashboard's live reward editor writes the file atomically; the trainer reloads it between
 rollouts (and the env re-checks the file's mtime every few hundred ticks). Keys match
-bot/rewards.js. No mace rewards exist.
+bot/rewards.js.
 """
 from __future__ import annotations
 

@@ -9,14 +9,14 @@ const log = require('./log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NEAR_BLOCKS = 8;
 
-/** `DriftAI`, `DriftAI_2`, ... */
+/** `PvpBot`, `PvpBot_2`, ... */
 function playNames(base, n) {
   return Array.from({ length: n }, (_, k) => (k === 0 ? base : `${base}_${k + 1}`));
 }
 
 /**
- * Real-match mode: k DriftAI bots (1v1, 2v2, 3v3 or NvN) join a world with human players.
- * Targets are strictly opposing players: never another DriftAI bot and, when the server uses
+ * Real-match mode: k PvpBot bots (1v1, 2v2, 3v3 or NvN) join a world with human players.
+ * Targets are strictly opposing players: never another PvpBot bot and, when the server uses
  * scoreboard teams, never a player on the bot's own team (entity.team !== self.team).
  */
 class PlaySession {
@@ -42,7 +42,7 @@ class PlaySession {
     }
     const lead = this.agents[0].bot;
     if (this.external) {
-      // Someone else's world: play with whatever is in each hotbar. DriftAI listens for !bot commands.
+      // Someone else's world: play with whatever is in each hotbar. PvpBot listens for !bot commands.
       await sleep(1500);
       this.agents.forEach((a) => a.scanHotbar());
       this.referee.sink = (text) => {

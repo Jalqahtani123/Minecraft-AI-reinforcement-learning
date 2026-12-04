@@ -25,12 +25,12 @@ const RULES = [
   {
     test: /white.?list|not white-?listed/i,
     title: 'The bots are not on the whitelist',
-    help: 'This server only lets in whitelisted players. In the server console run: whitelist add DriftAI (and DriftAI_2, DriftAI_3, ... for bigger teams, or DriftEyes for screen control).',
+    help: 'This server only lets in whitelisted players. In the server console run: whitelist add PvpBot (and PvpBot_2, PvpBot_3, ... for bigger teams, or PvpEyes for screen control).',
   },
   {
     test: /\bbanned\b/i,
     title: 'The bot is banned on this server',
-    help: 'Ask the server owner to unban the bot (pardon DriftAI), or play on the bundled local server.',
+    help: 'Ask the server owner to unban the bot (pardon PvpBot), or play on the bundled local server.',
   },
   {
     test: /outdated (client|server)|incompatible|unsupported (protocol|version)|version mismatch|wrong version|protocol version/i,
@@ -40,7 +40,7 @@ const RULES = [
   {
     test: /already (logged|connected|online)|name.*(taken|in use)|same (name|username)|duplicate/i,
     title: 'A player with that name is already online',
-    help: 'Another DriftAI copy (or someone using the same name) is still connected. Wait 30 seconds and try again, or stop the other copy.',
+    help: 'Another PvpBot copy (or someone using the same name) is still connected. Wait 30 seconds and try again, or stop the other copy.',
   },
   {
     test: /ECONNREFUSED|connection refused/i,
@@ -69,7 +69,7 @@ const RULES = [
   },
   {
     test: /not found in this world|player .* not found/i,
-    title: "DriftAI can't see your player",
+    title: "PvpBot can't see your player",
     help: 'Join the same server with your Minecraft client and check that the name you typed matches your in-game name exactly.',
   },
   {
@@ -100,7 +100,7 @@ const RULES = [
   {
     test: /no trained model/i,
     title: 'No trained brain yet',
-    help: 'Click Start Learning Cycle first (models/starter_pro.zip is normally included; it may have been deleted).',
+    help: 'Click Start Learning Cycle first (models/checkpoint_starter.zip is normally included; it may have been deleted).',
   },
   {
     test: /could not reach the minecraft server/i,
