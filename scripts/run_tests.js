@@ -40,7 +40,7 @@ for (const f of ['config/settings.json', 'config/rewards.json', 'package.json'])
 }
 
 console.log('JavaScript syntax');
-for (const f of [...jsFiles('bot'), ...jsFiles('scripts'), ...jsFiles('tests')]) {
+for (const f of [...jsFiles('bot'), ...jsFiles('bot/public'), ...jsFiles('scripts'), ...jsFiles('tests')]) {
   step(f, () => run(process.execPath, ['--check', f]));
 }
 

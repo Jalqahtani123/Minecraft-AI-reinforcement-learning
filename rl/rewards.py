@@ -18,6 +18,12 @@ DEFAULTS = {
     "missed_swing": -0.2,
     "facing_away_per_tick": -0.1,
     "facing_away_angle_deg": 45.0,
+    # 1.21.11 PvP kit
+    "mace_smash_bonus": 4.0,
+    "shield_block": 0.5,
+    "shield_break": 2.0,
+    "golden_apple_low_hp": 2.0,
+    "golden_apple_wasted": -0.5,
 }
 
 
@@ -55,6 +61,16 @@ class RewardCalculator:
             r += v["melee_hit"]
             if ev.get("crit"):
                 r += v["critical_bonus"]
+        if ev.get("smash"):
+            r += v["mace_smash_bonus"]
+        if ev.get("shield_block"):
+            r += v["shield_block"]
+        if ev.get("shield_break"):
+            r += v["shield_break"]
+        if ev.get("apple_low_hp"):
+            r += v["golden_apple_low_hp"]
+        if ev.get("apple_wasted"):
+            r += v["golden_apple_wasted"]
         if ev.get("kill"):
             r += v["win_duel"]
         if ev.get("damage_taken", 0) > 0:

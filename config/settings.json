@@ -1,4 +1,5 @@
 {
+  "parallel_arenas": 20,
   "server": {
     "host": "192.168.100.236",
     "port": 25575,
@@ -16,8 +17,8 @@
     "viewDistance": 4,
     "default_arena": 1
   },
+  "hud": { "enabled": true, "fallback_port": 3001, "interval_ms": 200 },
   "arenas": {
-    "count": 20,
     "spacing": 500,
     "origin": { "x": 0, "y": 100, "z": 0 },
     "radius": 12,
@@ -25,16 +26,39 @@
     "build_on_start": true
   },
   "episode": { "step_ms": 100, "max_steps": 600, "reset_wait_ms": 1500, "settle_ms": 250 },
-  "combat": { "reach": 3.0, "aim_yaw_deg": 15, "aim_pitch_deg": 25, "cooldown_ticks": 12 },
+  "combat": {
+    "reach": 3.0,
+    "aim_yaw_deg": 15,
+    "aim_pitch_deg": 25,
+    "cooldown_ticks": 12,
+    "shield_disable_ms": 5000,
+    "wind_charge_cooldown_ms": 500,
+    "eat_ms": 1700,
+    "smash_fall_blocks": 1.5
+  },
   "env": {
-    "obs_dim": 11,
-    "action_dims": [3, 3, 2, 2, 2, 7, 5],
+    "obs_dim": 20,
+    "frame_stack": 4,
+    "action_dims": [3, 3, 2, 2, 2, 7, 5, 2, 6],
     "yaw_bins_deg": [-30, -12, -4, 0, 4, 12, 30],
     "pitch_bins_deg": [-10, -3, 0, 3, 10]
   },
+  "play": { "skill": 10 },
+  "curriculum": {
+    "enabled": true,
+    "stages": ["standing_dummy", "strafing_dummy", "scripted_pvp_bot", "parallel_selfplay"],
+    "promote_win_rate": 0.75,
+    "min_episodes": 100,
+    "window": 100
+  },
+  "elo": {
+    "start": 1000,
+    "k": 16,
+    "opponent_ratings": { "standing_dummy": 600, "strafing_dummy": 800, "scripted_pvp_bot": 1000 }
+  },
   "controllers": [],
   "training": {
-    "n_envs": 20,
+    "dummy_max_envs": 8,
     "n_steps": 512,
     "batch_size": 1024,
     "n_epochs": 4,
@@ -50,8 +74,8 @@
   },
   "storage": {
     "model_dir": "models",
-    "max_checkpoints": 2,
-    "max_total_mb": 10,
+    "max_checkpoints": 3,
+    "max_total_mb": 15,
     "checkpoint_every_steps": 102400
   }
 }

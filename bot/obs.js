@@ -45,12 +45,26 @@ function localVelocity(vel, yaw) {
   };
 }
 
+const NO_KIT = {
+  selfBlock: 0,
+  selfShieldCd: 0,
+  tgtBlock: 0,
+  tgtShieldCd: 0,
+  weaponSlot: 0,
+  chargeReady: 0,
+  hasApple: 0,
+  fall: 0,
+  eating: 0,
+};
+
 /**
- * 11-dim observation. Must stay identical for training and real-match play,
- * so it only uses information available about a human opponent too.
+ * 20-dim observation (one tick; Python stacks 4 of them = 200 ms of history).
+ * Identical for training and real-match play, so it only uses information that is also
+ * available about a human opponent.
  */
-function buildObs({ geo, hp, selfVy, onGround, cooldown, tvel, yaw }) {
+function buildObs({ geo, hp, selfVy, onGround, cooldown, tvel, yaw, kit }) {
   const tv = localVelocity(tvel, yaw);
+  const k = { ...NO_KIT, ...(kit || {}) };
   return [
     clamp(geo.dist / 10, 0, 3),
     Math.sin(geo.relYaw),
@@ -63,12 +77,25 @@ function buildObs({ geo, hp, selfVy, onGround, cooldown, tvel, yaw }) {
     onGround ? 1 : 0,
     clamp(cooldown, 0, 1),
     clamp(tvel.y * 3, -5, 5),
+    // 1.21.11 kit: shield / axe / mace + wind charge / golden apple
+    k.selfBlock ? 1 : 0,
+    clamp(k.selfShieldCd, 0, 1),
+    k.tgtBlock ? 1 : 0,
+    clamp(k.tgtShieldCd, 0, 1),
+    clamp(k.weaponSlot / 4, 0, 1),
+    k.chargeReady ? 1 : 0,
+    k.hasApple ? 1 : 0,
+    clamp(k.fall / 5, 0, 2),
+    k.eating ? 1 : 0,
   ].map(round4);
 }
 
 const zeroObs = (dim) => new Array(dim).fill(0);
 
-/** MultiDiscrete [fwd/back, strafe, jump, sprint, attack, yaw bin, pitch bin] -> controls. */
+/**
+ * MultiDiscrete [fwd/back, strafe, jump, sprint, attack, yaw bin, pitch bin, block, item]
+ * item: 0 none, 1 sword, 2 axe, 3 mace, 4 wind charge (thrown down), 5 golden apple.
+ */
 function decodeAction(a, env) {
   const act = Array.isArray(a) ? a : [];
   const yawBins = env.yaw_bins_deg;
@@ -85,6 +112,8 @@ function decodeAction(a, env) {
     attack: act[4] === 1,
     dyaw: (yawDeg * Math.PI) / 180,
     dpitch: (pitchDeg * Math.PI) / 180,
+    block: act[7] === 1,
+    item: act[8] | 0,
   };
 }
 

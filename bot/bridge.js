@@ -3,32 +3,29 @@
 const { WebSocketServer } = require('ws');
 const log = require('./log');
 
-/** Local WebSocket server the Python gymnasium VecEnv connects to (ws://127.0.0.1:8765). */
+/**
+ * Local WebSocket server (ws://127.0.0.1:8765).
+ *  - control connection: the Python trainer (sends hello / hud, receives pushed chat events)
+ *  - env connections: one per arena environment, carrying independent step / reset requests
+ */
 class Bridge {
-  constructor(cfg, controller) {
+  constructor(cfg, manager) {
     this.cfg = cfg;
-    this.controller = controller;
-    this.client = null;
+    this.manager = manager;
+    this.control = null;
     this.wss = null;
   }
 
   start() {
     const { host, port } = this.cfg.bridge;
-    this.wss = new WebSocketServer({ host, port, maxPayload: 256 * 1024 * 1024 });
+    this.wss = new WebSocketServer({ host, port, maxPayload: 64 * 1024 * 1024 });
     this.wss.on('connection', (ws) => {
-      if (this.client && this.client !== ws) {
-        try {
-          this.client.close();
-        } catch (_) {
-          /* ignore */
-        }
-      }
-      this.client = ws;
-      log.info('Python trainer connected');
       ws.on('message', (data) => this._onMessage(ws, data));
       ws.on('close', () => {
-        if (this.client === ws) this.client = null;
-        log.info('Python trainer disconnected');
+        if (this.control === ws) {
+          this.control = null;
+          log.info('Python trainer disconnected');
+        }
       });
       ws.on('error', (err) => log.warn('bridge socket error:', err.message));
     });
@@ -39,8 +36,11 @@ class Bridge {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
   }
 
-  sendMode(info) {
-    this._send(this.client, { type: 'mode', ...info });
+  /** Push an event (chat command) to the trainer. Returns false when none is connected. */
+  pushToControl(msg) {
+    if (!this.control || this.control.readyState !== 1) return false;
+    this._send(this.control, msg);
+    return true;
   }
 
   async _onMessage(ws, data) {
@@ -53,19 +53,31 @@ class Bridge {
     try {
       switch (msg.type) {
         case 'hello':
-          await this.controller.setMode(msg.mode, msg.variant, 'python');
+          if (this.control !== ws) {
+            this.control = ws;
+            log.info('Python trainer connected');
+          }
+          await this.manager.configure(msg);
           this._send(ws, {
             type: 'ack',
-            mode: this.controller.mode,
-            n_arenas: this.cfg.arenas.count,
+            mode: this.manager.mode,
+            n_arenas: this.manager.arenas.length,
             env: this.cfg.env,
+            skill: this.manager.skill,
           });
           break;
+        case 'hud':
+          this.manager.hud.setInfo(msg);
+          break;
         case 'reset':
-          this._send(ws, { type: 'reset_result', ...(await this.controller.resetAll()) });
+          this._send(ws, { type: 'reset_result', arena: msg.arena, ...(await this.manager.resetArena(msg.arena)) });
           break;
         case 'step':
-          this._send(ws, { type: 'step_result', ...(await this.controller.step(msg)) });
+          this._send(ws, {
+            type: 'step_result',
+            arena: msg.arena,
+            ...(await this.manager.stepArena(msg.arena, msg.red, msg.blue)),
+          });
           break;
         default:
           this._send(ws, { type: 'error', message: `unknown message type "${msg.type}"` });

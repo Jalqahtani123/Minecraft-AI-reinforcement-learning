@@ -2,6 +2,8 @@
 
 const { Agent } = require('./agent');
 const { Mannequin } = require('./mannequin');
+const { ScriptedFighter } = require('./scripted');
+const { kitCommands, restockCommands } = require('./kit');
 const { decodeAction, zeroObs } = require('./obs');
 const log = require('./log');
 
@@ -14,7 +16,12 @@ const blankEvents = () => ({
   swing: false,
   hit: false,
   crit: false,
+  smash: false,
   miss: false,
+  shield_block: false,
+  shield_break: false,
+  apple_low_hp: false,
+  apple_wasted: false,
   damage_taken: 0,
   kill: false,
   death: false,
@@ -25,7 +32,7 @@ const blankEvents = () => ({
 /** One isolated 1v1 arena: Red_NN vs Blue_NN, 500 blocks away from its neighbours. */
 class Arena {
   constructor(index, cfg, referee, hooks = {}) {
-    this.index = index;
+    this.index = index; // 1-based
     this.cfg = cfg;
     this.referee = referee;
     this.hooks = hooks;
@@ -35,7 +42,8 @@ class Arena {
     this.red = new Agent(`Red_${pad2(index)}`, cfg);
     this.blue = new Agent(`Blue_${pad2(index)}`, cfg);
     this.mannequin = new Mannequin('stand');
-    this.mode = 'selfplay';
+    this.scripted = new ScriptedFighter();
+    this.mode = 'selfplay'; // mannequin | scripted | selfplay
     this.variant = 'stand';
     this.steps = 0;
     this.started = false;
@@ -95,14 +103,16 @@ class Arena {
     this.blue.disconnect();
   }
 
+  /** Survival mode + the 1.21.11 kit (sword, axe, mace, wind charges, golden apples, shield, armor). */
   async initialize() {
     for (const agent of [this.red, this.blue]) {
       this.referee.run(`gamemode survival ${agent.username}`);
-      if (!agent.hasSword()) this.referee.run(`give ${agent.username} minecraft:iron_sword`);
+      kitCommands(agent.username).forEach((c) => this.referee.run(c));
     }
     await this.referee.idle();
     await sleep(400);
-    await Promise.all([this.red.equipSword(), this.blue.equipSword()]);
+    this.red.prepare();
+    this.blue.prepare();
   }
 
   release() {
@@ -129,7 +139,7 @@ class Arena {
     return this.started && this.needsReset && !this.resetting && this.bothUp();
   }
 
-  /** Teleport both fighters to fresh spawns, heal and feed them, clear episode state. */
+  /** Teleport both fighters to fresh spawns, heal, feed and restock them, clear episode state. */
   async reset() {
     if (this.resetting) return;
     this.resetting = true;
@@ -148,12 +158,17 @@ class Arena {
       const near = `execute positioned ${x} ${y} ${z} run effect give @a[distance=..30] minecraft:`;
       this.referee.run(`${near}instant_health 1 10 true`);
       this.referee.run(`${near}saturation 1 20 true`);
+      for (const agent of [this.red, this.blue]) {
+        restockCommands(agent.username, agent.needsRestock()).forEach((c) => this.referee.run(c));
+      }
       await this.referee.idle();
       await sleep(this.cfg.episode.settle_ms);
-      await Promise.all([this.red.equipSword(), this.blue.equipSword()]);
       this.red.resetEpisode();
       this.blue.resetEpisode();
+      this.red.prepare();
+      this.blue.prepare();
       this.mannequin.reset();
+      this.scripted.reset();
       this.steps = 0;
       this.needsReset = false;
     } catch (err) {
@@ -167,10 +182,13 @@ class Arena {
     if (!this.isReady()) return;
     const env = this.cfg.env;
     this.red.act(decodeAction(redAct, env), this.blue.entity());
+    const redEntity = this.red.entity();
     if (this.mode === 'mannequin') {
-      this.blue.act(this.mannequin.next(), this.red.entity());
+      this.blue.act(this.mannequin.next(), redEntity);
+    } else if (this.mode === 'scripted') {
+      this.blue.act(this.scripted.next(this.blue, redEntity), redEntity);
     } else {
-      this.blue.act(decodeAction(blueAct, env), this.red.entity());
+      this.blue.act(decodeAction(blueAct, env), redEntity);
     }
   }
 
@@ -200,7 +218,7 @@ class Arena {
     };
   }
 
-  /** Resolve one step: observations, hit/miss/damage/kill events, done flag. */
+  /** Resolve one step: observations, combat events, done flag. */
   collect() {
     if (!this.isReady()) return this._notReady();
     this.steps++;
@@ -210,20 +228,27 @@ class Arena {
     const er = this.red.drain();
     const eb = this.blue.drain();
 
-    const redHit = er.landed && eb.damage > 0;
-    const blueHit = eb.landed && er.damage > 0;
-
-    const build = (e, other, hit, o) => ({
-      swing: e.swing,
-      hit,
-      crit: hit && e.crit,
-      miss: e.swing && !hit,
-      damage_taken: Math.round(e.damage * 100) / 100,
-      kill: other.died,
-      death: e.died,
-      dist: o ? Math.round(o.geo.dist * 100) / 100 : 0,
-      angle_deg: o ? Math.round(o.geo.angleDeg * 10) / 10 : 180,
-    });
+    // `e` = my pending events, `o` = opponent's, `m` = my observation geometry.
+    const build = (e, o, m) => {
+      const hit = e.landed && o.damage > 0;
+      const blockedContact = e.landed && e.targetBlocking && !hit;
+      return {
+        swing: e.swing,
+        hit,
+        crit: hit && e.crit,
+        smash: hit && e.smash,
+        miss: e.swing && !hit && !blockedContact,
+        shield_break: blockedContact && e.weapon === 'axe',
+        shield_block: o.landed && o.targetBlocking && o.weapon !== 'axe' && e.damage === 0,
+        apple_low_hp: !!(e.apple && e.apple.low),
+        apple_wasted: !!(e.apple && !e.apple.low),
+        damage_taken: Math.round(e.damage * 100) / 100,
+        kill: o.died,
+        death: e.died,
+        dist: m ? Math.round(m.geo.dist * 100) / 100 : 0,
+        angle_deg: m ? Math.round(m.geo.angleDeg * 10) / 10 : 180,
+      };
+    };
 
     const killed = er.died || eb.died;
     const timeout = !killed && this.steps >= this.cfg.episode.max_steps;
@@ -232,8 +257,8 @@ class Arena {
       ready: true,
       done: killed || timeout,
       reason: killed ? 'kill' : timeout ? 'timeout' : null,
-      red: { obs: ro ? ro.obs : zeroObs(dim), events: build(er, eb, redHit, ro) },
-      blue: { obs: bo ? bo.obs : zeroObs(dim), events: build(eb, er, blueHit, bo) },
+      red: { obs: ro ? ro.obs : zeroObs(dim), events: build(er, eb, ro) },
+      blue: { obs: bo ? bo.obs : zeroObs(dim), events: build(eb, er, bo) },
     };
   }
 

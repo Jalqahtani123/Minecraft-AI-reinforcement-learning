@@ -1,16 +1,38 @@
-"""Rolling training statistics for the terminal dashboard. Dependency-free."""
+"""Rolling training statistics, win rate and Elo. Dependency-free."""
 from __future__ import annotations
 
 from collections import deque
 
 
 class TrainingStats:
-    def __init__(self, n_envs: int, return_window: int = 100, step_window: int = 200, win_window: int = 200):
+    def __init__(
+        self,
+        n_envs: int,
+        return_window: int = 100,
+        step_window: int = 200,
+        win_window: int = 100,
+        elo_start: float = 1000.0,
+        elo_k: float = 16.0,
+    ):
         self._returns: deque = deque(maxlen=return_window)
         self._running = [0.0] * n_envs
         self._swing_hit: deque = deque(maxlen=step_window)
         self._results: deque = deque(maxlen=win_window)
         self.total_env_steps = 0
+        self.elo = float(elo_start)
+        self.elo_k = float(elo_k)
+        self.opp_rating = float(elo_start)
+
+    def set_opponent_rating(self, rating: float) -> None:
+        self.opp_rating = float(rating)
+
+    def reset_results(self) -> None:
+        """Forget the rolling win window (called when the curriculum promotes)."""
+        self._results.clear()
+
+    def _update_elo(self, won: bool) -> None:
+        expected = 1.0 / (1.0 + 10 ** ((self.opp_rating - self.elo) / 400.0))
+        self.elo += self.elo_k * ((1.0 if won else 0.0) - expected)
 
     def record_vec_step(self, rewards, events_list, dones) -> None:
         swings = hits = 0
@@ -24,8 +46,14 @@ class TrainingStats:
                 kill, death = bool(ev.get("kill")), bool(ev.get("death"))
                 if kill != death:  # timeouts and trades are not decisive
                     self._results.append(1 if kill else 0)
+                    self._update_elo(kill)
         self._swing_hit.append((swings, hits))
         self.total_env_steps += len(rewards)
+
+    @property
+    def episodes(self) -> int:
+        """Decisive episodes in the current rolling window."""
+        return len(self._results)
 
     @property
     def mean_reward(self):
@@ -37,5 +65,10 @@ class TrainingStats:
         return 100.0 * sum(h for _, h in self._swing_hit) / swings if swings else None
 
     @property
+    def win_rate(self):
+        return sum(self._results) / len(self._results) if self._results else None
+
+    @property
     def win_pct(self):
-        return 100.0 * sum(self._results) / len(self._results) if self._results else None
+        wr = self.win_rate
+        return None if wr is None else 100.0 * wr

@@ -14,7 +14,7 @@ def read(rel):
 class SyntaxTests(unittest.TestCase):
     def test_all_python_compiles(self):
         files = list((ROOT / "rl").glob("*.py")) + list((ROOT / "tests").glob("*.py"))
-        self.assertGreaterEqual(len(files), 10)
+        self.assertGreaterEqual(len(files), 15)
         for f in files:
             compile(f.read_text(encoding="utf-8"), str(f), "exec")
 
@@ -24,8 +24,9 @@ class ConfigTests(unittest.TestCase):
         self.s = json.loads(read("config/settings.json"))
 
     def test_parallel_arenas_and_server(self):
-        self.assertEqual(self.s["training"]["n_envs"], 20)
-        self.assertEqual(self.s["arenas"]["count"], 20)
+        self.assertEqual(self.s["parallel_arenas"], 20)  # default; override with --arenas N
+        self.assertNotIn("n_envs", self.s["training"])
+        self.assertNotIn("count", self.s["arenas"])
         self.assertEqual(self.s["arenas"]["spacing"], 500)
         self.assertEqual(self.s["server"]["host"], "192.168.100.236")
         self.assertEqual(self.s["server"]["port"], 25575)
@@ -40,8 +41,11 @@ class ConfigTests(unittest.TestCase):
 
     def test_data_caps(self):
         self.assertEqual(self.s["training"]["n_steps"], 512)
-        self.assertEqual(self.s["storage"]["max_checkpoints"], 2)
-        self.assertLessEqual(self.s["storage"]["max_total_mb"], 10)
+        self.assertEqual(self.s["storage"]["max_checkpoints"], 3)
+        self.assertLess(self.s["storage"]["max_total_mb"], 15 + 1e-9)
+        self.assertEqual(self.s["training"]["dummy_max_envs"], 8)
+        self.assertEqual(self.s["env"]["frame_stack"], 4)
+        self.assertEqual(self.s["curriculum"]["promote_win_rate"], 0.75)
 
 
 class RequirementTests(unittest.TestCase):
@@ -81,14 +85,47 @@ class DeviceAndModeTests(unittest.TestCase):
         self.assertIn("rollout_buffer = None", src)
 
     def test_launch_scripts_exist(self):
-        for name in ("train_mannequin", "train_20x", "play", "setup"):
+        for name in ("train", "train_mannequin", "train_20x", "play", "setup"):
             self.assertTrue((ROOT / "scripts" / f"{name}.bat").exists(), name)
             self.assertTrue((ROOT / "scripts" / f"{name}.sh").exists(), name)
 
     def test_chat_commands_present(self):
-        src = read("bot/controller.js")
-        for cmd in ("'mannequin'", "'train'", "'play'", "'stop'", "'watch'"):
+        src = read("bot/manager.js")
+        for cmd in ("'mannequin'", "'train'", "'play'", "'stop'", "'watch'", "'skill'", "'arenas'"):
             self.assertIn(f"case {cmd}", src)
+
+
+class ArenaCountTests(unittest.TestCase):
+    def test_train_launchers_prompt_and_flag(self):
+        for rel, prompt in (("scripts/train.bat", "set /p"), ("scripts/train.sh", "read -r -p")):
+            text = read(rel)
+            self.assertIn("Enter number of parallel arenas [default 20]: ", text)
+            self.assertIn(prompt, text)
+            self.assertIn("--arenas", text)
+        self.assertIn("--arenas 20", read("scripts/train_20x.bat"))
+        self.assertIn("--arenas 20", read("scripts/train_20x.sh"))
+
+    def test_train_cli_and_env_selection(self):
+        train = read("rl/train.py")
+        self.assertIn('"--arenas"', train)
+        self.assertIn('if __name__ == "__main__":', train)
+        self.assertIn("VecFrameStack", train)
+        env = read("rl/env.py")
+        self.assertIn("SubprocVecEnv", env)
+        self.assertIn("PipelinedDummyVecEnv", env)
+        self.assertIn("class PipelinedDummyVecEnv(DummyVecEnv)", read("rl/vec.py"))
+
+    def test_env_workers_do_not_import_torch(self):
+        # SubprocVecEnv workers import rl.env; keep it light.
+        for line in read("rl/env.py").splitlines():
+            if line.startswith(("import ", "from ")):
+                self.assertNotIn("torch", line)
+                self.assertNotIn("stable_baselines3", line)
+
+    def test_single_viewer_hud(self):
+        self.assertIn("prismarine-viewer", read("bot/viewer.js"))
+        self.assertIn("/api/watch", read("bot/hud.js"))
+        self.assertEqual(sum(1 for f in (ROOT / "bot").glob("*.js") if "prismarine-viewer" in f.read_text() and f.name not in ("viewer.js", "hud.js")), 0)
 
 
 if __name__ == "__main__":

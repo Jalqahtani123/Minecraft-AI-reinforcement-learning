@@ -1,9 +1,10 @@
 'use strict';
 
-// Entry point: node bot/index.js [--mode idle|mannequin|selfplay|play] [--variant stand|strafe|jump]
+// Entry point:
+//   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play] [--variant stand|strafe|jump]
 
 const { load } = require('./config');
-const { Controller, MODES } = require('./controller');
+const { Manager, MODES } = require('./manager');
 const { Bridge } = require('./bridge');
 const log = require('./log');
 
@@ -18,23 +19,24 @@ async function main() {
   const variant = arg('variant', 'stand');
   if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
 
-  const controller = new Controller(cfg);
-  const bridge = new Bridge(cfg, controller);
-  controller.setBridge(bridge);
+  const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
+  const manager = new Manager(cfg, { arenas });
+  const bridge = new Bridge(cfg, manager);
+  manager.setBridge(bridge);
   bridge.start();
-  await controller.init();
+  await manager.init();
 
   const shutdown = async () => {
     log.info('shutting down...');
     bridge.close();
-    await controller.shutdown();
+    await manager.shutdown();
     process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  if (mode !== 'idle') await controller.setMode(mode, variant, 'startup');
-  log.info('ready. In-game: !bot mannequin | !bot train | !bot play | !bot stop | !bot watch <1-20>');
+  if (mode !== 'idle') await manager.setMode(mode, variant, 'startup');
+  log.info(`ready (${manager.count} arenas). In-game: ${'!bot mannequin | train | play | skill | stop | watch | arenas'}`);
 }
 
 process.on('unhandledRejection', (err) => log.error('unhandled rejection:', err && err.message));

@@ -10,7 +10,7 @@ def _fmt(value, spec="{:.1f}", suffix=""):
     return "--" if value is None else spec.format(value) + suffix
 
 
-def format_line(gpu, active, total, mode, steps_per_sec, reward, hit_pct, win_pct, watch=None) -> str:
+def format_line(gpu, active, total, mode, steps_per_sec, reward, hit_pct, win_pct, watch=None, elo=None, extra=None) -> str:
     parts = [
         f"GPU: {gpu}",
         f"Arenas: {active}/{total}",
@@ -20,8 +20,12 @@ def format_line(gpu, active, total, mode, steps_per_sec, reward, hit_pct, win_pc
         f"Hit: {_fmt(hit_pct, suffix='%')}",
         f"Win: {_fmt(win_pct, suffix='%')}",
     ]
+    if elo is not None:
+        parts.append(f"Elo: {elo:.0f}")
     if watch:
         parts.append(f"Watch: A{int(watch):02d}")
+    if extra:
+        parts.append(extra)
     return " | ".join(parts)
 
 
@@ -51,12 +55,13 @@ class Dashboard:
             self.gpu,
             getattr(self.env, "active", 0),
             self.n,
-            self.mode or getattr(self.env, "mode", ""),
+            getattr(self.env, "mode", "") or self.mode,
             self._sps,
             s.mean_reward if s else None,
             s.hit_pct if s else None,
             s.win_pct if s else None,
             getattr(self.env, "watch", None),
+            s.elo if s else None,
         )
         width = max(shutil.get_terminal_size((120, 20)).columns - 1, 40)
         sys.stdout.write("\r" + line[:width].ljust(width))

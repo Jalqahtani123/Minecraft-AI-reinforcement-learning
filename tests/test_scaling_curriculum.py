@@ -1,0 +1,95 @@
+import unittest
+
+from rl.curriculum import STAGE_NODE, Curriculum
+from rl.config import load_settings
+from rl.scaling import pick_batch_size, validate_arenas, vec_env_kind
+from rl.skill import SkillController, aim_alpha, clamp_skill, delay_steps
+
+
+class ScalingTests(unittest.TestCase):
+    def test_any_n_gives_valid_batch(self):
+        for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 16, 20, 24, 40, 64):
+            buffer = 512 * n
+            b = pick_batch_size(512, n, 1024)
+            self.assertGreaterEqual(b, 1)
+            self.assertLessEqual(b, min(1024, buffer))
+            self.assertEqual(buffer % b, 0, f"n={n} batch={b}")
+
+    def test_known_values(self):
+        self.assertEqual(pick_batch_size(512, 1, 1024), 512)
+        self.assertEqual(pick_batch_size(512, 20, 1024), 1024)
+
+    def test_vec_kind_switch(self):
+        self.assertEqual(vec_env_kind(1), "dummy")
+        self.assertEqual(vec_env_kind(8), "dummy")
+        self.assertEqual(vec_env_kind(9), "subproc")
+        self.assertEqual(vec_env_kind(40), "subproc")
+
+    def test_validate(self):
+        self.assertEqual(validate_arenas("4"), 4)
+        for bad in (0, -3, "x", None):
+            with self.assertRaises(ValueError):
+                validate_arenas(bad)
+
+
+class CurriculumTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = load_settings()["curriculum"]
+
+    def test_stage_order_and_nodes(self):
+        cur = Curriculum(self.cfg)
+        self.assertEqual(cur.stages, ["standing_dummy", "strafing_dummy", "scripted_pvp_bot", "parallel_selfplay"])
+        self.assertEqual(set(cur.stages), set(STAGE_NODE))
+        self.assertEqual(cur.node_mode(), ("mannequin", "stand"))
+
+    def test_promotes_only_above_75_percent_with_enough_episodes(self):
+        cur = Curriculum(self.cfg)
+        self.assertFalse(cur.should_promote(0.75, 200))  # must EXCEED 75%
+        self.assertFalse(cur.should_promote(0.9, 10))  # too few episodes
+        self.assertFalse(cur.should_promote(None, 200))
+        self.assertTrue(cur.should_promote(0.76, 100))
+
+    def test_walks_to_final_stage_and_stops(self):
+        cur = Curriculum(self.cfg)
+        seen = [cur.stage]
+        while cur.should_promote(0.9, 500):
+            seen.append(cur.promote())
+        self.assertEqual(seen[-1], "parallel_selfplay")
+        self.assertTrue(cur.is_final)
+        self.assertFalse(cur.should_promote(1.0, 500))
+
+    def test_disabled(self):
+        self.assertFalse(Curriculum(self.cfg, enabled=False).should_promote(1.0, 500))
+
+
+class SkillTests(unittest.TestCase):
+    def setUp(self):
+        s = load_settings()["env"]
+        self.yaw, self.pitch = s["yaw_bins_deg"], s["pitch_bins_deg"]
+        self.neutral = [0, 0, 0, 0, 0, self.yaw.index(0), self.pitch.index(0), 0, 0]
+
+    def test_skill_10_is_passthrough(self):
+        ctl = SkillController(self.yaw, self.pitch, self.neutral, 10)
+        a = [1, 0, 1, 0, 1, 6, 4, 1, 3]
+        self.assertEqual(ctl.process(a), a)
+
+    def test_low_skill_delays_and_smooths(self):
+        ctl = SkillController(self.yaw, self.pitch, self.neutral, 1)
+        self.assertEqual(ctl.delay, 3)
+        a = [1, 0, 0, 0, 1, 6, 4, 0, 0]
+        outs = [ctl.process(a) for _ in range(5)]
+        self.assertEqual(outs[0], self.neutral)  # reaction delay: neutral until the queue fills
+        self.assertEqual(outs[2], self.neutral)
+        self.assertEqual(outs[3][4], 1)  # attack arrives 3 steps late
+        self.assertLess(self.yaw[outs[3][5]], 30)  # aim is damped (not the full +30 bin)
+
+    def test_ranges(self):
+        self.assertEqual(clamp_skill(99), 10)
+        self.assertEqual(clamp_skill(0), 1)
+        self.assertEqual((delay_steps(10), delay_steps(1)), (0, 3))
+        self.assertAlmostEqual(aim_alpha(10), 1.0)
+        self.assertAlmostEqual(aim_alpha(1), 0.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

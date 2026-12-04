@@ -1,0 +1,25 @@
+.hud-root { position: fixed; inset: 0; pointer-events: none; font-family: "Segoe UI", system-ui, sans-serif; color: #fff; z-index: 1000; }
+.hud-top { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: stretch; gap: 8px; }
+.hud-side { width: 280px; padding: 6px 10px; border-radius: 8px; background: rgba(10, 12, 20, .72); }
+.hud-side.red { border-left: 5px solid #ff4d4d; }
+.hud-side.blue { border-right: 5px solid #4d8dff; text-align: right; }
+.hud-name { font-weight: 700; font-size: 14px; letter-spacing: .5px; display: flex; justify-content: space-between; }
+.hud-bar { height: 14px; margin-top: 4px; border-radius: 7px; background: rgba(255, 255, 255, .15); overflow: hidden; }
+.hud-bar > i { display: block; height: 100%; width: 0; transition: width .15s linear; }
+.hud-hp > i { background: linear-gradient(90deg, #3ddc84, #b8f06b); }
+.hud-hp.low > i { background: linear-gradient(90deg, #ff3d3d, #ff8a3d); }
+.hud-cd { height: 6px; margin-top: 4px; }
+.hud-cd > i { background: #ffd23d; }
+.hud-cd.ready > i { background: #fff; }
+.hud-tag { font-size: 11px; opacity: .8; margin-top: 3px; min-height: 13px; }
+.hud-center { min-width: 120px; padding: 6px 12px; border-radius: 8px; background: rgba(10, 12, 20, .8); text-align: center; }
+.hud-elo { font-size: 22px; font-weight: 800; color: #ffd23d; line-height: 1.1; }
+.hud-sub { font-size: 11px; opacity: .85; }
+.hud-flash { position: absolute; top: 90px; font-size: 20px; font-weight: 800; text-shadow: 0 2px 4px #000; animation: hud-rise 1.4s ease-out forwards; white-space: nowrap; }
+.hud-flash.pos { color: #4dff88; }
+.hud-flash.neg { color: #ff5d5d; }
+@keyframes hud-rise { 0% { opacity: 0; transform: translateY(0) scale(.8); } 15% { opacity: 1; transform: translateY(-6px) scale(1.15); } 100% { opacity: 0; transform: translateY(-70px) scale(1); } }
+.hud-arenas { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 80vw; max-height: 30vh; overflow-y: auto; padding: 6px 8px; border-radius: 8px; background: rgba(10, 12, 20, .72); pointer-events: auto; }
+.hud-arenas button { min-width: 34px; padding: 4px 6px; border: 0; border-radius: 5px; background: rgba(255, 255, 255, .14); color: #fff; font-weight: 700; cursor: pointer; }
+.hud-arenas button:hover { background: rgba(255, 255, 255, .3); }
+.hud-arenas button.active { background: #ffd23d; color: #111; }
