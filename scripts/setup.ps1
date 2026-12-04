@@ -15,6 +15,33 @@ foreach ($tool in "python", "node", "npm") {
     }
 }
 
+# Java 21+ is needed by the local Paper server; install it first if it is missing.
+function Get-JavaMajor {
+    if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return 0 }
+    $line = (& cmd /c "java -version 2>&1" | Select-Object -First 1)
+    if ($line -match '"(\d+)(\.(\d+))?') {
+        $major = [int]$Matches[1]
+        if ($major -eq 1 -and $Matches[3]) { $major = [int]$Matches[3] }
+        return $major
+    }
+    return 0
+}
+
+if ((Get-JavaMajor) -lt 21) {
+    Write-Host "Java 21+ not found - installing Eclipse Temurin 21 JRE with winget..." -ForegroundColor Cyan
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        throw "winget is not available. Install Java 21 manually from https://adoptium.net and run again."
+    }
+    & winget install --id EclipseAdoptium.Temurin.21.JRE -e --accept-source-agreements --accept-package-agreements
+    # winget can return non-zero when the package is already current, so verify by looking for java instead
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+    if ((Get-JavaMajor) -lt 21) {
+        $found = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium" -Filter java.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $found) { throw "Java 21 install failed. Install it manually from https://adoptium.net and run again." }
+    }
+}
+Write-Host "Java OK." -ForegroundColor Green
+
 if (-not (Test-Path ".venv")) {
     Write-Host "Creating virtual environment (.venv)..."
     Run "python" @("-m", "venv", ".venv")
@@ -35,11 +62,6 @@ Run "npm" @("install", "--no-audit", "--no-fund")
 New-Item -ItemType Directory -Force -Path "models", "logs", "local_server" | Out-Null
 
 Write-Host "Setting up the local PaperMC 1.21.11 training server (local_server/)..." -ForegroundColor Cyan
-if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
-    Write-Warning "Java was not found on PATH. Install Java 21 or newer (https://adoptium.net) - the local server needs it."
-} else {
-    & java -version
-}
 # Downloads the latest Paper build to local_server/paper.jar, writes eula.txt, server.properties,
 # bukkit.yml (connection-throttle: -1) and ops.json (Referee pre-opped at level 4).
 Run "node" @("scripts/setup_local_server.js")

@@ -7,10 +7,9 @@ rem Usage: train.bat [--arenas N] [--no-server] [other rl.train flags, e.g. --st
 rem Watch the single spectator window at http://localhost:3000
 setlocal enabledelayedexpansion
 cd /d "%~dp0.."
-if not exist ".venv\Scripts\python.exe" (
-    echo Run scripts\setup.bat first.
-    exit /b 1
-)
+call "%~dp0bootstrap.bat"
+if errorlevel 1 exit /b 1
+cd /d "%~dp0.."
 
 set ARENAS=
 set EXTRA=

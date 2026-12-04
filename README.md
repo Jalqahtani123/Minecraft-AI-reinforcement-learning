@@ -29,6 +29,11 @@ Rocket-League-style (RLGym) reinforcement learning for Minecraft 1v1 PvP:
 
 ## 1. Install (also sets up the local server)
 
+Using the ready-made ZIP? Unzip it and double-click **`train.bat`** (or `train_mannequin.bat` / `play.bat`) in the
+folder root: on first run it installs everything automatically (Java 21 via `winget` if missing, `.venv`, PyTorch XPU,
+Node modules) and then starts straight away. Python 3.10–3.12 and Node.js 18+ must already be installed. Running
+`scripts\setup.bat` by hand still works.
+
 ```bat
 scripts\setup.bat
 ```

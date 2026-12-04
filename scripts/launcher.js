@@ -55,6 +55,28 @@ function exited(child) {
   });
 }
 
+/** `java` from PATH, else a fresh winget/Temurin install (PATH of this window predates the install). */
+function findJava() {
+  const exe = process.platform === 'win32' ? 'java.exe' : 'java';
+  const dirs = [];
+  if (process.env.JAVA_HOME) dirs.push(process.env.JAVA_HOME);
+  if (process.platform === 'win32') {
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) {
+      if (!base) continue;
+      for (const vendor of ['Eclipse Adoptium', 'Java', 'Microsoft']) {
+        const root = path.join(base, vendor);
+        if (!fs.existsSync(root)) continue;
+        for (const d of fs.readdirSync(root).sort().reverse()) dirs.push(path.join(root, d));
+      }
+    }
+  }
+  for (const d of dirs) {
+    const candidate = path.join(d, 'bin', exe);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return 'java';
+}
+
 async function startLocalServer() {
   const ls = settings.local_server;
   const dir = path.join(ROOT, ls.dir);
@@ -69,7 +91,7 @@ async function startLocalServer() {
   const out = fs.createWriteStream(path.join(ROOT, 'logs', 'local_server.log'));
   const args = [...ls.java_args, '-jar', ls.jar, '--nogui'];
   log(`starting local server: java ${args.join(' ')}`);
-  const child = spawn('java', args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(findJava(), args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
   let sawDone = false;
   const onData = (d) => {

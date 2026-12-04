@@ -67,6 +67,25 @@ class RequirementTests(unittest.TestCase):
         self.assertIn("setup.ps1", read("scripts/setup.bat"))
 
 
+class BootstrapTests(unittest.TestCase):
+    def test_launchers_self_bootstrap(self):
+        boot = read("scripts/bootstrap.bat")
+        self.assertIn(".venv", boot)
+        self.assertIn("node_modules", boot)
+        self.assertIn("-ExecutionPolicy Bypass -File", boot)
+        self.assertIn("setup.ps1", boot)
+        for rel in ("scripts/train.bat", "scripts/train_mannequin.bat", "scripts/play.bat"):
+            self.assertIn("bootstrap.bat", read(rel), rel)
+        for name in ("train", "train_mannequin", "play"):  # double-click shims at the repo root
+            self.assertIn(f"scripts\\{name}.bat", read(f"{name}.bat"))
+
+    def test_setup_installs_java_with_winget(self):
+        ps1 = read("scripts/setup.ps1")
+        self.assertIn(
+            "winget install --id EclipseAdoptium.Temurin.21.JRE -e --accept-source-agreements --accept-package-agreements", ps1)
+        self.assertLess(ps1.index("winget install"), ps1.index("whl/xpu"))  # before the big downloads
+
+
 class DeviceAndModeTests(unittest.TestCase):
     def test_device_banner(self):
         self.assertIn("Active Compute Device: Intel Arc iGPU (xpu)", read("rl/device.py"))
