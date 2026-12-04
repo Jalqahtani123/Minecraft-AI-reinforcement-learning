@@ -201,3 +201,14 @@ kbd { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid #fbbf24; b
 .rw.plain span.neg { color: #fecdd3; }
 label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 @media (max-width: 700px) { #keys { display: none; } #hud .badge b { font-size: 14px; } }
+
+/* ---- Compute Hardware Selector ------------------------------------------------------------------ */
+.hw-pill { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: rgba(13, 20, 34, 0.9); font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; }
+select.hw-select { font: 12px inherit; color: var(--text); background: #0b1220; border: 1px solid var(--line); border-radius: 999px;
+  padding: 4px 8px; max-width: 260px; text-transform: none; letter-spacing: 0; }
+#drawer select.hw-select { width: 100%; border-radius: 6px; }
+#hw-custom { width: 100%; margin-top: 6px; background: #0b1220; color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 8px; font: 12px var(--mono); }
+#hw-active { font-family: var(--mono); font-size: 11px; color: #a7f3d0; }
+@media (max-width: 700px) { .hw-pill span { display: none; } select.hw-select { max-width: 150px; } }

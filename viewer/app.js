@@ -249,9 +249,16 @@ const STAGES = {
   parallel_selfplay: '5/6 1v1 self-play', team_selfplay: '6/6 Team self-play',
 };
 const KEYS = ['w', 'a', 's', 'd', 'sprint', 'jump', 'lmb', 'rmb'];
-function gpuText(label) {
-  if (!label) return '--';
-  return /xpu|arc/i.test(label) ? 'Intel Arc XPU' : 'CPU (fallback)';
+// Short badge text for the device the Python side really uses (rl/device.py hud fields).
+function gpuText(i) {
+  const dev = String(i.gpu_device || (i.gpu === 'CPU' ? 'cpu' : /\(xpu/.test(i.gpu || '') ? 'xpu' : ''));
+  const kind = dev.split(':')[0];
+  if (!kind) return '--';
+  if (kind === 'xpu') return 'Intel Arc XPU';
+  if (kind === 'cuda') return /ROCm/.test(i.gpu || '') ? 'AMD ROCm' : 'NVIDIA CUDA';
+  if (kind === 'mps') return 'Apple MPS';
+  if (kind === 'privateuseone') return 'DirectML';
+  return i.gpu_warning ? 'CPU (fallback)' : 'CPU';
 }
 function updateKeys(fr) {
   const i = fr.info || {};
@@ -272,8 +279,12 @@ function updateKeys(fr) {
 }
 function updateHud(fr) {
   const i = fr.info || {};
-  $('gpu').textContent = gpuText(i.gpu);
-  $('gpu').parentElement.classList.toggle('cpu', !!i.gpu && !/xpu|arc/i.test(i.gpu));
+  const badge = gpuText(i);
+  $('gpu').textContent = badge;
+  $('gpu').parentElement.classList.toggle('cpu', badge.startsWith('CPU'));
+  $('hw-active').textContent = i.gpu ? `Active: ${i.gpu}` : 'Active: -- (shown once the AI brain is running)';
+  if (i.gpu_warning && i.gpu_warning !== lastGpuWarning) showError(i.gpu_warning, 'info');
+  lastGpuWarning = i.gpu_warning || null;
   $('elo').textContent = i.elo !== null && i.elo !== undefined ? Math.round(i.elo) : '--';
   $('stage').textContent = STAGES[i.stage] || i.stage || (fr.mode === 'idle' ? 'menu' : fr.mode);
   updateKeys(fr);
@@ -510,6 +521,34 @@ document.querySelectorAll('#drawer [data-cmd]').forEach((b) => {
   });
 });
 
+// ---- Compute Hardware Selector ---------------------------------------------------------------------
+let hardware = { compute_device: 'auto', custom_device: '' };
+let lastGpuWarning = null;
+function renderHardware() {
+  for (const id of ['hw-top', 'hw-select']) $(id).value = hardware.compute_device;
+  $('hw-custom').hidden = hardware.compute_device !== 'other';
+  if (document.activeElement !== $('hw-custom')) $('hw-custom').value = hardware.custom_device || '';
+}
+async function loadHardware() {
+  hardware = await (await fetch('/api/settings')).json();
+  renderHardware();
+}
+async function saveHardware(compute, custom) {
+  status('hw-status', 'saving...');
+  try {
+    const r = await post('/api/settings', { compute_device: compute, custom_device: compute === 'other' ? custom : '' });
+    hardware = r;
+    status('hw-status', r.message, 'ok');
+  } catch (e) {
+    status('hw-status', e.message, 'err');
+  }
+  renderHardware();
+}
+for (const id of ['hw-top', 'hw-select']) {
+  $(id).addEventListener('change', () => saveHardware($(id).value, $('hw-custom').value.trim()));
+}
+$('hw-custom').addEventListener('change', () => saveHardware('other', $('hw-custom').value.trim()));
+
 let rewardMeta = {};
 let saveTimer = null;
 const pendingRewards = {};
@@ -623,6 +662,7 @@ async function boot() {
     /* server still starting */
   }
   loadRewards().catch((e) => status('rewards-status', e.message, 'err'));
+  loadHardware().catch((e) => status('hw-status', e.message, 'err'));
   connect();
 }
 

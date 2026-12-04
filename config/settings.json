@@ -3,6 +3,8 @@
   "team_size": 1,
   "humanize_aim": true,
   "reaction_delay_ticks": 1,
+  "compute_device": "auto",
+  "custom_device": "",
   "server": {
     "host": "127.0.0.1",
     "port": 25565,

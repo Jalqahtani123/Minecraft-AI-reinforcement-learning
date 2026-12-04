@@ -6,8 +6,9 @@
 //   ws://<host>:3001/ws       telemetry frames for the watched arena (same origin: works through the
 //                             public Share Online link too); ws://<host>:3002 serves the same frames
 // API (GET = everyone, POST = host / PIN holders only):
-//   GET  /api/ping, /api/state, /api/rewards
+//   GET  /api/ping, /api/state, /api/rewards, /api/settings
 //   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
+//   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -22,6 +23,7 @@ const { ROOT } = require('./config');
 const { validateCount, validateTeamSize } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
+const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
@@ -123,6 +125,7 @@ class Viewer {
     this.manager = manager;
     this.v = cfg.viewer;
     this.rewardsFile = opts.rewardsFile || REWARDS_FILE;
+    this.settingsFile = opts.settingsFile || SETTINGS_FILE;
     this.access = opts.access || new Access({ pin: opts.pin });
     this.share = opts.share || new Share({ port: this.v.port });
     this.share.pinHint = this.access.pin;
@@ -289,6 +292,18 @@ class Viewer {
     return (ip === '127.0.0.1' || ip === '::1') && !this.access.isRemote(req);
   }
 
+  /** Compute Hardware Selector state: saved choice + what the Python side really uses. */
+  hardware() {
+    let saved = { compute_device: 'auto', custom_device: '' };
+    try {
+      saved = readHardware(this.settingsFile);
+    } catch (_) {
+      /* keep defaults */
+    }
+    const i = this.info;
+    return { ...saved, options: COMPUTE_OPTIONS, active: i.gpu || null, device: i.gpu_device || null, warning: i.gpu_warning || null };
+  }
+
   async _handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
@@ -310,6 +325,7 @@ class Viewer {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
       if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
+      if (p === '/api/settings') return send(res, 200, this.hardware());
       return res.writeHead(404).end();
     }
     if (req.method !== 'POST' || !p.startsWith('/api/')) return res.writeHead(404).end();
@@ -341,6 +357,17 @@ class Viewer {
         return { values: writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), body)) };
       case '/api/command':
         return { message: await m.handleCommand(String(body.cmd || ''), body.arg, 'dashboard') };
+      case '/api/settings': {
+        const hw = writeHardwareAtomic(this.settingsFile, validateHardware(body));
+        const label = COMPUTE_OPTIONS.find((o) => o.id === hw.compute_device).label;
+        const live = m.push({ type: 'device', ...hw, source: 'dashboard' });
+        return {
+          ...this.hardware(),
+          message: live
+            ? `Compute Hardware: ${label} - switching between training rounds (no restart needed)`
+            : `Compute Hardware: ${label} saved - used when the AI brain starts`,
+        };
+      }
       case '/api/watch':
         await m.watch(parseInt(body.arena, 10));
         return {};

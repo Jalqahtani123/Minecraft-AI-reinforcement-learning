@@ -60,6 +60,12 @@ class OpponentPool:
         for j, sd in enumerate(self.history):
             self._net(f"pool{j}", sd)
 
+    def to(self, device) -> None:
+        """Live hardware switch: frozen opponents follow the learner to the new device."""
+        self.device = device
+        for net in self.nets.values():
+            net.to(device)
+
     def assignment(self, n_arenas: int) -> list[str]:
         return pool_assignment(n_arenas, len(self.history), self.fraction)
 

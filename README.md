@@ -1,11 +1,11 @@
 # DRIFTPVP-RL-Bot
 
-**A human-like Minecraft 1.21.11 PvP AI that you train yourself, 100 % locally, on an Intel Arc laptop.**
+**A human-like Minecraft 1.21.11 PvP AI that you train yourself, 100 % locally, on an Intel Arc laptop, an NVIDIA gaming PC, a Mac or any plain CPU.**
 
 DRIFTPVP-RL-Bot does reinforcement learning for Minecraft PvP in the style of RLGym and RLViser:
 
 * **The bots:** mineflayer bots fight in many parallel arenas.
-* **The brain:** a Stable-Baselines3 PPO network learns from all of them at once on the Intel Arc iGPU (`device="xpu"`, `float32`).
+* **The brain:** a Stable-Baselines3 PPO network learns from all of them at once, in `float32`, on the hardware you pick with the **Compute Hardware Selector**: Intel Arc iGPU (`xpu`), NVIDIA (`cuda`), Apple / AMD / custom, or the CPU. `Auto` picks the fastest one.
 * **The dashboard:** a wireframe dashboard in your browser shows every hitbox, reach ring, aim ray and keystroke live.
 
 * **Pro PvP, no Mace.** The bot learns these techniques:
@@ -26,7 +26,7 @@ DRIFTPVP-RL-Bot does reinforcement learning for Minecraft PvP in the style of RL
 
 | | Version | Notes |
 |---|---|---|
-| Windows 10/11 | with a current **Intel Arc** graphics driver | Other GPUs or no GPU: training falls back to the CPU (slower). Linux/macOS: use the `scripts/*.sh` helpers. |
+| Windows 10/11 | with a current graphics driver (Intel Arc, NVIDIA, or none) | No supported GPU: everything runs on the CPU (slower). Linux/macOS: use the `scripts/*.sh` helpers. |
 | **Python** | **3.10 – 3.14** | Tick "Add python.exe to PATH" in the installer. |
 | **Node.js** | **18 or newer** (LTS recommended) | Tested here with Node.js 22. Newer versions such as v26 should work but were not tested. |
 | **Java 21** | installed **automatically** | On the first run START.bat installs Temurin 21 with `winget` if `java` is missing. |
@@ -37,7 +37,7 @@ DRIFTPVP-RL-Bot does reinforcement learning for Minecraft PvP in the style of RL
 1. Download the ZIP (GitHub → **Code → Download ZIP**), unzip it, and double-click **`START.bat`**.
    The first run installs everything by itself, which takes a few minutes:
    * Java 21, if it is missing.
-   * `.venv` with PyTorch XPU (`--index-url https://download.pytorch.org/whl/xpu`), `stable-baselines3`, `gymnasium` and `websockets`.
+   * `.venv` with **the right PyTorch build for your GPU**, detected automatically (see [Compute hardware](#compute-hardware-5-options)), plus `stable-baselines3`, `gymnasium` and `websockets`.
    * The Node packages.
    * The local PaperMC 1.21.11 server in `local_server/`.
 2. Your browser opens **http://localhost:3001** by itself, and three big cards appear:
@@ -45,7 +45,7 @@ DRIFTPVP-RL-Bot does reinforcement learning for Minecraft PvP in the style of RL
 3. Keep the black START.bat window open. Press **Ctrl+C** in that window to save the brain and stop everything cleanly.
 
 The status badges at the top of the dashboard show:
-* **GPU:** `Intel Arc XPU`, or `CPU (fallback)` if the XPU is not available.
+* **GPU:** the hardware really in use: `Intel Arc XPU`, `NVIDIA CUDA`, `AMD ROCm`, `Apple MPS`, `DirectML`, `CPU`, or `CPU (fallback)` when your choice was not available.
 * **Stage:** the current learning-cycle stage.
 * **Elo**
 * **Steps/sec**
@@ -58,6 +58,38 @@ If anything goes wrong, a red banner explains it in plain English, for example "
 * `scripts/start.sh` (Linux/macOS).
 
 A small warm-up brain, `models/starter_pro.zip` (≈ 0.9 MB), ships with the project, so **Fight Bot** works right away. Be warned: it is only a 2,500-step warm-up and does not land hits yet. Real skill comes from the learning cycle.
+
+### Compute hardware (5 options)
+
+**Where the brain runs** is chosen with the **Compute Hardware** selector. You can find it in two places:
+* the pill in the top bar
+* the **Brain & Rewards** drawer
+
+The choice is saved to `config/settings.json` (`"compute_device"` and `"custom_device"`). **Changing it while training takes effect at the next training round, with no restart.** The drawer shows what is really used, for example `Active: Intel(R) Arc(TM) 140V GPU (xpu)`.
+
+| Option | `compute_device` | What it uses |
+|---|---|---|
+| **Auto (Fastest Available)** | `auto` (default) | Tries each in this order, using the first one found: NVIDIA CUDA (or AMD ROCm), then Intel Arc XPU, then Apple MPS, then DirectML (if `torch-directml` is installed). Otherwise the CPU. |
+| **CPU (Any PC)** | `cpu` | Always the processor. Works everywhere; slowest. |
+| **Integrated Graphics (Intel Arc / iGPU)** | `xpu` | `torch.xpu` on Intel Arc / Core Ultra graphics. On Windows, DirectML is used instead if `torch-directml` is installed and XPU is not available. |
+| **NVIDIA GPU (CUDA)** | `cuda` | Any NVIDIA GeForce / RTX card with a current driver. |
+| **Other GPU (AMD / Apple / Custom)** | `other` | Uses Apple Silicon (`mps`), then AMD ROCm (Linux), then DirectML. You can also type a custom device in the small text box (saved as `"custom_device"`), such as `mps`, `cuda:1` (second NVIDIA card), `xpu:0` or `privateuseone:0` (DirectML). |
+
+**The selector never crashes.** If the hardware you picked isn't there, the bot falls back to the CPU and a blue banner explains why and what to install. Example: "No NVIDIA GPU (CUDA) was found. Install the NVIDIA driver and re-run scripts\setup.bat…".
+
+**Smart first-time installer.** `START.bat` (via `scripts\setup.ps1`) checks your graphics hardware and installs the matching PyTorch:
+
+| Your PC | PyTorch build installed |
+|---|---|
+| NVIDIA GPU (`nvidia-smi` works, or an NVIDIA adapter is listed) | CUDA build (`download.pytorch.org/whl/cu128`) |
+| Intel Arc / Iris graphics | XPU build (`download.pytorch.org/whl/xpu`) |
+| Anything else (including AMD on Windows) | CPU build (`download.pytorch.org/whl/cpu`) |
+| Linux (`scripts/setup.sh`) | the same checks, plus AMD ROCm (`rocm6.4`); on macOS, the default build with Apple MPS |
+
+* **Forcing a build:** set `DRIFTAI_TORCH` (`cu128`, `cu126`, `xpu` or `cpu`; on Linux also `rocm6.4` or `default`) before running setup, delete `.venv`, and run `START.bat` again.
+* **Checking a build:** `.venv\Scripts\python -m rl.device` shows what each option would use on your PC.
+* **AMD on Windows:** run `.venv\Scripts\pip install torch-directml`, then pick **Other GPU**.
+  * DirectML is experimental, and it may need an older PyTorch version.
 
 ---
 
@@ -175,7 +207,8 @@ The same commands work three ways: typed in the black window, as dashboard butto
 | Want to change… | Edit | Notes |
 |---|---|---|
 | **Reward weights** | `config/rewards.json`, or the dashboard sliders | Hot-reloaded at the next rollout. Keys and defaults live in `bot/rewards.js` (with labels and presets) and must match `rl/rewards.py` (a test checks this). |
-| **Training, arenas, aim, curriculum, disk cap** | `config/settings.json` | `parallel_arenas`, `team_size`, `humanize_aim`, `reaction_delay_ticks`, `combat.min_attack_cooldown` (0.88), `combat.crit_fall_vy` (−0.08), `curriculum.stages`, `storage.max_checkpoints` (2) / `max_total_mb` (10), `training.*` (PPO). |
+| **Training, arenas, aim, curriculum, disk cap** | `config/settings.json` | `parallel_arenas`, `team_size`, `humanize_aim`, `reaction_delay_ticks`, `combat.min_attack_cooldown` (0.88), `combat.crit_fall_vy` (−0.08), `curriculum.stages`, `storage.max_checkpoints` (2) / `max_total_mb` (10), `training.*` (PPO), `compute_device` / `custom_device`. |
+| **Compute hardware logic** | `rl/device.py` (`resolve_device`, `move_model`), `bot/hardware.js` (validation, atomic save) | `GET/POST /api/settings`. |
 | **The dashboard** | `viewer/index.html`, `viewer/style.css`, `viewer/app.js` (Three.js scene), `viewer/errors.js` (plain-English errors) | Served by `bot/viewer.js` on :3001. Three.js r187 is vendored in `viewer/vendor/`. |
 | **How a bot fights** | `bot/agent.js` | Applies actions, aim (`bot/aim.js`), mechanics detection (`bot/mechanics.js`), items and abilities, and builds observations (`bot/obs.js`). |
 | **The RL environment** | `rl/env.py` | `ArenaVecEnv`: one batched `step_all` per tick, rewards, done handling. Training loop: `rl/train.py`. Curriculum: `rl/curriculum.py`. |
@@ -189,7 +222,7 @@ The same commands work three ways: typed in the black window, as dashboard butto
         ▲ Minecraft protocol
  Node.js  bot/   Referee (TeamA red / TeamB blue, friendlyFire off) · N arenas × (K vs K bots) · dashboard :3001
         ▲ ws://127.0.0.1:8765 - ONE step_all per 50 ms tick with every bot's action and observation
- Python   rl/    ArenaVecEnv [N·K bots] → reaction delay → VecFrameStack(4) → PPO on torch.xpu (float32)
+ Python   rl/    ArenaVecEnv [N·K bots] → reaction delay → VecFrameStack(4) → PPO on xpu / cuda / mps / cpu (float32)
                  self-play opponents: latest policy + 2 RAM snapshots, batched on the same device
 ```
 
@@ -203,14 +236,14 @@ The same commands work three ways: typed in the black window, as dashboard butto
 **Training flags** (`train.bat` / `python -m rl.train`): `--arenas N`, `--team-size K`, `--kit sword|axe|utility`, `--stage <stage>`, `--no-curriculum`, `--no-resume`, `--mode mannequin --variant stand|strafe|jump`.
 
 **Troubleshooting:**
-* **`XPU NOT available`:** update the Intel Arc driver, then re-run `scripts\setup.bat`. Training still works on the CPU.
+* **"Your chosen hardware isn't available":** update the graphics driver. If setup installed the wrong PyTorch build (check with `python -m rl.device`), delete `.venv` and run `START.bat` again. Training still works on the CPU in the meantime.
 * **Java / server problems:** see `logs/local_server.log`. Port 25565 may already be in use.
 * **Dashboard not reachable from your phone:** use the same Wi-Fi, allow Node.js through the Windows firewall, and open the LAN URL printed in the black window.
 * **Share Online:** creates a public `trycloudflare.com` link. Visitors can only watch unless you give them the 4-digit Host PIN.
 
 **What was tested:**
 * **Tested:** `npm test` and real Linux/CPU runs against PaperMC 1.21.11.
-* **Not tested in this environment:** Windows `.bat` scripts, Intel Arc XPU, real `SendInput`, a real cloudflared tunnel, and Microsoft login. Those are covered only by offline tests with fakes.
+* **Not tested in this environment:** Windows `.bat` / PowerShell scripts (including the GPU detection), real Intel Arc XPU / NVIDIA CUDA / Apple MPS / DirectML hardware, live device switching on a real GPU, real `SendInput`, a real cloudflared tunnel, and Microsoft login. Those are covered only by offline tests with fakes. The device resolver was tested with fake PyTorch builds; live switching was tested with a mocked GPU.
 
 ---
 

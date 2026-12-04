@@ -76,15 +76,21 @@ class RequirementTests(unittest.TestCase):
         names = " ".join(code)
         for pkg in ("torch", "gymnasium", "stable-baselines3", "websockets"):
             self.assertIn(pkg, names)
-        self.assertIn("download.pytorch.org/whl/xpu", names)
+        self.assertNotIn("index-url", names, "no pinned index: the build setup picked for this GPU stays")
         self.assertNotIn("intel-extension-for-pytorch", names)
 
-    def test_setup_scripts_use_xpu_index(self):
-        cmd = "download.pytorch.org/whl/xpu"
+    def test_setup_picks_the_torch_build_for_the_gpu(self):
+        ps1 = read("scripts/setup.ps1")
+        for text in ("nvidia-smi", "Win32_VideoController", "Intel.*(Arc|Iris)", "download.pytorch.org/whl/cu128",
+                     "download.pytorch.org/whl/xpu", "download.pytorch.org/whl/cpu", "DRIFTAI_TORCH", "-m rl.device"):
+            self.assertIn(text, ps1)
+        self.assertLess(ps1.index("nvidia-smi"), ps1.index("Intel.*(Arc|Iris)"), "NVIDIA is checked first")
+        sh = read("scripts/setup.sh")
+        for text in ("nvidia-smi", "flavor=cu128", "flavor=rocm6.4", "flavor=xpu", "flavor=cpu", "Darwin",
+                     "download.pytorch.org/whl/$flavor", "-m rl.device"):
+            self.assertIn(text, sh)
         for rel in ("scripts/setup.ps1", "scripts/setup.sh"):
-            text = read(rel)
-            self.assertIn(cmd, text)
-            self.assertNotIn("intel-extension-for-pytorch", text)
+            self.assertNotIn("intel-extension-for-pytorch", read(rel))
         self.assertIn("setup.ps1", read("scripts/setup.bat"))
 
 
@@ -109,11 +115,14 @@ class BootstrapTests(unittest.TestCase):
 
 class DeviceAndModeTests(unittest.TestCase):
     def test_device_banner(self):
-        self.assertIn("Active Compute Device: Intel Arc iGPU (xpu)", read("rl/device.py"))
-        self.assertIn("torch.xpu", read("rl/device.py"))
-        self.assertIn("is_available()", read("rl/device.py"))
-        for rel in ("rl/train.py", "rl/play.py"):
-            self.assertIn("get_device()", read(rel))
+        src = read("rl/device.py")
+        for text in ("Active Compute Device:", "torch.xpu", "torch.cuda", "is_available", "mps", "torch_directml",
+                     "def resolve_device(preference: str, custom_str: str = \"\"", "def move_model"):
+            self.assertIn(text, src)
+        for rel in ("rl/train.py", "rl/play.py", "rl/hub.py"):
+            self.assertIn("get_device(settings)", read(rel))
+        self.assertIn("move_model(self.model, r.device)", read("rl/train.py"))
+        self.assertIn("policy.to(r.device)", read("rl/play.py"))
         self.assertIn('device=device', read("rl/train.py"))
         self.assertIn("torch.float32", read("rl/train.py"))
 
@@ -294,5 +303,6 @@ class PublicReleaseTests(unittest.TestCase):
         self.assertEqual(s["opponent_pool"]["size"], 2)
         self.assertIn("torch.set_default_dtype(torch.float32)", read("rl/train.py"))
         self.assertIn('"xpu"', read("rl/device.py"))
+        self.assertEqual((s["compute_device"], s["custom_device"]), ("auto", ""))
         self.assertEqual((s["combat"]["min_attack_cooldown"], s["combat"]["crit_fall_vy"]), (0.88, -0.08))
         self.assertEqual((s["reaction_delay_ticks"], s["humanize_aim"]), (1, True))

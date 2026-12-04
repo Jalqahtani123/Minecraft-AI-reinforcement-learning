@@ -1,4 +1,6 @@
-# Minecraft RL PvP bot - Windows 11 setup (Intel Arc iGPU via native torch.xpu)
+# Minecraft RL PvP bot - Windows 10/11 setup. Detects the GPU and installs the matching PyTorch build:
+#   NVIDIA (nvidia-smi) -> CUDA wheels | Intel Arc / Iris -> XPU wheels | anything else -> CPU wheels.
+# Override with the DRIFTAI_TORCH environment variable: cu128, cu126, xpu or cpu.
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -50,8 +52,45 @@ $py = Join-Path $Root ".venv\Scripts\python.exe"
 
 Run $py @("-m", "pip", "install", "--upgrade", "pip")
 
-Write-Host "Installing PyTorch with Intel XPU support..." -ForegroundColor Cyan
-Run $py @("-m", "pip", "install", "torch", "torchvision", "torchaudio", "--index-url", "https://download.pytorch.org/whl/xpu")
+# ---- Smart PyTorch installer: pick the wheel for this PC's GPU -------------------------------------
+function Get-GpuNames {
+    try { return @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { return @() }
+}
+function Get-TorchFlavor {
+    if ($env:DRIFTAI_TORCH) { return $env:DRIFTAI_TORCH.ToLower() }
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        try {
+            & cmd /c "nvidia-smi -L >nul 2>nul"
+            if ($LASTEXITCODE -eq 0) { return "cu128" }
+        } catch { }
+    }
+    $gpus = (Get-GpuNames) -join "; "
+    if ($gpus -match "NVIDIA") { return "cu128" }
+    if ($gpus -match "Intel.*(Arc|Iris)") { return "xpu" }
+    return "cpu"
+}
+$TorchIndex = @{
+    "cu128" = "https://download.pytorch.org/whl/cu128"
+    "cu126" = "https://download.pytorch.org/whl/cu126"
+    "xpu"   = "https://download.pytorch.org/whl/xpu"
+    "cpu"   = "https://download.pytorch.org/whl/cpu"
+}
+$Flavor = Get-TorchFlavor
+if (-not $TorchIndex.ContainsKey($Flavor)) { throw "DRIFTAI_TORCH=$Flavor is not one of: $($TorchIndex.Keys -join ', ')" }
+$Gpus = (Get-GpuNames) -join ", "
+if ($Gpus) { Write-Host "Graphics found: $Gpus" }
+switch ($Flavor) {
+    { $_ -like "cu*" } { Write-Host "NVIDIA GPU detected - installing PyTorch with CUDA ($Flavor)..." -ForegroundColor Cyan }
+    "xpu" { Write-Host "Intel Arc / Iris graphics detected - installing PyTorch with Intel XPU support..." -ForegroundColor Cyan }
+    default {
+        Write-Host "No NVIDIA or Intel Arc GPU detected - installing the CPU build of PyTorch (works on any PC)." -ForegroundColor Cyan
+        if ($Gpus -match "AMD|Radeon") {
+            Write-Host "  AMD GPU found: PyTorch has no official Windows AMD build. Optional: pip install torch-directml," -ForegroundColor Yellow
+            Write-Host "  then pick 'Other GPU' in the dashboard's Compute Hardware selector." -ForegroundColor Yellow
+        }
+    }
+}
+Run $py @("-m", "pip", "install", "torch", "torchvision", "torchaudio", "--index-url", $TorchIndex[$Flavor])
 
 Write-Host "Installing gymnasium, stable-baselines3, websockets..." -ForegroundColor Cyan
 Run $py @("-m", "pip", "install", "-r", "rl/requirements.txt")
@@ -66,7 +105,7 @@ Write-Host "Setting up the local PaperMC 1.21.11 training server (local_server/)
 # bukkit.yml (connection-throttle: -1) and ops.json (Referee pre-opped at level 4).
 Run "node" @("scripts/setup_local_server.js")
 
-Write-Host "Checking for the Intel Arc iGPU..." -ForegroundColor Cyan
-& $py -c "import torch; print('torch', torch.__version__); ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); print('XPU available:', ok); print('Active Compute Device: Intel Arc iGPU (xpu)' if ok else 'XPU NOT available - update your Intel graphics driver')"
+Write-Host "Checking which compute hardware PyTorch can use..." -ForegroundColor Cyan
+& $py -m rl.device   # lists Auto / CPU / Intel Arc XPU / NVIDIA CUDA and what this PC would really use
 
 Write-Host "Setup complete. Next: scripts\train.bat (starts the local server for you)" -ForegroundColor Green

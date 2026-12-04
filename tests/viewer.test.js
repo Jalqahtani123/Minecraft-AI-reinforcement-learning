@@ -31,6 +31,11 @@ assert.ok(app.includes("from 'three/addons/OrbitControls.js'"));
 for (const id of ['wizard', 'card-train', 'card-fight', 'card-screen', 'fight-form', 'screen-form', 'btn-share', 'share-panel', 'btn-copy', 'pin-dialog', 'banner', 'btn-menu']) {
   assert.ok(html.includes(`id="${id}"`), id);
 }
+for (const text of ['Compute Hardware', 'id="hw-top"', 'id="hw-select"', 'id="hw-custom"', 'id="hw-active"',
+  'Auto (Fastest Available)', 'CPU (Any PC)', 'Integrated Graphics (Intel Arc / iGPU)', 'NVIDIA GPU (CUDA)', 'Other GPU (AMD / Apple / Custom)']) {
+  assert.ok(html.includes(text), text);
+}
+assert.ok(app.includes('/api/settings'), 'app.js uses /api/settings');
 for (const text of ['1. Start Learning Cycle', '2. Fight Bot (1v1 / Team Battle)', '3. Control My Screen [F8 Stop]', 'Microsoft login',
   'GPU</label>', 'Steps/sec', 'data-key="sprint"', 'data-key="lmb"', 'data-key="rmb"', 'id="presets"', 'JOIN &amp; FIGHT', 'START SCREEN CONTROL', 'F8', 'Share Online', 'Copy Link', 'value="127.0.0.1:25565"']) {
   assert.ok(html.includes(text), text);
@@ -85,6 +90,9 @@ function request(port, method, url, body, extra = {}) {
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'driftai-viewer-'));
   const rewardsFile = path.join(dir, 'rewards.json');
+  const hwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'driftai-hw-'));
+  const settingsFile = path.join(hwDir, 'settings.json');
+  fs.copyFileSync(path.join(ROOT, 'config', 'settings.json'), settingsFile);
   const calls = [];
   const fakeManager = {
     watchIndex: 1,
@@ -117,7 +125,7 @@ async function main() {
     },
   };
   const vcfg = { ...cfg, viewer: { ...cfg.viewer, host: '127.0.0.1', port: 0, ws_port: 0, interval_ms: 50 } };
-  const viewer = new Viewer(vcfg, fakeManager, { rewardsFile });
+  const viewer = new Viewer(vcfg, fakeManager, { rewardsFile, settingsFile });
   await viewer.start();
   const { http: port, ws } = viewer.ports();
   try {
@@ -192,6 +200,36 @@ async function main() {
     assert.strictEqual((await request(port, 'GET', '/api/rewards')).json.values.hit_landed, 2.25);
     assert.strictEqual((await request(port, 'POST', '/api/rewards', { nope: 1 })).status, 400);
     assert.deepStrictEqual(fs.readdirSync(dir), ['rewards.json']);
+
+    // Compute Hardware Selector: GET/POST /api/settings -> atomic config/settings.json + live push to the trainer
+    const before = fs.readFileSync(settingsFile, 'utf8');
+    let hw = await request(port, 'POST', '/api/settings', { compute_device: 'xpu' });
+    assert.match(hw.json.message, /Integrated Graphics.*saved - used when the AI brain starts/, 'no trainer connected: saved for later');
+    fs.writeFileSync(settingsFile, before);
+    fakeManager.push = (msg) => {
+      fakeManager.pushed.push(msg);
+      return true;
+    };
+    hw = await request(port, 'GET', '/api/settings');
+    assert.deepStrictEqual([hw.json.compute_device, hw.json.custom_device], ['auto', '']);
+    assert.deepStrictEqual(hw.json.options.map((o) => o.label), ['Auto (Fastest Available)', 'CPU (Any PC)',
+      'Integrated Graphics (Intel Arc / iGPU)', 'NVIDIA GPU (CUDA)', 'Other GPU (AMD / Apple / Custom)']);
+    hw = await request(port, 'POST', '/api/settings', { compute_device: 'cuda', custom_device: 'ignored' });
+    assert.strictEqual(hw.status, 200);
+    assert.match(hw.json.message, /NVIDIA GPU \(CUDA\).*no restart/);
+    assert.deepStrictEqual(fakeManager.pushed.pop(), { type: 'device', compute_device: 'cuda', custom_device: '', source: 'dashboard' });
+    const after = fs.readFileSync(settingsFile, 'utf8');
+    assert.strictEqual(JSON.parse(after).compute_device, 'cuda');
+    assert.strictEqual(after, before.replace('"compute_device": "auto"', '"compute_device": "cuda"'), 'only that value changed');
+    hw = await request(port, 'POST', '/api/settings', { compute_device: 'other', custom_device: 'CUDA:1' });
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(settingsFile, 'utf8')).custom_device, hw.json.custom_device], ['cuda:1', 'cuda:1']);
+    assert.strictEqual((await request(port, 'POST', '/api/settings', { compute_device: 'other', custom_device: 'rm -rf /' })).status, 400);
+    assert.strictEqual((await request(port, 'POST', '/api/settings', { compute_device: 'tpu' })).status, 400);
+    assert.strictEqual((await request(port, 'POST', '/api/settings', { compute_device: 'cpu' }, cf)).status, 403, 'spectators cannot switch');
+    assert.deepStrictEqual(fs.readdirSync(hwDir), ['settings.json'], 'no temp files left');
+    viewer.setInfo({ gpu: 'CPU', gpu_device: 'cpu', gpu_warning: 'No NVIDIA GPU (CUDA) was found. Using the CPU instead.' });
+    hw = await request(port, 'GET', '/api/settings');
+    assert.deepStrictEqual([hw.json.active, hw.json.device, /CPU instead/.test(hw.json.warning)], ['CPU', 'cpu', true]);
 
     const cmd = await request(port, 'POST', '/api/command', { cmd: 'save', arg: 'best' });
     assert.deepStrictEqual([cmd.status, cmd.json.message], [200, 'save ok']);

@@ -28,7 +28,7 @@ from stable_baselines3 import PPO
 from rl.bridge import BridgeError
 from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
-from rl.device import device_label, get_device
+from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay
 from rl.netinfo import dashboard_banner
 from rl.screen_control import ScreenError, make_screen_controller
@@ -135,7 +135,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     def hud():
         bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": mode, "skill": skills[0].skill,
                        "deterministic": deterministic, "paused": paused,
-                       "screen": screen.status() if screen is not None else None, "gpu": gpu})
+                       "screen": screen.status() if screen is not None else None, **hud_info(device)})
 
     while True:
         if screen is not None and screen.stop_requested():
@@ -150,6 +150,15 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if ev.get("type") == "skill":
                 value = [sk.set_skill(ev.get("value", 10)) for sk in skills][0]
                 print(f"\nSkill set to {value}/10")
+            if ev.get("type") == "device":  # Compute Hardware Selector: move the policy live
+                r = select_device(ev.get("compute_device", "auto"), ev.get("custom_device", ""))
+                if r.device != device:
+                    policy.to(r.device)
+                    model.device = policy.device
+                    device = r.device
+                    print(f"\n[device] now playing on {r.label}")
+                gpu = r.label
+                hud()
         for cmd, arg, _src in cmds:
             if cmd == "quit":
                 try:
@@ -287,7 +296,8 @@ def main(argv=None) -> None:
         target = resolve_target(args)
     except TargetError as exc:
         raise SystemExit(f"error: {exc}")
-    device = get_device()  # prints "Active Compute Device: Intel Arc iGPU (xpu)"
+    settings = load_settings()
+    device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
     print(f"Connecting {target.bots} DriftAI bot(s) ({target.bots}v{target.bots}) to {target.label()} "
           "- inference only, nothing is stored.")
@@ -298,7 +308,7 @@ def main(argv=None) -> None:
     from rl.runner import run
 
     try:
-        run({"mode": "play", "bots": target.bots}, load_settings(), device, train_fn=None, play_fn=run_inference,
+        run({"mode": "play", "bots": target.bots}, settings, device, train_fn=None, play_fn=run_inference,
             terminal=terminal)
     finally:
         terminal.stop_requested.set()

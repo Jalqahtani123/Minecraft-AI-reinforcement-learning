@@ -8,6 +8,11 @@ const RULES = [
     help: 'Open the link shown above in a browser, type the code, and sign in with the Minecraft account the bot should use. You only do this once: the login is remembered on this PC.',
   },
   {
+    test: /using the cpu instead/i,
+    title: "Your chosen hardware isn't available - using the CPU",
+    help: 'Training and fights still work, just slower. Pick another option under Compute Hardware (top bar, or the Brain & Rewards drawer); the details below say what to install.',
+  },
+  {
     test: /online.?mode|invalid session|not authenticated|failed to verify username|premium|authenticat|microsoft (account|login)|session ?server/i,
     title: 'This server needs real Microsoft accounts',
     help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. Vanilla Open-to-LAN worlds check accounts too. Tick "Microsoft login" in the Fight Bot card (1 bot per Minecraft account), set online-mode=false on a server you own, or use the bundled local server (offline, no account needed).',

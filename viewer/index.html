@@ -38,6 +38,17 @@
     <div class="stat"><label>Kit</label><b id="kit">--</b></div>
     <div id="conn" class="pill off">offline</div>
     <div class="top-actions">
+      <!-- Compute Hardware Selector (also in the Brain & Rewards drawer) -->
+      <label class="hw-pill" data-control title="Compute Hardware: where the neural network runs. Switches live, no restart.">
+        <span>Compute</span>
+        <select id="hw-top" class="hw-select" aria-label="Compute Hardware">
+          <option value="auto">Auto (Fastest Available)</option>
+          <option value="cpu">CPU (Any PC)</option>
+          <option value="xpu">Integrated Graphics (Intel Arc / iGPU)</option>
+          <option value="cuda">NVIDIA GPU (CUDA)</option>
+          <option value="other">Other GPU (AMD / Apple / Custom)</option>
+        </select>
+      </label>
       <span id="role" class="pill role" title="What you can do on this dashboard">--</span>
       <button id="btn-pin" class="ghost" hidden>Enter PIN</button>
       <button id="btn-menu" class="ghost" data-control hidden>Stop &amp; Menu</button>
@@ -199,6 +210,19 @@
         <button data-cmd="team" data-arg="5">5v5</button>
       </div>
       <div id="cmd-status" class="status"></div>
+
+      <h3>Compute Hardware <small>where the neural network runs - switches live, no restart</small></h3>
+      <select id="hw-select" class="hw-select" aria-label="Compute Hardware">
+          <option value="auto">Auto (Fastest Available)</option>
+          <option value="cpu">CPU (Any PC)</option>
+          <option value="xpu">Integrated Graphics (Intel Arc / iGPU)</option>
+          <option value="cuda">NVIDIA GPU (CUDA)</option>
+          <option value="other">Other GPU (AMD / Apple / Custom)</option>
+      </select>
+      <input id="hw-custom" hidden maxlength="20" spellcheck="false" autocomplete="off"
+        placeholder="custom device: mps, cuda:1, xpu:0, privateuseone:0 (empty = detect)">
+      <p class="hint" id="hw-active">Active: --</p>
+      <div id="hw-status" class="status"></div>
 
       <h3>What the brain is rewarded for <small>saved to config/rewards.json, used from the next rollout</small></h3>
       <h5>One-click presets</h5>

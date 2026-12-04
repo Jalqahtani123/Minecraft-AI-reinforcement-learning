@@ -25,7 +25,7 @@ from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
 from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.dashboard import Dashboard
-from rl.device import device_label, get_device
+from rl.device import device_label, get_device, hud_info, move_model, select_device
 from rl.env import ArenaVecEnv
 from rl.netinfo import dashboard_banner
 from rl.opponent import OpponentPool
@@ -52,7 +52,10 @@ class Session:
         self.next_request = None
         self.dash = None
         self.max_steps = None  # rl.starter: stop after this many env steps
-        self.gpu = None  # "Intel Arc iGPU (xpu)" or "CPU" for the dashboard badge
+        self.gpu = None  # "Intel(R) Arc(TM) 140V GPU (xpu)", "CPU", ... for the dashboard badge
+        self.device = "cpu"
+        self.pending_device = None  # (compute_device, custom_device) from the dashboard, applied between rollouts
+        self.hw = None  # ResolvedDevice of the last dashboard switch
 
     # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
@@ -114,8 +117,30 @@ class Session:
         sps = self.dash.sps if self.dash else None
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
-            "sps": sps, "deterministic": self.deterministic, "paused": self.paused, "gpu": self.gpu,
+            "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
+            **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
+
+    def apply_pending_device(self) -> None:
+        """Compute Hardware Selector: move the model to the newly chosen device without restarting training."""
+        if self.pending_device is None:
+            return
+        pref, custom = self.pending_device
+        self.pending_device = None
+        r = select_device(pref, custom)
+        if r.device != self.device:
+            move_model(self.model, r.device)
+            if self.pool is not None:
+                self.pool.to(r.device)
+            self.device = r.device
+            print(f"\n[device] now training on {r.label}")
+        else:
+            print(f"\n[device] already on {r.label}")
+        self.gpu = r.label
+        self.hw = r
+        if self.dash is not None:
+            self.dash.gpu = r.label
+        self.notify_hud()
 
     def set_paused(self, value: bool) -> None:
         if self.paused == value:
@@ -178,8 +203,11 @@ class Session:
         return None
 
     def handle_event(self, ev):
-        """In-game `!bot` events (mode / resize). Returns a stop reason or None."""
+        """In-game `!bot` events (mode / resize) and dashboard device changes. Returns a stop reason or None."""
         kind = ev.get("type")
+        if kind == "device":  # applied at the end of the current rollout
+            self.pending_device = (ev.get("compute_device", "auto"), ev.get("custom_device", ""))
+            return None
         if kind == "resize":
             self.next_request = {**self.carry(), "arenas": int(ev["n"])}
             return "restart"
@@ -283,6 +311,7 @@ class TrainCallback(BaseCallback):
 
     def _on_rollout_end(self) -> None:
         s = self.sess
+        s.apply_pending_device()
         if s.venv.rewards.reload():
             print("\n[rewards] config/rewards.json changed - new weights apply from this rollout")
         if s.venv.selfplay and self.num_timesteps - self._last_opp >= self.opp_every:
@@ -307,6 +336,7 @@ def run_duel(sess: Session, model):
         reason = sess.process() or sess.wait_while_paused()
         if reason in ("train", "quit", "restart"):
             break
+        sess.apply_pending_device()  # no rollout in duel mode: switch right away
         with torch.inference_mode():
             actions, _ = model.predict(obs, deterministic=True)
         obs, _, dones, _ = sess.top.step(actions)
@@ -391,6 +421,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         sess.kit = request["kit"]
     sess.max_steps = request.get("max_steps")
     sess.gpu = device_label(device)
+    sess.device = str(device)
     model, batch = _make_model(top, settings, n_bots, device, ckpts, resume or request.get("resume", False))
     sess.model = model
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
@@ -452,7 +483,7 @@ def main(argv=None) -> None:
     except ValueError as exc:
         p.error(str(exc))
 
-    device = get_device()  # prints "Active Compute Device: Intel Arc iGPU (xpu)"
+    device = get_device(settings)  # config compute_device: auto / cpu / xpu / cuda / other (safe CPU fallback)
     torch.set_default_dtype(torch.float32)
 
     from rl.play import run_inference

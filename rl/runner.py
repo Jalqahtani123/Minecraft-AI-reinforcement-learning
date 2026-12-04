@@ -12,7 +12,7 @@ import time
 
 from rl.bridge import Bridge, BridgeError
 from rl.config import bridge_url
-from rl.device import device_label
+from rl.device import active_device, hud_info, select_device
 from rl.terminal import Terminal
 
 TRAIN_MODES = ("train", "mannequin")
@@ -20,6 +20,7 @@ PLAY_MODES = ("play", "screen")
 
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
+    """Block until a mode request. Compute Hardware changes made while idle are applied right away."""
     print("Idle. Pick 1. Start Learning Cycle / 2. Fight Bot / 3. Control My Screen on the dashboard "
           "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
@@ -30,6 +31,9 @@ def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
         for ev in events:
             if ev.get("type") == "mode":
                 return ev
+            if ev.get("type") == "device":
+                r = select_device(ev.get("compute_device", "auto"), ev.get("custom_device", ""))
+                bridge.notify({"type": "hud", **r.hud()})
         time.sleep(0.2)
 
 
@@ -42,9 +46,10 @@ def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None,
         while mode["mode"] != "quit" and not (terminal.stop_requested.is_set() and mode["mode"] == "idle"):
             try:
                 bridge.connect()
-                bridge.notify({"type": "hud", "gpu": device_label(device)})  # dashboard GPU badge
+                bridge.notify({"type": "hud", **hud_info(active_device(device))})  # dashboard GPU badge
                 while mode["mode"] != "quit":
                     m = mode["mode"]
+                    device = active_device(device)  # the dashboard may have switched hardware
                     if m in TRAIN_MODES and train_fn:
                         mode = train_fn(bridge, settings, device, mode, resume, terminal)
                     elif m in PLAY_MODES and play_fn:

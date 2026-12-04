@@ -1,12 +1,12 @@
-# Native PyTorch with Intel XPU support (Intel Arc iGPU, torch.xpu).
-# scripts/setup.* install torch FIRST with:
-#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu
-# so the lines below are already satisfied. Do NOT install the deprecated
+# PyTorch is installed FIRST by scripts/setup.* with the build that matches this PC's GPU:
+#   NVIDIA  -> https://download.pytorch.org/whl/cu128   (CUDA)
+#   Intel Arc / Iris iGPU -> https://download.pytorch.org/whl/xpu (native torch.xpu)
+#   macOS   -> default PyPI wheels (Apple MPS)
+#   AMD (Linux) -> https://download.pytorch.org/whl/rocm6.4, anything else -> https://download.pytorch.org/whl/cpu
+# No index is pinned here, so this file never swaps the build setup chose. Do NOT install the deprecated
 # intel-extension-for-pytorch package; native torch.xpu replaces it.
---extra-index-url https://download.pytorch.org/whl/xpu
+# Optional (Windows, AMD / any DirectX 12 GPU): pip install torch-directml, then pick "Other GPU" in the dashboard.
 torch>=2.7
-torchvision
-torchaudio
 
 gymnasium>=0.29
 stable-baselines3>=2.3

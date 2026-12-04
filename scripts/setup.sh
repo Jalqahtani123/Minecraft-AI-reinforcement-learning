@@ -11,7 +11,24 @@ done
 PY=.venv/bin/python
 
 $PY -m pip install --upgrade pip
-$PY -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu
+
+# Smart PyTorch installer: NVIDIA -> CUDA wheels, AMD ROCm -> ROCm wheels, Intel Arc/Iris -> XPU wheels,
+# macOS -> default wheels (Apple MPS), anything else -> CPU wheels. Override: DRIFTAI_TORCH=cu128|cu126|rocm6.4|xpu|cpu|default
+flavor="${DRIFTAI_TORCH:-}"
+if [ -z "$flavor" ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then flavor=default
+  elif command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then flavor=cu128
+  elif command -v rocminfo >/dev/null || [ -d /opt/rocm ]; then flavor=rocm6.4
+  elif command -v lspci >/dev/null && lspci 2>/dev/null | grep -Eiq 'VGA|Display|3D' && lspci 2>/dev/null | grep -Ei 'VGA|Display|3D' | grep -Eiq 'Intel.*(Arc|Iris)'; then flavor=xpu
+  else flavor=cpu
+  fi
+fi
+echo "Installing PyTorch build: $flavor"
+if [ "$flavor" = default ]; then
+  $PY -m pip install torch torchvision torchaudio
+else
+  $PY -m pip install torch torchvision torchaudio --index-url "https://download.pytorch.org/whl/$flavor"
+fi
 $PY -m pip install -r rl/requirements.txt
 npm install --no-audit --no-fund
 mkdir -p models logs local_server
@@ -24,5 +41,5 @@ fi
 # bukkit.yml (connection-throttle: -1) and ops.json (Referee pre-opped at level 4).
 node scripts/setup_local_server.js
 
-$PY -c "import torch; ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); print('torch', torch.__version__, '| XPU available:', ok)"
+$PY -m rl.device  # which compute hardware PyTorch can use on this machine
 echo "Setup complete. Next: scripts/train.sh (starts the local server for you)"

@@ -23,7 +23,7 @@ def main() -> None:
     from rl.train import run_training
 
     settings = load_settings()
-    device = get_device()  # prints "Active Compute Device: Intel Arc iGPU (xpu)"
+    device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
     print(dashboard_banner(settings))
     print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Control My Screen in the browser. Ctrl+C here stops everything.")

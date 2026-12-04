@@ -193,3 +193,20 @@ main().then(
     process.exit(1);
   }
 );
+
+// ---- Compute Hardware Selector validation (bot/hardware.js) ----------------------------------------
+{
+  const { validateHardware, CUSTOM_DEVICE_RE, COMPUTE_IDS } = require('../bot/hardware');
+  assert.deepStrictEqual(COMPUTE_IDS, ['auto', 'cpu', 'xpu', 'cuda', 'other']);
+  assert.deepStrictEqual(validateHardware({ compute_device: 'XPU', custom_device: 'cuda:1' }), { compute_device: 'xpu', custom_device: '' });
+  assert.deepStrictEqual(validateHardware({ compute_device: 'other', custom_device: ' MPS ' }), { compute_device: 'other', custom_device: 'mps' });
+  assert.deepStrictEqual(validateHardware({ compute_device: 'other' }), { compute_device: 'other', custom_device: '' });
+  for (const ok of ['cpu', 'cuda:1', 'xpu:0', 'mps', 'privateuseone:0', 'dml']) assert.ok(CUSTOM_DEVICE_RE.test(ok), ok);
+  assert.throws(() => validateHardware({ compute_device: 'other', custom_device: 'cuda:1; rm -rf /' }), /not a device name/);
+  assert.throws(() => validateHardware({ compute_device: 'gpu' }), /auto, cpu, xpu, cuda, other/);
+  assert.throws(() => validateHardware({}), /compute_device/);
+  // the Python resolver uses the same custom-device rule
+  const py = require('fs').readFileSync(path.join(__dirname, '..', 'rl', 'device.py'), 'utf8');
+  assert.ok(py.includes(`re.compile(r"${CUSTOM_DEVICE_RE.source}")`), 'rl/device.py CUSTOM_RE matches bot/hardware.js');
+  console.log('hardware validation ok');
+}
