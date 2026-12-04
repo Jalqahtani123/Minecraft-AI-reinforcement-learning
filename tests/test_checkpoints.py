@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rl.checkpoints import LATEST, RollingCheckpoints, clean_tag
+import os
+
+from rl.checkpoints import LATEST, STARTER, RollingCheckpoints, clean_tag
 from rl.config import load_settings
 
 
@@ -46,6 +48,28 @@ class CheckpointTests(unittest.TestCase):
             ck.save_tagged(FakeModel(600 * 1024), "big")
             self.assertEqual([p.name for p in ck.list()], [LATEST])
             self.assertLessEqual(ck.total_bytes(), 1024 * 1024)
+
+    def test_starter_brain_fallback_and_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ck = RollingCheckpoints(tmp, max_checkpoints=2, max_total_mb=10)
+            starter = Path(tmp) / STARTER
+            starter.write_bytes(b"s" * 1000)
+            os.utime(starter, (1, 1))  # shipped long ago
+            self.assertEqual(ck.latest().name, STARTER, "first run loads the starter brain")
+            ck.save_tagged(FakeModel(1000), "mine")
+            self.assertEqual(ck.latest().name, "driftai_mine.zip", "your own checkpoint beats the starter")
+            ck.save_latest(FakeModel(1000))
+            self.assertEqual(ck.latest().name, LATEST)
+            names = sorted(p.name for p in ck.list())
+            self.assertEqual(names, ["driftai_mine.zip", LATEST], "starter pruned first: still max 2 files")
+
+    def test_starter_counts_toward_the_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / STARTER).write_bytes(b"s" * 1000)
+            ck = RollingCheckpoints(tmp, max_checkpoints=2, max_total_mb=10)
+            ck.save_latest(FakeModel(1000))
+            self.assertEqual(sorted(p.name for p in ck.list()), [LATEST, STARTER])
+            self.assertEqual(ck.latest().name, LATEST)
 
     def test_meta_counts_and_tags(self):
         with tempfile.TemporaryDirectory() as tmp:

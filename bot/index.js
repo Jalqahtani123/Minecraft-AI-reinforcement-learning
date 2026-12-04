@@ -1,8 +1,9 @@
 'use strict';
 
 // Entry point:
-//   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play] [--variant stand|strafe|jump]
+//   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play|screen] [--variant stand|strafe|jump]
 //   node bot/index.js [--team-size 1-10] ...                                (Team A vs Team B arenas)
+//   node bot/index.js --mode idle --wait-server                             (START.bat: dashboard first)
 //   node bot/index.js --mode play --external --host <host> --port <port> [--bots k] [--microsoft]
 
 const { load } = require('./config');
@@ -38,7 +39,9 @@ async function main() {
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);
   bridge.start();
-  await manager.init();
+  // --wait-server: START.bat starts this before the local Paper server is up; the dashboard opens
+  // immediately and the referee joins as soon as the server accepts connections.
+  await manager.init({ waitForServer: flag('wait-server') });
 
   const shutdown = async () => {
     log.info('shutting down...');

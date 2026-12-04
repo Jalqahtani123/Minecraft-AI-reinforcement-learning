@@ -2,6 +2,7 @@
 
 const { Arena } = require('./arena');
 const { PlaySession } = require('./play');
+const { ScreenSession } = require('./screen');
 const { Referee, NullReferee } = require('./referee');
 const { Viewer } = require('./viewer');
 const { VARIANTS } = require('./mannequin');
@@ -10,7 +11,8 @@ const { validateCount, validateTeamSize } = require('./counts');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MODES = ['idle', 'mannequin', 'scripted', 'selfplay', 'play'];
+const MODES = ['idle', 'mannequin', 'scripted', 'selfplay', 'play', 'screen'];
+const SOLO_MODES = ['play', 'screen']; // no arenas
 const BOT_NAME = /^(Red|Blue)(_\d+|\d+_\d+)$/;
 
 // Commands understood from the terminal, the dashboard and `!bot ...` chat.
@@ -30,6 +32,12 @@ class Manager {
     this.playBots = validateTeamSize(opts.bots || 1);
     this.kit = presetName(cfg.kit.preset);
     this.play = null;
+    this.screen = null;
+    this.target = null; // {host, port, auth} for play / screen; null = the configured server
+    this.screenPlayer = null;
+    this.notice = null; // last problem shown in the dashboard banner {level, text, t}
+    this.serverReady = this.external;
+    this._ready = null;
     this.mode = 'idle';
     this.variant = 'stand';
     this.paused = false;
@@ -42,20 +50,64 @@ class Manager {
   }
 
   arenaCount() {
-    return this.mode === 'play' ? 0 : this.arenas.length || this.count;
+    return SOLO_MODES.includes(this.mode) ? 0 : this.arenas.length || this.count;
   }
 
   currentArena() {
-    return this.mode === 'play' ? null : this.arenas[this.watchIndex - 1] || null;
+    return SOLO_MODES.includes(this.mode) ? null : this.arenas[this.watchIndex - 1] || null;
+  }
+
+  /** Show a problem (join error, kick, ...) in the dashboard banner; the UI translates it to plain English. */
+  report(text, level = 'error') {
+    this.notice = { level, text: String(text).slice(0, 500), t: Date.now() };
+    if (level === 'error') log.warn(text);
+    else log.info(text);
+  }
+
+  /** Is {host, port} the server this bot server manages (the local Paper server)? */
+  isHomeServer(t) {
+    if (!t) return true;
+    const local = (h) => ['127.0.0.1', 'localhost', '::1'].includes(String(h).toLowerCase());
+    const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase() || (local(a) && local(b));
+    return same(t.host, this.cfg.server.host) && Number(t.port) === Number(this.cfg.server.port);
+  }
+
+  /** cfg copy pointing at the requested play / screen server. */
+  _targetCfg() {
+    if (!this.target || this.isHomeServer(this.target)) return this.cfg;
+    return { ...this.cfg, server: { ...this.cfg.server, host: this.target.host, port: this.target.port, auth: this.target.auth || 'offline' } };
   }
 
   isBotName(name) {
-    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || /^DriftAI(_\d+)?$/.test(name);
+    const eyes = (this.cfg.screen && this.cfg.screen.observer_name) || 'DriftEyes';
+    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || name === eyes || /^DriftAI(_\d+)?$/.test(name);
   }
 
-  async init() {
-    await this.referee.connect();
-    this.viewer.start();
+  /**
+   * Dashboard first (so START.bat can open the browser right away), then the referee. With
+   * `waitForServer` the referee keeps retrying while the local Paper server is still booting.
+   */
+  async init(opts = {}) {
+    await this.viewer.start();
+    this._ready = this._connectReferee(opts.waitForServer ? opts.waitForServerS || 600 : 0);
+    await this._ready;
+  }
+
+  async _connectReferee(waitS) {
+    const deadline = Date.now() + waitS * 1000;
+    for (;;) {
+      try {
+        await this.referee.connect();
+        break;
+      } catch (err) {
+        if (Date.now() > deadline) {
+          this.report(`could not reach the Minecraft server at ${this.cfg.server.host}:${this.cfg.server.port}: ${err.message || err.code || err}`);
+          throw err;
+        }
+        await sleep(3000);
+      }
+    }
+    this.serverReady = true;
     this.referee.onChat((user, msg) => {
       this.handleChat(user, msg).catch((err) => {
         log.warn('chat command failed:', err.message);
@@ -80,11 +132,21 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, player }) {
     if (kit) this.setKit(kit);
     if (bots) this.playBots = validateTeamSize(bots);
+    if (SOLO_MODES.includes(mode) && !this.external) {
+      const next = host ? { host: String(host), port: Number(port) || 25565, auth: microsoft ? 'microsoft' : 'offline' } : null;
+      this.target = next && !this.isHomeServer(next) ? next : null;
+      if (mode === 'screen') this.screenPlayer = String(player || '');
+    }
     const p = this.setMode(mode, variant, 'python', n, t);
-    if (!this.external) return p;
+    if (!this.external) {
+      return p.catch((err) => {
+        this.report(`could not start ${mode}: ${err.message}`);
+        throw err;
+      });
+    }
     // Nothing to retry against a server we do not control: report the join error and exit.
     return p.catch((err) => {
       log.error(`could not join the server: ${err.message}`);
@@ -99,12 +161,26 @@ class Manager {
 
   _isActive(mode) {
     if (mode === 'idle') return true;
-    if (mode === 'play') return !!(this.play && this.play.active);
+    if (mode === 'play') return !!(this.play && this.play.active && this.play.targetKey === this._targetKey() && this.play.agents.length === this.playBots);
+    if (mode === 'screen') return !!(this.screen && this.screen.active && this.screen.player === this.screenPlayer && this.screen.targetKey === this._targetKey());
     return this.arenas.length > 0 && this.arenas.every((a) => a.started);
+  }
+
+  _targetKey() {
+    return this.target ? `${this.target.host}:${this.target.port}` : 'home';
+  }
+
+  async _stopSolo() {
+    if (this.play) await this.play.stop();
+    if (this.screen) await this.screen.stop();
+    this.play = null;
+    this.screen = null;
   }
 
   async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
+    const remote = SOLO_MODES.includes(mode) && this.target; // another server: no need for the local referee
+    if (mode !== 'idle' && !remote && !this.serverReady && this._ready) await this._ready;
     if (n !== undefined && n !== null) this.count = validateCount(n);
     if (teamSize !== undefined && teamSize !== null) this.teamSize = validateTeamSize(teamSize);
     variant = VARIANTS.includes(variant) ? variant : this.variant;
@@ -114,34 +190,64 @@ class Manager {
     switch (mode) {
       case 'idle':
         this.releaseAll();
+        if (!this.external) await this._stopSolo(); // dashboard menu: play / screen bots leave the world
         break;
       case 'mannequin':
       case 'scripted':
       case 'selfplay':
-        if (this.play) {
-          await this.play.stop();
-          this.play = null;
-        }
+        await this._stopSolo();
         await this.ensureArenas(this.count, this.teamSize);
         this.variant = variant;
         await Promise.all(this.arenas.map((a) => a.setMode(mode, variant)));
         break;
-      case 'play':
+      case 'play': {
         this.shutdownArenas();
+        const key = this._targetKey();
+        if (this.screen || (this.play && (this.play.targetKey !== key || this.play.agents.length !== this.playBots))) await this._stopSolo();
         if (!this.play) {
-          this.play = new PlaySession(this.cfg, this.referee, (u) => this.isBotName(u), {
-            external: this.external,
+          const away = !!this.target;
+          this.play = new PlaySession(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
+            external: this.external || away,
             bots: this.playBots,
             kit: this.kit,
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
+            onProblem: (text) => this.report(text),
           });
+          this.play.targetKey = key;
         }
-        await this.play.start();
+        try {
+          await this.play.start();
+        } catch (err) {
+          await this._stopSolo();
+          throw err;
+        }
         break;
+      }
+      case 'screen': {
+        if (!/^[A-Za-z0-9_]{3,16}$/.test(this.screenPlayer || '')) throw new Error('enter your Minecraft player name (3-16 letters, digits or _)');
+        this.shutdownArenas();
+        await this._stopSolo();
+        const away = !!this.target;
+        this.screen = new ScreenSession(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
+          player: this.screenPlayer,
+          external: this.external || away,
+          observerName: (this.cfg.screen && this.cfg.screen.observer_name) || 'DriftEyes',
+          onProblem: (text) => this.report(text),
+        });
+        this.screen.targetKey = this._targetKey();
+        try {
+          await this.screen.start();
+        } catch (err) {
+          await this._stopSolo();
+          throw err;
+        }
+        break;
+      }
       default:
         break;
     }
     this.mode = mode;
+    if (mode !== 'idle') this.notice = null; // a fresh start clears the last problem
     if (mode === 'mannequin') this.variant = variant;
     if (source === 'chat') this.push({ type: 'mode', mode, variant: this.variant });
     log.info(`mode -> ${mode}${mode === 'mannequin' ? ` (${this.variant})` : ''}, ${this.arenas.length} arena(s) of ${this.teamSize}v${this.teamSize}`);
@@ -222,6 +328,7 @@ class Manager {
   async resetAll() {
     await this._lock;
     if (this.mode === 'play') return this.play ? [this.play.collect()] : [];
+    if (this.mode === 'screen') return this.screen ? [this.screen.collect()] : [];
     if (this.mode === 'idle') return this._blank();
     await Promise.all(this.arenas.filter((a) => a.wantsReset()).map((a) => a.reset()));
     return this.arenas.map((a) => a.freshResult());
@@ -233,6 +340,11 @@ class Manager {
    */
   async stepAll(red, blue) {
     const stepMs = this.cfg.episode.step_ms;
+    if (this.mode === 'screen') {
+      // Python sends the actions to the real keyboard / mouse; Node only observes.
+      await sleep(stepMs);
+      return [this.screen ? this.screen.collect() : { ready: false, red: [], blue: [] }];
+    }
     if (this.mode === 'play') {
       if (!this.play || this.paused) {
         await sleep(stepMs);
@@ -328,8 +440,8 @@ class Manager {
   async shutdown() {
     this.viewer.stop();
     this.arenas.forEach((a) => a.stop());
-    if (this.play) await this.play.stop();
+    await this._stopSolo();
   }
 }
 
-module.exports = { Manager, MODES, COMMANDS };
+module.exports = { Manager, MODES, SOLO_MODES, COMMANDS };

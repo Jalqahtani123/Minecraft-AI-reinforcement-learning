@@ -37,6 +37,25 @@ const blankPending = () => ({
 const decay = (since, now, ms) => Math.max(0, 1 - (now - since) / ms);
 
 /** One headless mineflayer client: arena fighter, dummy, scripted opponent or a DriftAI play bot. */
+/** Plain text of a kick reason (a string, JSON text, or a chat component object). */
+function reasonText(reason) {
+  if (reason === null || reason === undefined) return '';
+  if (typeof reason === 'string') {
+    try {
+      return reasonText(JSON.parse(reason));
+    } catch (_) {
+      return reason;
+    }
+  }
+  if (typeof reason !== 'object') return String(reason);
+  if (reason.value !== undefined && reason.type) return reasonText(reason.value); // NBT-style component
+  let out = typeof reason.text === 'string' ? reason.text : reason.text ? reasonText(reason.text) : '';
+  if (reason.translate) out += reason.translate + (Array.isArray(reason.with) ? ` ${reason.with.map(reasonText).join(' ')}` : '');
+  if (Array.isArray(reason.extra)) out += reason.extra.map(reasonText).join('');
+  if (Array.isArray(reason)) out += reason.map(reasonText).join('');
+  return out || JSON.stringify(reason);
+}
+
 class Agent extends EventEmitter {
   constructor(username, cfg, team = null) {
     super();
@@ -160,11 +179,19 @@ class Agent extends EventEmitter {
       });
       bot.on('entityHurt', (e) => e && this.hurtSeen.set(e.id, Date.now()));
       bot.on('entitySwingArm', (e) => e && this.swingSeen.set(e.id, Date.now()));
-      bot.on('kicked', (reason) => log.warn(`${this.username} kicked:`, String(reason).slice(0, 160)));
+      bot.on('kicked', (reason) => {
+        const text = reasonText(reason).slice(0, 300);
+        log.warn(`${this.username} kicked:`, text);
+        this.emit('problem', `${this.username} was kicked: ${text}`);
+        clearTimeout(timer);
+        reject(new Error(`kicked: ${text}`));
+      });
       bot.on('error', (err) => {
         clearTimeout(timer);
-        log.warn(`${this.username} error: ${err && err.message}`);
-        reject(err);
+        const text = (err && (err.message || err.code)) || String(err);
+        log.warn(`${this.username} error: ${text}`);
+        this.emit('problem', `${this.username}: ${text}`);
+        reject(err instanceof Error ? err : new Error(text));
       });
       bot.once('end', () => {
         clearTimeout(timer);
@@ -731,4 +758,4 @@ class Agent extends EventEmitter {
   }
 }
 
-module.exports = { Agent, registry };
+module.exports = { Agent, registry, reasonText };

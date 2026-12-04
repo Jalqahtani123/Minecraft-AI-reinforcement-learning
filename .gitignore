@@ -11,6 +11,7 @@ __pycache__/
 
 # Trained models / logs stay local (checkpoint cap keeps them tiny)
 models/*.zip
+!models/starter_pro.zip
 models/*.pt
 logs/
 *.log

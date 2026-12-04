@@ -51,6 +51,7 @@ class Session:
         self.deterministic = False
         self.next_request = None
         self.dash = None
+        self.max_steps = None  # rl.starter: stop after this many env steps
 
     # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
@@ -257,6 +258,8 @@ class TrainCallback(BaseCallback):
 
     def _on_step(self) -> bool:
         s = self.sess
+        if s.max_steps and self.num_timesteps >= s.max_steps:
+            return self._stop("quit")
         reason = s.process() or s.wait_while_paused()
         if reason:
             return self._stop(reason)
@@ -378,6 +381,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     sess = Session(bridge, settings, venv, top, stats, cur, n, team, node, variant, stage, fixed, ckpts, terminal)
     if request.get("kit"):
         sess.kit = request["kit"]
+    sess.max_steps = request.get("max_steps")
     model, batch = _make_model(top, settings, n_bots, device, ckpts, resume or request.get("resume", False))
     sess.model = model
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])

@@ -1,5 +1,11 @@
 # DRIFTPVP-RL-Bot: human-like Minecraft 1.21.11 PvP AI, trained 100 % locally on an Intel Arc laptop
 
+## Quick Start
+
+1. Download and unzip the project, then double-click **`START.bat`**. The first run installs everything (a few minutes).
+2. Your browser opens **http://localhost:3001**. Pick **TRAIN MY BOT**, **FIGHT THE BOT** or **CONTROL MY SCREEN**.
+3. Keep the black window open while you play; press **Ctrl+C** there to save and stop everything.
+
 Rocket-League-style (RLGym / RLViser) reinforcement learning for Minecraft PvP:
 
 * **Team A vs Team B in any number of parallel arenas.** Each arena can be 1v1 up to 10v10 (`team_size`). All learner
@@ -17,6 +23,8 @@ Rocket-League-style (RLGym / RLViser) reinforcement learning for Minecraft PvP:
   does not forget how to beat its past selves.
 * **Strict disk cap:** at most **2 checkpoints and 10 MB** in `models/`. Rollouts live in RAM only.
 * **Fully local.** Setup downloads PaperMC 1.21.11 into `local_server/`; `train.bat` starts it, trains, then stops it.
+* **Beginner layer.** `START.bat` opens a 3-card welcome wizard, a plain-English error banner, a one-click **Share
+  Online** link (spectators + Host PIN), an offline copy of Three.js, and a ready-made starter brain.
 
 ```
  local_server/paper.jar  127.0.0.1:25565 (started / stopped by scripts/launcher.js)
@@ -117,8 +125,47 @@ detached (no console window, no Ctrl+C), so only Python sees the first Ctrl+C an
 ## 3. The dashboard (`http://localhost:3001`, phone: `http://<LAN-IP>:3001`)
 
 An RLViser-style **wireframe** view of the watched arena. There is no prismarine-viewer and no `canvas` package: the
-browser draws only lines with Three.js (`three@0.187.0` from jsDelivr) on a `#090d16` background, from 10 Hz telemetry
-on WebSocket port 3002.
+browser draws only lines with Three.js `0.187.0`, bundled in `viewer/vendor/` (`three.module.js`, `three.core.js`,
+`OrbitControls.js`), so it works 100 % offline with no CDN. The background is `#090d16` and telemetry arrives at
+10 Hz over the same-origin WebSocket `/ws` (port 3002 serves the same frames).
+
+### Welcome wizard (`START.bat`)
+
+`START.bat` starts the local server, the bot server and `rl/hub.py`, then opens the dashboard as soon as it answers.
+While nothing is running, three cards are shown:
+
+| Card | What one click does |
+|---|---|
+| **TRAIN MY BOT** | Parallel self-play training (`parallel_arenas` arenas). It saves to `models/latest.zip` as usual. |
+| **FIGHT THE BOT** | One form: **Server IP** (default `127.0.0.1:25565`, the bundled server), **Team Size** 1v1–10v10, **Kit** Sword / Axe+Shield / Full Utility, then **JOIN & FIGHT**. |
+| **CONTROL MY SCREEN** | A 3-step guide, then **START SCREEN CONTROL**. DriftAI plays through *your* Minecraft window with your keyboard and mouse. **F8 = emergency stop.** |
+
+**Stop & Menu** returns to the cards; training saves first. Connection and kick errors are shown in a **Plain-English
+Error Translator** banner, for example: "This server needs real Microsoft accounts (online mode)", "Nothing is
+answering at that address", "The server is full", "Minecraft version mismatch". The raw message stays visible under
+each translation.
+
+**Screen control (Windows only).**
+* **How it works:** an invisible helper bot, `DriftEyes`, joins the same world in spectator mode and reports your
+  position, aim and nearest opponent. The policy's actions become real `SendInput` key presses and mouse moves:
+  W/A/S/D, Space, Ctrl sprint, left click, right-click shield, and hotbar 1/2 for sword/axe. Utility items are not used.
+* **Safety:** input starts after a 5 s countdown. It pauses whenever the focused window is not Minecraft, and F8
+  releases every key at once. It can only be started from the PC itself (`localhost`).
+* **Sensitivity:** mouse speed assumes Minecraft sensitivity 100 % (`screen.mc_sensitivity: 0.5`).
+
+### Share Online + Host PIN
+
+The **Share Online** button runs `cloudflared tunnel --url http://localhost:3001`. If cloudflared is missing, it is
+installed once with `winget install --id Cloudflare.cloudflared -e`. The panel then shows the
+`https://….trycloudflare.com` link with a **Copy Link** button.
+
+* **Remote visitors** (tunnel traffic, recognised by Cloudflare's headers and the trycloudflare host) are read-only
+  **spectators**.
+* **The Host PIN** is a random 4-digit code, printed in the START.bat window at each start and shown only to you.
+  Visitors who enter it get control, but cannot start screen control or turn sharing on or off.
+* **This PC and devices on your home Wi-Fi** keep full control without a PIN.
+* **Protections:** wrong PINs are rate-limited (5 per visitor per minute, 30 overall per 15 minutes), and POSTs must be
+  same-origin JSON.
 
 * **Arena:** `EdgesGeometry` cage and floor grid.
 * **Players:** 0.6 × 1.8 × 0.6 hitboxes (Team A `#ff4757`, Team B `#38bdf8`, flashing `#ffffff` when hurt), a head
@@ -132,7 +179,8 @@ on WebSocket port 3002.
   validates and saves `config/rewards.json` atomically (temp file + rename); the trainer picks the change up at the
   next rollout.
 
-API: `GET /api/state`, `GET/POST /api/rewards`, `POST /api/command {cmd, arg}`, `POST /api/watch {arena}`. The dashboard
+API: `GET /api/state`, `GET/POST /api/rewards`, `POST /api/command {cmd, arg}`, `POST /api/watch {arena}`,
+`POST /api/start {mode: train|fight|screen}`, `POST /api/stop`, `POST /api/share/start|stop`, `POST /api/auth {pin}`. The dashboard
 listens on `0.0.0.0` so a phone on the same Wi-Fi can open it (set `viewer.host` to `127.0.0.1` to keep it local;
 Windows may ask to allow Node.js through the firewall).
 
@@ -242,6 +290,14 @@ changes (between rollouts); a half-written or invalid file is ignored and the pr
   deleted first and `latest.zip` never is. A checkpoint (256×256 MLP + optimizer state) is about 2.7 MB.
 * Writes are atomic (temp file + rename). Rollout buffers, opponent snapshots and telemetry stay in RAM; nothing
   else is logged to disk except the server / bot logs in `logs/`.
+* **Starter brain:** `models/starter_pro.zip` (about 0.9 MB) ships with the project. It holds weights only, with an
+  empty optimizer state. `train.py` and `play.py` load the newest checkpoint automatically, in this order: `latest.zip`,
+  then a tagged save, then `starter_pro.zip`. The starter counts toward the 2-file / 10 MB cap and is the first file
+  pruned once you have saves of your own.
+  * **How it was built:** `python -m rl.starter` (default 2,500 steps on 4 standing-dummy arenas), run inside
+    `node scripts/launcher.js --local-server --bot "--arenas 4 --mode idle" -- …`.
+  * **Limits:** 2,500 steps is a *warm-up*, not a trained fighter. It had not started landing hits yet; real skill
+    comes from **TRAIN MY BOT**.
 
 ## 9. Play: `play.bat`
 
@@ -265,10 +321,15 @@ Where should DriftAI play?            Match format:
 ```
 bot/      Node: referee (TeamA/TeamB), manager (arenas, commands), arena (rounds, eliminations, stalemate), agent
           (aim, mechanics, abilities, observations), aim.js, mechanics.js, kit.js, rewards.js, viewer.js, bridge, play
-viewer/   dashboard frontend: index.html, style.css, app.js (Three.js wireframe)
-rl/       Python: env (batched VecEnv), delay, opponent pool, train, terminal, checkpoints, rewards, curriculum, play
+          + access.js (Host PIN / spectators), share.js (cloudflared tunnel), screen.js (DriftEyes observer)
+viewer/   dashboard frontend: index.html, style.css, app.js (Three.js wireframe + wizard), errors.js (error translator),
+          vendor/ (three@0.187.0, offline)
+rl/       Python: env (batched VecEnv), delay, opponent pool, train, terminal, checkpoints, rewards, curriculum, play,
+          hub (START.bat), screen (SendInput + F8), starter (starter_pro.zip builder)
 config/   settings.json, rewards.json
-scripts/  setup / train / train_mannequin / play (.bat .sh), launcher.js, setup_local_server.js, run_tests.js
+models/   starter_pro.zip (shipped warm-up brain); your latest.zip / driftai_<tag>.zip appear here
+START.bat one double-click entry point (scripts/start.bat; Linux/macOS: scripts/start.sh)
+scripts/  setup / train / train_mannequin / play / start (.bat .sh), launcher.js, setup_local_server.js, run_tests.js
 tests/    offline tests (npm test)
 ```
 
@@ -281,7 +342,12 @@ starts Minecraft or a GPU job. Covered:
 * **Aim and mechanics:** GCD / acceleration / clamp, and every mechanic detector.
 * **Kits:** presets, no Mace.
 * **Rewards:** required values, Node/Python/JSON parity, validation and atomic save.
-* **Dashboard:** frontend checks and a live API test on free ports.
+* **Dashboard:** frontend checks (offline Three.js, wizard markup) and a live API test on free ports, including
+  spectator / PIN / CSRF / DNS-rebinding rules and the wizard's start / stop requests.
+* **Beginner layer:** Host PIN rate limits, the Share Online tunnel (fake cloudflared + winget), the error translator,
+  kick-reason parsing, screen-control observer features, and the screen controller against a fake keyboard/mouse
+  (countdown, focus loss, F8, mouse direction and sensitivity). A screen-mode inference loop and the starter brain
+  (< 2 MB, loads) are tested too.
 * **Commands:** command routing and terminal parsing, Ctrl+C staging.
 * **Training internals:** the 2-file / 10 MB cap, reaction delay, opponent pool and the batched env.
 * **End to end:** a full train → duel → pause → save → 1v1→2v2 restart → quit run against a fake bot server.
@@ -293,6 +359,11 @@ starts Minecraft or a GPU job. Covered:
 * **Joins time out or players are refused:** too many bots for `max-players`; use fewer arenas or a smaller team size,
   or re-run setup (`max-players=250`, `connection-throttle: -1`).
 * **Dashboard not reachable from the phone:** same Wi-Fi, allow Node.js in the Windows firewall, use the printed LAN URL.
+* **Browser did not open:** go to http://localhost:3001 yourself (START.bat waits up to ~2 minutes for the dashboard).
+* **Share Online fails:** check the internet connection, or install cloudflared manually
+  (`winget install --id Cloudflare.cloudflared -e`) and click the button again.
+* **Screen control does nothing:** click into the Minecraft window (input only goes to a window titled "Minecraft"),
+  type your exact in-game name, and use Minecraft sensitivity 100 %. Run Minecraft windowed or borderless.
 * **Old checkpoint ignored:** the observation/action layout changed (43 values, 9 heads). Training starts a fresh model;
   the cap prunes the old files.
 * **Gamerules:** 1.21.11 uses snake_case game rules (`immediate_respawn`, `keep_inventory`, `advance_time`,
@@ -304,5 +375,9 @@ starts Minecraft or a GPU job. Covered:
 >   every dashboard command; the live reward editor; Ctrl+C saving `latest.zip` and stopping Paper cleanly; play
 >   mode with 2 DriftAI bots against a test client.
 >
-> **Not tested yet:** the Windows `.bat` scripts and Intel Arc (`xpu`) on real hardware. Expect to tune
-> `episode.step_ms`, the aim settings and reward weights on the first run.
+> * `models/starter_pro.zip` was built here with the real 2,500-step warm-up against PaperMC 1.21.11 (CPU).
+>
+> **Not tested yet:** the Windows `.bat` scripts (including `START.bat`), Intel Arc (`xpu`), screen control's real
+> keyboard/mouse input, and a real cloudflared tunnel. All of these need real Windows hardware and internet access, and
+> are covered here only by offline tests with fakes. The new wizard flows have not been run against a live server yet.
+> Expect to tune `episode.step_ms`, the aim settings and reward weights on the first run.

@@ -199,5 +199,55 @@ class ArenaCountTests(unittest.TestCase):
             self.assertIn(dep, pkg["dependencies"])
 
 
+class BeginnerLayerTests(unittest.TestCase):
+    def test_single_entry_point(self):
+        start = read("START.bat")
+        self.assertIn("scripts\\start.bat", start)
+        inner = read("scripts/start.bat")
+        self.assertIn("bootstrap.bat", inner)
+        self.assertIn("rl.hub", inner)
+        self.assertIn("--bot-early", inner)
+        self.assertIn("open_when_ready.bat", inner)
+        self.assertIn('start "" "http://localhost:3001"', read("scripts/open_when_ready.bat"))
+        self.assertTrue((ROOT / "scripts" / "start.sh").exists())
+        for name in ("train", "play"):  # still work as direct shortcuts
+            self.assertIn(f"scripts\\{name}.bat", read(f"{name}.bat"))
+        self.assertIn("--wait-server", read("bot/index.js"))
+
+    def test_share_online_and_pin(self):
+        share = read("bot/share.js")
+        self.assertIn("'install', '--id', 'Cloudflare.cloudflared', '-e'", share)
+        self.assertIn("'tunnel', '--no-autoupdate', '--url', `http://localhost:${this.port}`", share)
+        self.assertIn("trycloudflare", share)
+        viewer = read("bot/viewer.js")
+        for route in ("/api/share/start", "/api/share/stop", "/api/auth", "/api/start", "/api/stop"):
+            self.assertIn(route, viewer)
+        self.assertIn("Host PIN", viewer)
+        self.assertIn("Host PIN|Share Online", read("scripts/launcher.js"))  # echoed to the terminal
+
+    def test_offline_three_js(self):
+        vendor = ROOT / "viewer" / "vendor"
+        for f in ("three.module.js", "three.core.js", "OrbitControls.js", "three.LICENSE"):
+            self.assertTrue((vendor / f).exists(), f)
+        self.assertIn("const REVISION = '187';", (vendor / "three.core.js").read_text(encoding="utf-8"))
+        self.assertNotIn("cdn.jsdelivr", read("viewer/index.html"))
+
+    def test_starter_brain_is_tracked_and_auto_loaded(self):
+        self.assertIn("!models/starter_pro.zip", read(".gitignore"))
+        self.assertIn('STARTER = "starter_pro.zip"', read("rl/checkpoints.py"))
+        for rel in ("rl/train.py", "rl/play.py"):
+            self.assertIn("ckpts.latest()", read(rel))
+        self.assertIn("2500", read("rl/starter.py"))
+
+    def test_hub_and_screen(self):
+        hub = read("rl/hub.py")
+        self.assertIn("run_training", hub)
+        self.assertIn("run_inference", hub)
+        self.assertIn('"screen"', read("rl/runner.py"))
+        screen = read("rl/screen.py")
+        self.assertIn("VK_F8 = 0x77", screen)
+        self.assertIn("SendInput", screen)
+
+
 if __name__ == "__main__":
     unittest.main()

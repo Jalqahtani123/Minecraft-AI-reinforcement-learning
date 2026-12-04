@@ -1,7 +1,8 @@
 """Mode C: pure real-match play. STRICT INFERENCE ONLY.
 
 1-10 DriftAI bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
-humans. The trained policy picks actions for all of them in one batched call per tick
+humans. The same loop also runs CONTROL MY SCREEN (mode "screen"): the policy's actions go to the
+real keyboard / mouse of the focused Minecraft window instead of a bot (see rl/screen.py; F8 stops). The trained policy picks actions for all of them in one batched call per tick
 (deterministic by default; `train` in the terminal switches to stochastic sampling, `duel` back). Nothing here trains, fills a
 rollout buffer, keeps experience, or writes to disk (bytecode writing is disabled too).
 `!bot skill <1-10>` only post-processes actions (reaction delay + aim smoothing).
@@ -24,11 +25,13 @@ import numpy as np
 import torch
 from stable_baselines3 import PPO
 
+from rl.bridge import BridgeError
 from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device
 from rl.delay import FrameStacker, ObsDelay
 from rl.netinfo import dashboard_banner
+from rl.screen import ScreenError, make_screen_controller
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.skill import SkillController
 from rl.terminal import HELP, Terminal
@@ -41,20 +44,57 @@ def _neutral(env_cfg):
     return neutral
 
 
-def run_inference(bridge, settings, device, request=None, terminal=None) -> dict:
-    """Drive k DriftAI bots (one team) with one batched policy call per 50 ms tick. Writes nothing."""
+def _notice(bridge, text, level="error") -> None:
+    """Show a message in the dashboard banner (fire-and-forget)."""
+    bridge.notify({"type": "notice", "level": level, "text": text})
+
+
+HELLO_KEYS = ("host", "port", "kit", "player", "microsoft")
+
+
+def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
+    """Drive k DriftAI bots (one team) - or your own Minecraft window in screen mode - with one batched
+    policy call per 50 ms tick. Writes nothing."""
     request = request or {}
+    mode = "screen" if request.get("mode") == "screen" else "play"
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     s, env_cfg = settings["storage"], settings["env"]
     ckpts = RollingCheckpoints(ROOT / s["model_dir"], "driftai", s["max_checkpoints"], s["max_total_mb"])
-    ckpt = ckpts.latest()
-    hello = {"type": "hello", "mode": "play"}
-    if request.get("bots"):
-        hello["bots"] = int(request["bots"])
-    ack = bridge.request(hello, timeout=900)
+    ckpt = ckpts.latest()  # newest checkpoint: latest.zip, a tagged save, or the shipped starter_pro.zip
     if ckpt is None:
         print("No trained model found in models/. Run scripts/train first. Pausing.")
+        _notice(bridge, "No trained model found in models/ - click TRAIN MY BOT first.")
         return {"mode": "idle"}
+    screen = None
+    if mode == "screen":
+        try:
+            screen = (controller_factory or make_screen_controller)(settings)
+        except ScreenError as exc:
+            print(f"\n{exc}")
+            _notice(bridge, str(exc))
+            return {"mode": "idle"}
+    hello = {"type": "hello", "mode": mode}
+    if request.get("bots") and mode == "play":
+        hello["bots"] = int(request["bots"])
+    hello.update({k: request[k] for k in HELLO_KEYS if request.get(k) not in (None, "")})
+    try:
+        ack = bridge.request(hello, timeout=900)
+    except BridgeError as exc:
+        if bridge.is_closed:
+            raise
+        print(f"\nCould not start {mode}: {exc}. Back to the menu.")
+        return {"mode": "idle"}
+    if screen is not None:
+        screen.arm()
+    try:
+        return _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen)
+    finally:
+        if screen is not None:
+            screen.release()
+
+
+def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen) -> dict:
+    env_cfg = settings["env"]
 
     # Read-only load: weights go to the device; the unused rollout buffer is dropped so no
     # experience can ever be stored.
@@ -69,7 +109,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None) -> dict
         print(f"{ckpt.name} was trained with a different observation layout. Retrain with scripts/train.")
         return {"mode": "idle"}
     n_stack = flat // obs_dim
-    k = max(1, int(ack.get("bots") or request.get("bots") or 1))
+    k = 1 if screen is not None else max(1, int(ack.get("bots") or request.get("bots") or 1))
     delay_ticks = int(settings.get("reaction_delay_ticks", 0))
     neutral = _neutral(env_cfg)
     start_skill = ack.get("skill", settings["play"]["skill"])
@@ -84,15 +124,23 @@ def run_inference(bridge, settings, device, request=None, terminal=None) -> dict
     gpu = device_label(device)
     print(f"Loaded {ckpt.name} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
           f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
+    if screen is not None:
+        print(f"SCREEN CONTROL for {request.get('player')}: click into your Minecraft window within "
+              f"{screen.countdown_left():.0f}s. Press F8 at any time to stop instantly.")
     print(dashboard_banner(settings))
     print(HELP)
     last_print = last_hud = 0.0
 
     def hud():
-        bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": "play", "skill": skills[0].skill,
-                       "deterministic": deterministic, "paused": paused})
+        bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": mode, "skill": skills[0].skill,
+                       "deterministic": deterministic, "paused": paused,
+                       "screen": screen.status() if screen is not None else None})
 
     while True:
+        if screen is not None and screen.stop_requested():
+            print("\nF8 pressed: every key and mouse button released. Screen control stopped.")
+            _notice(bridge, "Screen control stopped with F8 - all keys and mouse buttons were released.", "info")
+            return {"mode": "idle"}
         cmds, events = terminal.poll(bridge)
         for ev in events:
             if ev.get("type") == "mode":
@@ -138,6 +186,8 @@ def run_inference(bridge, settings, device, request=None, terminal=None) -> dict
             ready[i] = bool(b.get("ready"))
             if ready[i]:
                 obs[i] = b["obs"]
+                if screen is not None:
+                    screen.patch_obs(obs[i])
         fresh = np.nonzero(ready & ~was_ready)[0]
         if fresh.size:
             delay.reset_rows(fresh, obs[fresh])
@@ -153,6 +203,8 @@ def run_inference(bridge, settings, device, request=None, terminal=None) -> dict
             else:
                 skills[i].reset()
                 actions[i] = list(neutral)
+        if screen is not None:
+            screen.apply(actions[0] if ready[0] and not paused else None)
 
         now = time.time()
         if now - last_hud > 2.0:
@@ -161,9 +213,10 @@ def run_inference(bridge, settings, device, request=None, terminal=None) -> dict
         if now - last_print > 1.0:
             last_print = now
             fighting = int(ready.sum())
+            what = f"screen: {screen.status()}" if screen is not None else f"Bots: {k} | Fighting: {fighting}/{k}"
             sys.stdout.write(
-                f"\rGPU: {gpu} | Mode: play ({'duel' if deterministic else 'stochastic'}, inference-only) | Bots: {k} "
-                f"| Fighting: {fighting}/{k} | Skill: {skills[0].skill}/10 | Data collected: 0 B   "
+                f"\rGPU: {gpu} | Mode: {mode} ({'duel' if deterministic else 'stochastic'}, inference-only) | {what} "
+                f"| Skill: {skills[0].skill}/10 | Data collected: 0 B   "
             )
             sys.stdout.flush()
 

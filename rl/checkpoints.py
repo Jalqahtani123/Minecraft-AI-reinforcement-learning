@@ -3,6 +3,10 @@
 `models/latest.zip` is overwritten by autosaves and by the clean Ctrl+C / `quit` shutdown.
 `save <tag>` writes `models/driftai_<tag>.zip`; the oldest extra file is deleted whenever the cap
 would be exceeded (latest.zip is never pruned). `models/meta.json` (stage + Elo) is a few bytes.
+
+`models/starter_pro.zip` is the small warm-up brain shipped with the project (rl/starter.py, < 2 MB,
+no optimizer state). It counts toward the same 2-file / 10 MB cap and is the first file pruned once
+you have trained checkpoints of your own; until then play and training start from it automatically.
 """
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ import re
 from pathlib import Path
 
 LATEST = "latest.zip"
+STARTER = "starter_pro.zip"
 _TAG = re.compile(r"[^A-Za-z0-9_-]+")
 
 
@@ -35,16 +40,21 @@ class RollingCheckpoints:
         return self.dir / LATEST
 
     def list(self):
-        """Checkpoint zips (latest.zip + driftai_*.zip), oldest -> newest by modification time."""
+        """Checkpoint zips (latest.zip, driftai_*.zip, starter_pro.zip), oldest -> newest by modification time."""
         if not self.dir.is_dir():
             return []
-        items = [p for p in self.dir.iterdir() if p.name == LATEST or (p.name.startswith(f"{self.prefix}_") and p.suffix == ".zip")]
+        items = [p for p in self.dir.iterdir()
+                 if p.name in (LATEST, STARTER) or (p.name.startswith(f"{self.prefix}_") and p.suffix == ".zip")]
         return sorted(items, key=lambda p: (p.stat().st_mtime, p.name))
 
     def latest(self):
+        """The checkpoint to load: latest.zip, else the newest tagged save, else the shipped starter brain."""
         if self.latest_path.exists():
             return self.latest_path
         items = self.list()
+        own = [p for p in items if p.name != STARTER]
+        if own:
+            return own[-1]
         return items[-1] if items else None
 
     def total_bytes(self) -> int:
@@ -68,7 +78,9 @@ class RollingCheckpoints:
         return self._write(model, self.dir / f"{self.prefix}_{clean_tag(tag)}.zip")
 
     def prune(self) -> None:
-        extras = [p for p in self.list() if p.name != LATEST]
+        # The starter brain goes first (it is only a warm-up), then the oldest tagged saves.
+        items = self.list()
+        extras = [p for p in items if p.name == STARTER] + [p for p in items if p.name not in (LATEST, STARTER)]
         while extras and len(extras) + (1 if self.latest_path.exists() else 0) > self.max_checkpoints:
             extras.pop(0).unlink()
         while extras and self.total_bytes() > self.max_total_bytes:

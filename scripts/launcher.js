@@ -1,11 +1,14 @@
 'use strict';
 
 // Runs a command with its helpers' lifetimes tied to it:
-//   node scripts/launcher.js [--local-server] [--bot "<bot/index.js args>"] [--bot-log <file|none>] -- <cmd> [args...]
+//   node scripts/launcher.js [--local-server] [--bot "<bot/index.js args>"] [--bot-early] [--bot-log <file|none>] -- <cmd> [args...]
 //
 //   --local-server  start local_server/paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui), wait until
 //                   127.0.0.1:<port> is ready, and send `stop` to it when the command exits
 //   --bot           start the Node bot server (bot/index.js) after the server is ready; stopped on exit
+//   --bot-early     START.bat: start the bot server (and the Python command) right away with --wait-server,
+//                   so the dashboard is up while Paper is still booting
+// The bot server's log goes to --bot-log; its Dashboard / Host PIN / Share Online lines are echoed here.
 // The command (e.g. the Python trainer) runs in the foreground with inherited stdio.
 //
 // Ctrl+C: the helpers run detached (own process group, hidden window on Windows), so Ctrl+C only
@@ -13,7 +16,7 @@
 // on the 1st press (os._exit on the 2nd); the launcher then stops the bot server and sends `stop`
 // to Paper so the world is saved. A 3rd press kills everything immediately.
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -27,7 +30,7 @@ const HELPER = { detached: true, windowsHide: true };
 const log = (...a) => console.log('[launcher]', ...a);
 
 function parseArgs(argv) {
-  const out = { localServer: false, bot: null, botLog: null, cmd: [] };
+  const out = { localServer: false, bot: null, botEarly: false, botLog: null, cmd: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--') {
@@ -37,6 +40,7 @@ function parseArgs(argv) {
     if (a === '--local-server') out.localServer = true;
     else if (a === '--bot') out.bot = (argv[++i] || '').split(/\s+/).filter(Boolean);
     else if (a === '--bot-log') out.botLog = argv[++i];
+    else if (a === '--bot-early') out.botEarly = true;
     else throw new Error(`unknown launcher flag ${a}`);
   }
   if (!out.cmd.length) throw new Error('no command given after --');
@@ -85,7 +89,7 @@ function findJava() {
   return 'java';
 }
 
-async function startLocalServer() {
+async function startLocalServer(quiet = false, onSpawn = () => {}) {
   const ls = settings.local_server;
   const dir = path.join(ROOT, ls.dir);
   const jar = path.join(dir, ls.jar);
@@ -100,6 +104,7 @@ async function startLocalServer() {
   const args = [...ls.java_args, '-jar', ls.jar, '--nogui'];
   log(`starting local server: java ${args.join(' ')}`);
   const child = spawn(findJava(), args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], ...HELPER });
+  onSpawn(child);
   child.stdin.on('error', () => {});
   let sawDone = false;
   const onData = (d) => {
@@ -111,7 +116,7 @@ async function startLocalServer() {
   child.on('error', (e) => log(`could not start java: ${e.message} (install Java 21: https://adoptium.net)`));
 
   const deadline = Date.now() + ls.ready_timeout_s * 1000;
-  process.stdout.write(`[launcher] waiting for 127.0.0.1:${port} (first start generates the world)`);
+  if (!quiet) process.stdout.write(`[launcher] waiting for 127.0.0.1:${port} (first start generates the world)`);
   for (;;) {
     if (state.aborting) {
       process.stdout.write('\n');
@@ -123,23 +128,46 @@ async function startLocalServer() {
       child.kill();
       throw new Error(`local server not ready after ${ls.ready_timeout_s}s; see logs/local_server.log`);
     }
-    process.stdout.write('.');
+    if (!quiet) process.stdout.write('.');
     await sleep(1000);
   }
-  process.stdout.write('\n');
+  if (!quiet) process.stdout.write('\n');
   log(`local server ready on 127.0.0.1:${port}`);
   return child;
 }
 
+// Bot-server log lines worth showing in this console (the rest stays in the log file).
+const ECHO = /Dashboard:|Host PIN|Share Online|could not reach the Minecraft server/;
+
 function startBot(botArgs, botLog) {
-  let stdio = 'ignore';
-  if (botLog && botLog !== 'none') {
-    fs.mkdirSync(path.dirname(path.resolve(ROOT, botLog)), { recursive: true });
-    const fd = fs.openSync(path.resolve(ROOT, botLog), 'w');
-    stdio = ['ignore', fd, fd];
+  const file = botLog && botLog !== 'none' ? path.resolve(ROOT, botLog) : null;
+  let out = null;
+  if (file) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    out = fs.createWriteStream(file);
   }
   log(`starting bot server: node bot/index.js ${botArgs.join(' ')}`);
-  return spawn(process.execPath, [path.join('bot', 'index.js'), ...botArgs], { cwd: ROOT, stdio, ...HELPER });
+  const child = spawn(process.execPath, [path.join('bot', 'index.js'), ...botArgs], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...HELPER });
+  let partial = '';
+  const onData = (d) => {
+    if (out) out.write(d);
+    const lines = (partial + d.toString()).split(/\r?\n/);
+    partial = lines.pop();
+    for (const line of lines) if (ECHO.test(line)) console.log(`[bot] ${line.replace(/^\[\d\d:\d\d:\d\d\]\s+(WARN\s+|ERROR\s+)?/, '')}`);
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.once('exit', () => out && out.end());
+  return child;
+}
+
+/** Windows: TerminateProcess skips Node's exit handlers, so kill the whole tree (cloudflared included). */
+function killTree(child) {
+  if (process.platform === 'win32' && child.pid) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  } else {
+    child.kill('SIGTERM');
+  }
 }
 
 async function stopChild(child, name, softMs, stopFn) {
@@ -167,7 +195,7 @@ async function main() {
   let interrupts = 0;
 
   const cleanup = async () => {
-    await stopChild(bot, 'bot server', 10000, (c) => c.kill('SIGTERM'));
+    await stopChild(bot, 'bot server', 10000, killTree);
     await stopChild(server, 'local server', 60000, (c) => c.stdin.write('stop\n'));
   };
   const hardKill = () => {
@@ -204,8 +232,27 @@ async function main() {
   }
 
   try {
-    if (opts.localServer) server = await startLocalServer();
-    if (opts.bot && !state.aborting) bot = startBot(opts.bot, opts.botLog);
+    if (opts.botEarly) {
+      // Dashboard first: the bot server waits for Paper itself (--wait-server).
+      if (opts.bot) bot = startBot([...opts.bot, '--wait-server'], opts.botLog);
+      if (opts.localServer) {
+        log('starting the local Minecraft server in the background (first start generates the world, ~1 min)');
+        startLocalServer(true, (child) => {
+          server = child;
+        })
+          .then((child) => {
+            if (child) server = child;
+            if (!state.aborting) log('local server ready');
+          })
+          .catch((err) => {
+            if (err.server) server = err.server;
+            log(err.message);
+          });
+      }
+    } else {
+      if (opts.localServer) server = await startLocalServer();
+      if (opts.bot && !state.aborting) bot = startBot(opts.bot, opts.botLog);
+    }
     if (!state.aborting) {
       cmd = spawn(opts.cmd[0], opts.cmd.slice(1), { cwd: ROOT, stdio: 'inherit' });
       cmd.on('error', (e) => log(`could not run ${opts.cmd[0]}: ${e.message}`));

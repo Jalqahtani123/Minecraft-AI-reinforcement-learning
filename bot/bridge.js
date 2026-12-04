@@ -74,6 +74,9 @@ class Bridge {
         case 'hud':
           m.viewer.setInfo(msg);
           break;
+        case 'notice': // fire-and-forget from Python (no reply): shown in the dashboard banner
+          m.report(String(msg.text || ''), msg.level === 'info' ? 'info' : 'error');
+          break;
         case 'reset_all':
           this._send(ws, { type: 'reset_all_result', results: await m.resetAll() });
           break;

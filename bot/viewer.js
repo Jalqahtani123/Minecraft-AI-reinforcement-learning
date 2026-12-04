@@ -2,22 +2,32 @@
 
 // RLViser-style dashboard backend. No prismarine-viewer, no native `canvas`: the browser draws a
 // line-only Three.js scene from telemetry, so it runs on any Node version and on mobile Safari.
-//   http://<host>:3001        viewer/index.html, style.css, app.js + JSON API
-//   ws://<host>:3002          telemetry frames for the watched arena (every viewer.interval_ms)
-// API: GET /api/state, GET /api/rewards, POST /api/rewards (atomic write of config/rewards.json),
-//      POST /api/command {cmd, arg}, POST /api/watch {arena}
+//   http://<host>:3001        viewer/ (index.html, style.css, app.js, errors.js, vendor/three.*) + JSON API
+//   ws://<host>:3001/ws       telemetry frames for the watched arena (same origin: works through the
+//                             public Share Online link too); ws://<host>:3002 serves the same frames
+// API (GET = everyone, POST = host / PIN holders only):
+//   GET  /api/ping, /api/state, /api/rewards
+//   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
+//   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
+//   POST /api/share/start, /api/share/stop                               (this PC only)
+//   POST /api/auth {pin}                                                  (remote visitors)
 
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const { WebSocketServer } = require('ws');
+const { Access } = require('./access');
 const { ROOT } = require('./config');
+const { validateCount, validateTeamSize } = require('./counts');
+const { presetName } = require('./kit');
+const { Share } = require('./share');
 const { REWARD_META, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
 const STATIC = path.join(ROOT, 'viewer');
-const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js' };
+const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js', '/errors.js': 'errors.js' };
+const VENDOR = path.join(STATIC, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
 
@@ -54,10 +64,51 @@ function readBody(req, limit = 64 * 1024) {
   });
 }
 
-const send = (res, code, obj) => {
-  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+const send = (res, code, obj, headers = {}) => {
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
   res.end(JSON.stringify(obj));
 };
+
+const NO_TRAINER = 'The AI brain is not running yet. Start it with START.bat and keep that window open.';
+
+/** "host[:port]" -> {host, port}. Defaults to the local server 127.0.0.1:25565. */
+function parseServer(text) {
+  const raw = String(text === undefined || text === null ? '' : text).trim() || '127.0.0.1:25565';
+  let host = raw;
+  let port = 25565;
+  const i = raw.lastIndexOf(':');
+  if (i > 0 && raw.indexOf(':') === i) {
+    host = raw.slice(0, i);
+    port = /^\d{1,5}$/.test(raw.slice(i + 1)) ? Number(raw.slice(i + 1)) : NaN;
+  }
+  if (!/^[A-Za-z0-9.-]{1,253}$/.test(host)) throw new Error(`"${raw}" is not a server address (example: 127.0.0.1:25565 or play.example.net)`);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`the port in "${raw}" must be a number from 1 to 65535`);
+  return { host, port };
+}
+
+/** Wizard card -> mode request for Python (pushed over the bridge). Throws on bad input. */
+function buildStartRequest(body = {}) {
+  const mode = String(body.mode || '').toLowerCase();
+  if (mode === 'train') {
+    const req = { type: 'mode', mode: 'train', stage: 'parallel_selfplay', source: 'dashboard' };
+    if (body.arenas !== undefined && body.arenas !== null && body.arenas !== '') req.arenas = validateCount(parseInt(body.arenas, 10));
+    return req;
+  }
+  if (mode === 'fight') {
+    const { host, port } = parseServer(body.server);
+    const bots = validateTeamSize(parseInt(String(body.team || 1).split('v')[0], 10));
+    const kit = String(body.kit || 'sword').toLowerCase();
+    presetName(kit); // throws "kit must be one of: sword, axe, utility"
+    return { type: 'mode', mode: 'play', bots, kit, host, port, source: 'dashboard' };
+  }
+  if (mode === 'screen') {
+    const player = String(body.player || '').trim();
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('enter your Minecraft player name (3-16 letters, digits or _)');
+    const { host, port } = parseServer(body.server);
+    return { type: 'mode', mode: 'screen', player, host, port, source: 'dashboard' };
+  }
+  throw new Error('mode must be train, fight or screen');
+}
 
 class Viewer {
   constructor(cfg, manager, opts = {}) {
@@ -65,6 +116,10 @@ class Viewer {
     this.manager = manager;
     this.v = cfg.viewer;
     this.rewardsFile = opts.rewardsFile || REWARDS_FILE;
+    this.access = opts.access || new Access({ pin: opts.pin });
+    this.share = opts.share || new Share({ port: this.v.port });
+    this.share.pinHint = this.access.pin;
+    this.wsSame = null;
     this._rw = { mtime: -1, values: null };
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
@@ -94,7 +149,9 @@ class Viewer {
       this.server.listen(this.v.port, this.v.host, () => {
         const port = this.server.address().port;
         const lan = lanAddresses().map((ip) => `http://${ip}:${port}`);
+        this.share.port = port;
         log.info(`Dashboard: http://localhost:${port}${lan.length ? `  | phone (same Wi-Fi): ${lan.join(', ')}` : ''}`);
+        log.info(`Host PIN: ${this.access.pin}  (give it only to people you want to control the bot through your Share Online link)`);
         resolve();
       });
       this.server.once('error', resolve);
@@ -106,6 +163,13 @@ class Viewer {
     });
     this.wss.on('error', (e) => log.warn(`dashboard telemetry: ${e.message}`));
     this.wss.on('connection', (ws) => ws.send(JSON.stringify(this.frame(false))));
+    // Same-origin telemetry at /ws (the only one that works through the public tunnel).
+    this.wsSame = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+    this.wsSame.on('connection', (ws) => ws.send(JSON.stringify(this.frame(false))));
+    this.server.on('upgrade', (req, socket, head) => {
+      if (new URL(req.url, 'http://localhost').pathname !== '/ws') return socket.destroy();
+      this.wsSame.handleUpgrade(req, socket, head, (ws) => this.wsSame.emit('connection', ws, req));
+    });
     this.timer = setInterval(() => this.broadcast(), this.v.interval_ms);
     return Promise.all([httpUp, wsUp]);
   }
@@ -121,12 +185,21 @@ class Viewer {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.share.stop();
     try {
+      if (this.wsSame) {
+        for (const ws of this.wsSame.clients) ws.terminate();
+        this.wsSame.close();
+      }
       if (this.wss) this.wss.close();
-      if (this.server) this.server.close();
+      if (this.server) {
+        this.server.close();
+        if (this.server.closeAllConnections) this.server.closeAllConnections();
+      }
     } catch (_) {
       /* ignore */
     }
+    this.wsSame = null;
     this.wss = null;
     this.server = null;
   }
@@ -155,10 +228,13 @@ class Viewer {
     if (arena) {
       fighters = arena.telemetry();
       center = arena.center;
-    } else if (m.play && m.play.active) {
-      fighters = m.play.telemetry();
-      const first = fighters[0];
-      center = first ? { x: Math.round(first.x), y: Math.round(first.y), z: Math.round(first.z) } : null;
+    } else {
+      const solo = m.mode === 'screen' ? m.screen : m.play;
+      if (solo && solo.active) {
+        fighters = solo.telemetry();
+        const first = fighters[0];
+        center = first ? { x: Math.round(first.x), y: Math.round(first.y), z: Math.round(first.z) } : null;
+      }
     }
     const flashes = this.flashes;
     if (consume) this.flashes = [];
@@ -175,18 +251,35 @@ class Viewer {
       reach: this.cfg.combat.reach,
       center,
       info: this.info,
+      server_ready: m.serverReady !== false,
+      trainer: !!(m.bridge && m.bridge.control),
+      notice: m.notice || null,
       fighters,
       flashes,
     };
   }
 
   broadcast() {
-    if (!this.wss || this.wss.clients.size === 0) {
+    const clients = [...(this.wss ? this.wss.clients : []), ...(this.wsSame ? this.wsSame.clients : [])];
+    if (!clients.length) {
       this.flashes = [];
       return;
     }
     const msg = JSON.stringify(this.frame());
-    for (const ws of this.wss.clients) if (ws.readyState === 1) ws.send(msg);
+    for (const ws of clients) if (ws.readyState === 1) ws.send(msg);
+  }
+
+  /** What this visitor may do (sent with /api/state). The PIN is only ever shown to the host. */
+  accessInfo(req) {
+    const role = this.access.role(req);
+    const out = { role, can_control: role !== 'spectator', this_pc: this._isThisPc(req) };
+    if (role === 'host') out.pin = this.access.pin;
+    return out;
+  }
+
+  _isThisPc(req) {
+    const ip = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+    return (ip === '127.0.0.1' || ip === '::1') && !this.access.isRemote(req);
   }
 
   async _handle(req, res) {
@@ -197,36 +290,77 @@ class Viewer {
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)], 'Cache-Control': 'no-store' });
       return res.end(fs.readFileSync(file));
     }
-    if (p === '/api/state' && req.method === 'GET') return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port });
-    if (p === '/api/rewards' && req.method === 'GET') return send(res, 200, { values: this.rewards(), meta: REWARD_META });
-    if (p === '/api/rewards' && req.method === 'POST') {
-      try {
-        const values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), await readBody(req)));
-        return send(res, 200, { ok: true, values });
-      } catch (e) {
-        return send(res, 400, { error: e.message });
-      }
+    if (req.method === 'GET' && p.startsWith('/vendor/')) {
+      const name = path.basename(p);
+      const file = path.join(VENDOR, name);
+      if (!/^[\w.-]+\.js$/.test(name) || !fs.existsSync(file)) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'public, max-age=86400' });
+      return res.end(fs.readFileSync(file));
     }
-    if (p === '/api/command' && req.method === 'POST') {
-      try {
-        const body = await readBody(req);
-        const message = await this.manager.handleCommand(String(body.cmd || ''), body.arg, 'dashboard');
-        return send(res, 200, { ok: true, message });
-      } catch (e) {
-        return send(res, 400, { error: e.message });
+    if (req.method === 'GET') {
+      if (p === '/api/ping') return send(res, 200, { ok: true });
+      if (p === '/api/state') {
+        return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
+      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META });
+      return res.writeHead(404).end();
     }
-    if (p === '/api/watch' && req.method === 'POST') {
-      try {
-        const body = await readBody(req);
-        await this.manager.watch(parseInt(body.arena, 10));
-        return send(res, 200, { ok: true });
-      } catch (e) {
-        return send(res, 400, { error: e.message });
+    if (req.method !== 'POST' || !p.startsWith('/api/')) return res.writeHead(404).end();
+    if (!Access.sameOrigin(req)) return send(res, 403, { error: 'cross-site request blocked' });
+
+    if (p === '/api/auth') {
+      const body = await readBody(req, 1024).catch(() => ({}));
+      const r = this.access.login(req, body.pin);
+      if (!r.ok) return send(res, 403, { error: r.error });
+      const secure = String(req.headers['x-forwarded-proto'] || '').includes('https') || String(req.headers['cf-visitor'] || '').includes('https');
+      return send(res, 200, { ok: true, role: 'pin' }, { 'Set-Cookie': this.access.cookieFor(r.token, secure) });
+    }
+    if (!this.access.canControl(req)) {
+      return send(res, 403, { error: 'Spectator mode: you can watch, but only the host (or someone with the 4-digit Host PIN) can control the bot.' });
+    }
+    try {
+      const body = await readBody(req);
+      return send(res, 200, { ok: true, ...(await this._post(p, body, req)) });
+    } catch (e) {
+      return send(res, e.status || 400, { error: e.message });
+    }
+  }
+
+  async _post(p, body, req) {
+    const m = this.manager;
+    const fail = (status, message) => Object.assign(new Error(message), { status });
+    switch (p) {
+      case '/api/rewards':
+        return { values: writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), body)) };
+      case '/api/command':
+        return { message: await m.handleCommand(String(body.cmd || ''), body.arg, 'dashboard') };
+      case '/api/watch':
+        await m.watch(parseInt(body.arena, 10));
+        return {};
+      case '/api/start': {
+        const msg = buildStartRequest(body);
+        if (msg.mode === 'screen' && !this._isThisPc(req)) {
+          throw fail(403, 'Screen control moves the mouse and keyboard of this PC, so it can only be started from this PC (http://localhost:3001).');
+        }
+        if (!m.push(msg)) throw fail(409, NO_TRAINER);
+        m.notice = null;
+        const label = { train: 'Training with parallel self-play', play: `Sending ${msg.bots} DriftAI bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
+        return { message: `${label}...` };
       }
+      case '/api/stop':
+        if (!m.push({ type: 'mode', mode: 'idle', source: 'dashboard' })) await m.setMode('idle', undefined, 'dashboard');
+        return { message: 'stopped - back to the menu' };
+      case '/api/share/start':
+      case '/api/share/stop':
+        if (!this._isThisPc(req)) throw fail(403, 'Only this PC can turn the public link on or off.');
+        if (p === '/api/share/stop') return { share: this.share.stop() };
+        this.share.start().catch(() => {});
+        await new Promise((r) => setTimeout(r, 50));
+        return { share: this.share.status() };
+      default:
+        throw fail(404, `unknown endpoint ${p}`);
     }
-    res.writeHead(404).end();
   }
 }
 
-module.exports = { Viewer, lanAddresses };
+module.exports = { Viewer, lanAddresses, parseServer, buildStartRequest };

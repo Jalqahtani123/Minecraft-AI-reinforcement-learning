@@ -28,6 +28,7 @@ class PlaySession {
     this.kit = opts.kit || 'utility';
     this.onChat = opts.onChat || null;
     this.agents = playNames(cfg.server.play_name, opts.bots || 1).map((n) => new Agent(n, cfg, null));
+    if (opts.onProblem) this.agents.forEach((a) => a.on('problem', opts.onProblem));
     this.names = new Set(this.agents.map((a) => a.username));
     this.lastScan = 0;
     this.active = false;

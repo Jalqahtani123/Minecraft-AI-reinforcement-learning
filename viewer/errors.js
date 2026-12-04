@@ -1,0 +1,114 @@
+// Plain-English Error Translator: technical connection / kick errors -> what happened and what to do.
+// Pure function (no DOM), unit-tested in tests/viewer.test.js.
+
+const RULES = [
+  {
+    test: /online.?mode|invalid session|not authenticated|failed to verify username|premium|authenticat|microsoft (account|login)|session ?server/i,
+    title: 'This server needs real Microsoft accounts',
+    help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. On your own server set online-mode=false in server.properties (the bundled local server already does), open a Singleplayer world to LAN instead, or log the bots in with play.bat --server HOST:PORT --microsoft.',
+  },
+  {
+    test: /server is full|full server|too many players|max.?players/i,
+    title: 'The server is full',
+    help: 'There are no free player slots. Pick a smaller team size, ask the owner to raise max-players, or use the bundled local server (250 slots).',
+  },
+  {
+    test: /white.?list|not white-?listed/i,
+    title: 'The bots are not on the whitelist',
+    help: 'This server only lets in whitelisted players. In the server console run: whitelist add DriftAI (and DriftAI_2, DriftAI_3, ... for bigger teams, or DriftEyes for screen control).',
+  },
+  {
+    test: /\bbanned\b/i,
+    title: 'The bot is banned on this server',
+    help: 'Ask the server owner to unban the bot (pardon DriftAI), or play on the bundled local server.',
+  },
+  {
+    test: /outdated (client|server)|incompatible|unsupported (protocol|version)|version mismatch|wrong version|protocol version/i,
+    title: 'Minecraft version mismatch',
+    help: 'The bots speak Minecraft 1.21.11. Use a server on that version (the bundled local server is), or one with ViaVersion installed.',
+  },
+  {
+    test: /already (logged|connected|online)|name.*(taken|in use)|same (name|username)|duplicate/i,
+    title: 'A player with that name is already online',
+    help: 'Another DriftAI copy (or someone using the same name) is still connected. Wait 30 seconds and try again, or stop the other copy.',
+  },
+  {
+    test: /ECONNREFUSED|connection refused/i,
+    title: 'Nothing is answering at that address',
+    help: 'Check that the server is running (or that your Singleplayer world is opened to LAN) and that the IP and port are right. For LAN worlds use the port Minecraft shows in chat, e.g. 127.0.0.1:55916.',
+  },
+  {
+    test: /ENOTFOUND|EAI_AGAIN|getaddrinfo|could not be resolved/i,
+    title: "That server address doesn't exist",
+    help: 'Check the spelling of the server address (example: play.example.net or 192.168.1.20:25565).',
+  },
+  {
+    test: /ETIMEDOUT|timed? ?out|EHOSTUNREACH|ENETUNREACH|unreachable/i,
+    title: "The server didn't answer in time",
+    help: 'Check the IP and port, that this PC and the server are on the same network (for LAN games), and that no firewall is blocking the port.',
+  },
+  {
+    test: /ECONNRESET|socket hang up|end of stream|connection (was )?(closed|reset)|disconnected/i,
+    title: 'The server closed the connection',
+    help: 'The server dropped the bot. It may be restarting, protected by an anti-bot plugin, or kicking unknown players. Try again in a moment.',
+  },
+  {
+    test: /flying|spam|cheat|anti.?bot|illegal|kicked for/i,
+    title: 'The server kicked the bot (anti-cheat or anti-spam)',
+    help: 'This server does not allow bots. Use the bundled local server or your own world opened to LAN.',
+  },
+  {
+    test: /not found in this world|player .* not found/i,
+    title: "DriftAI can't see your player",
+    help: 'Join the same server with your Minecraft client and check that the name you typed matches your in-game name exactly.',
+  },
+  {
+    test: /windows only/i,
+    title: 'Screen control needs Windows',
+    help: 'CONTROL MY SCREEN sends real keyboard and mouse input and only works on a Windows PC. Use FIGHT THE BOT instead.',
+  },
+  {
+    test: /only be started from this pc|moves the mouse and keyboard/i,
+    title: 'Start screen control on the PC itself',
+    help: 'Open http://localhost:3001 on the PC that runs Minecraft and click START SCREEN CONTROL there.',
+  },
+  {
+    test: /cloudflared/i,
+    title: "The public link couldn't be created",
+    help: 'Check the internet connection. If cloudflared did not install by itself, run: winget install --id Cloudflare.cloudflared -e, then click Share Online again.',
+  },
+  {
+    test: /spectator mode|host pin/i,
+    title: "You're watching as a spectator",
+    help: 'Only the host can control the bot. Ask them for the 4-digit Host PIN and enter it with the PIN button.',
+  },
+  {
+    test: /ai brain is not running|no trainer connected|start scripts\/train/i,
+    title: "The AI brain isn't running",
+    help: 'Start the bot with START.bat and keep that black window open, then try again.',
+  },
+  {
+    test: /no trained model/i,
+    title: 'No trained brain yet',
+    help: 'Click TRAIN MY BOT first (models/starter_pro.zip is normally included; it may have been deleted).',
+  },
+  {
+    test: /could not reach the minecraft server/i,
+    title: "The local Minecraft server didn't start",
+    help: 'Java 21 may be missing or another program uses port 25565. Look at logs/local_server.log, or re-run START.bat (it installs Java on first run).',
+  },
+  {
+    test: /stopped with f8/i,
+    title: 'Screen control stopped',
+    help: 'F8 released every key and mouse button. Click START SCREEN CONTROL to hand over control again.',
+  },
+];
+
+/** {title, help, raw} for any error text. Unknown errors keep their original wording. */
+export function translateError(text) {
+  const raw = String(text === undefined || text === null ? '' : text).trim();
+  for (const r of RULES) if (r.test.test(raw)) return { title: r.title, help: r.help, raw };
+  return { title: 'Something went wrong', help: raw || 'Unknown error.', raw };
+}
+
+export const ERROR_RULES = RULES.length;

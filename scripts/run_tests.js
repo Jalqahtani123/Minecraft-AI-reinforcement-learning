@@ -43,8 +43,10 @@ console.log('JavaScript syntax');
 for (const f of [...jsFiles('bot'), ...jsFiles('scripts'), ...jsFiles('tests')]) {
   step(f, () => run(process.execPath, ['--check', f]));
 }
-// The dashboard frontend is an ES module (imports Three.js from the CDN in the browser).
-step('viewer/app.js (ES module)', () => run(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(ROOT, 'viewer', 'app.js'), 'utf8') }));
+// The dashboard frontend is ES modules (Three.js r187 is bundled in viewer/vendor/, no CDN).
+for (const f of ['app.js', 'errors.js']) {
+  step(`viewer/${f} (ES module)`, () => run(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(ROOT, 'viewer', f), 'utf8') }));
+}
 
 console.log('JavaScript unit tests');
 for (const f of jsFiles('tests').filter((x) => x.endsWith('.test.js'))) {

@@ -129,6 +129,12 @@
   "play": {
     "skill": 10
   },
+  "screen": {
+    "observer_name": "DriftEyes",
+    "mc_sensitivity": 0.5,
+    "countdown_s": 5,
+    "window_title": "Minecraft"
+  },
   "curriculum": {
     "enabled": true,
     "stages": [

@@ -1,7 +1,10 @@
-// DriftAI RLViser-style viewer: line-only Three.js scene fed by ws://<host>:3002 telemetry.
+// DriftAI RLViser-style viewer: line-only Three.js scene fed by same-origin /ws telemetry.
 // Everything is drawn relative to the watched arena's centre. No block textures, no canvas module.
+// Three.js r187 is served from /vendor (bundled, works offline). Beginner layer: welcome wizard,
+// Share Online link, Host PIN for remote visitors and the Plain-English Error Translator.
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OrbitControls } from 'three/addons/OrbitControls.js';
+import { translateError } from '/errors.js';
 
 const COLORS = { TeamA: 0xff4757, TeamB: 0x38bdf8, hurt: 0xffffff, ray: 0x2ed573, cage: 0x22d3ee, grid: 0x334155 };
 const EYE = 1.62;
@@ -104,6 +107,7 @@ let builtRadius = null;
 let reach = 3;
 
 function applyFrame(fr) {
+  updateWizard(fr);
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
   if (builtRadius !== fr.radius) {
@@ -242,7 +246,7 @@ function updateHud(fr) {
   $('stage').textContent = i.stage || fr.mode;
   $('win').textContent = pct(i.win_rate);
   $('sps').textContent = i.sps ? Math.round(i.sps) : '--';
-  $('mode').textContent = `${fr.paused ? 'PAUSED' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'PLAY' : 'TRAIN'}`;
+  $('mode').textContent = `${fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'PLAY' : 'TRAIN'}`;
   $('team').textContent = `${fr.team_size}v${fr.team_size}`;
   $('kit').textContent = fr.kit;
   $('btn-pause').textContent = fr.paused ? 'Resume' : 'Pause';
@@ -290,7 +294,168 @@ function status(id, text, kind = '') {
   const el = $(id);
   el.textContent = text;
   el.className = `status ${kind}`;
+  if (kind === 'err') showError(text);
 }
+
+// ---- Plain-English Error Translator banner ------------------------------------------------------
+let bannerRaw = null;
+function showError(text, level = 'error') {
+  const t = translateError(text);
+  bannerRaw = t.raw;
+  $('banner').className = `banner${level === 'info' ? ' info' : ''}`;
+  $('banner-title').textContent = t.title;
+  $('banner-help').textContent = t.help;
+  $('banner-raw').textContent = t.raw && t.raw !== t.help ? `details: ${t.raw}` : '';
+  $('banner').hidden = false;
+}
+$('banner-close').addEventListener('click', () => {
+  $('banner').hidden = true;
+});
+
+// ---- welcome wizard ------------------------------------------------------------------------------
+let access = { role: 'host', can_control: true, this_pc: true };
+let lastNotice = 0;
+let wizardCard = null;
+const wasIdle = { v: null };
+
+function applyAccess(a) {
+  if (!a) return;
+  access = a;
+  document.body.classList.toggle('spectator', !a.can_control);
+  document.body.classList.toggle('thispc', !!a.this_pc);
+  const role = $('role');
+  role.textContent = a.role === 'host' ? (a.this_pc ? 'Host' : 'Host (LAN)') : a.role === 'pin' ? 'Controller' : 'Spectator';
+  role.className = `pill role${a.can_control ? '' : ' spec'}`;
+  $('btn-pin').hidden = a.can_control;
+  $('spectator-note').hidden = a.can_control;
+  $('btn-share').hidden = !a.this_pc;
+  if (a.pin) $('share-pin').textContent = a.pin;
+}
+
+function updateWizard(fr) {
+  const idle = fr.mode === 'idle';
+  $('wizard').hidden = !idle;
+  $('btn-menu').hidden = idle;
+  $('boot').hidden = fr.server_ready !== false;
+  if (wasIdle.v === false && idle) status('wizard-status', 'Stopped. Pick what to do next.', 'ok');
+  wasIdle.v = idle;
+  for (const id of ['card-train', 'card-fight']) $(id).disabled = fr.server_ready === false;
+  const n = fr.notice;
+  if (n && n.t !== lastNotice) {
+    lastNotice = n.t;
+    showError(n.text, n.level);
+  }
+}
+
+function openCard(name) {
+  wizardCard = wizardCard === name ? null : name;
+  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', c.dataset.card === wizardCard));
+  $('fight-form').hidden = wizardCard !== 'fight';
+  $('screen-form').hidden = wizardCard !== 'screen';
+}
+
+async function startMode(body, label) {
+  status('wizard-status', `${label}...`);
+  $('banner').hidden = true;
+  try {
+    const r = await post('/api/start', body);
+    status('wizard-status', r.message || 'started', 'ok');
+  } catch (e) {
+    status('wizard-status', e.message, 'err');
+  }
+}
+
+$('card-train').addEventListener('click', () => {
+  openCard(null);
+  startMode({ mode: 'train' }, 'Starting parallel self-play training');
+});
+$('card-fight').addEventListener('click', () => openCard('fight'));
+$('card-screen').addEventListener('click', () => openCard('screen'));
+$('fight-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit') }, `Sending ${f.get('team')} bot(s) to ${f.get('server')}`);
+});
+$('screen-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  startMode({ mode: 'screen', player: String(f.get('player')).trim(), server: f.get('server') }, 'Starting screen control - click into Minecraft, F8 stops');
+});
+$('btn-menu').addEventListener('click', async () => {
+  try {
+    await post('/api/stop', {});
+  } catch (e) {
+    showError(e.message);
+  }
+});
+
+// ---- Share Online ---------------------------------------------------------------------------------
+let share = { state: 'off', url: null, error: null };
+let shareError = null;
+function applyShare(st) {
+  if (!st) return;
+  share = st;
+  const on = st.state !== 'off';
+  $('btn-share').classList.toggle('on', on && st.state !== 'error');
+  $('btn-share').textContent = on && st.state !== 'error' ? 'Stop Sharing' : 'Share Online';
+  $('share-panel').hidden = !on || !access.this_pc;
+  const label = { installing: 'Installing cloudflared (first time only)...', starting: 'Creating your public link...', online: 'LIVE:', error: 'Could not share:' };
+  $('share-state').textContent = label[st.state] || '';
+  $('share-url').value = st.url || '';
+  $('btn-copy').disabled = !st.url;
+  if (st.state === 'error' && st.error && st.error !== shareError) showError(st.error);
+  shareError = st.error;
+}
+$('btn-share').addEventListener('click', async () => {
+  const stop = share.state !== 'off' && share.state !== 'error';
+  try {
+    const r = await post(stop ? '/api/share/stop' : '/api/share/start', {});
+    applyShare(r.share);
+  } catch (e) {
+    showError(e.message);
+  }
+});
+$('btn-copy').addEventListener('click', async () => {
+  const url = $('share-url').value;
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch (_) {
+    $('share-url').select();
+    document.execCommand('copy');
+  }
+  $('btn-copy').textContent = 'Copied!';
+  setTimeout(() => {
+    $('btn-copy').textContent = 'Copy Link';
+  }, 1500);
+});
+
+// ---- Host PIN (remote visitors) ------------------------------------------------------------------
+$('btn-pin').addEventListener('click', () => {
+  $('pin-input').value = '';
+  $('pin-status').textContent = '';
+  $('pin-dialog').showModal();
+});
+$('pin-form').addEventListener('submit', async (e) => {
+  if (e.submitter && e.submitter.value === 'cancel') return;
+  e.preventDefault();
+  try {
+    await post('/api/auth', { pin: $('pin-input').value });
+    $('pin-dialog').close();
+    await refreshState();
+    loadRewards().catch(() => {});
+  } catch (err) {
+    $('pin-status').textContent = err.message;
+    $('pin-status').className = 'status err';
+  }
+});
+
+async function refreshState() {
+  const st = await (await fetch('/api/state', { cache: 'no-store' })).json();
+  applyAccess(st.access);
+  applyShare(st.share);
+  return st;
+}
+setInterval(() => refreshState().catch(() => {}), 2500);
 
 $('drawer-toggle').addEventListener('click', () => {
   const d = $('drawer');
@@ -371,9 +536,9 @@ $('rewards-reset').addEventListener('click', async () => {
 });
 
 // ---- telemetry socket ------------------------------------------------------------------------
-let wsPort = 3002;
+// Same origin (ws://host:3001/ws or wss://<name>.trycloudflare.com/ws), so the public link works too.
 function connect() {
-  const ws = new WebSocket(`ws://${location.hostname}:${wsPort}`);
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
     $('conn').textContent = 'live';
     $('conn').className = 'pill on';
@@ -388,9 +553,7 @@ function connect() {
 
 async function boot() {
   try {
-    const st = await (await fetch('/api/state')).json();
-    wsPort = st.ws_port || wsPort;
-    applyFrame(st);
+    applyFrame(await refreshState());
   } catch (_) {
     /* server still starting */
   }

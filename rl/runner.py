@@ -1,9 +1,10 @@
 """Mode loop shared by train.py and play.py.
 
 Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "team_size": 2, "stage": ...},
-{"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2}, {"mode": "idle"}, {"mode": "quit"}.
-In-game `!bot ...` chat and dashboard buttons arrive from the Node server as pushed events;
-terminal commands come from rl.terminal.
+{"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2, "host": ..., "port": ...},
+{"mode": "screen", "player": "Steve"}, {"mode": "idle"}, {"mode": "quit"}.
+In-game `!bot ...` chat, dashboard buttons and the welcome wizard arrive from the Node server as pushed
+events; terminal commands come from rl.terminal.
 """
 from __future__ import annotations
 
@@ -14,10 +15,12 @@ from rl.config import bridge_url
 from rl.terminal import Terminal
 
 TRAIN_MODES = ("train", "mannequin")
+PLAY_MODES = ("play", "screen")
 
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
-    print("Paused. Waiting for a !bot command (or type 'quit')...")
+    print("Idle. Pick TRAIN MY BOT / FIGHT THE BOT / CONTROL MY SCREEN on the dashboard "
+          "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
         cmds, events = terminal.poll(bridge)
         for cmd, _arg, _src in cmds:
@@ -42,9 +45,10 @@ def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None,
                     m = mode["mode"]
                     if m in TRAIN_MODES and train_fn:
                         mode = train_fn(bridge, settings, device, mode, resume, terminal)
-                    elif m == "play" and play_fn:
+                    elif m in PLAY_MODES and play_fn:
                         mode = play_fn(bridge, settings, device, mode, terminal)
                     elif m == "idle":
+                        bridge.request({"type": "hello", "mode": "idle"}, timeout=60)  # play / screen bots leave
                         mode = wait_for_mode(bridge, terminal)
                     else:
                         print(f"'{m}' is not available in this process (use scripts/train to train). Pausing.")
