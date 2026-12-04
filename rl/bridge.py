@@ -1,7 +1,7 @@
 """WebSocket client for the Node.js mineflayer server (ws://127.0.0.1:8765).
 
-The trainer process owns one *control* connection (hello / hud / pushed chat events).
-Every arena environment owns its own connection for step / reset traffic.
+One connection carries everything: hello, one batched `step_all` per 50 ms tick, control
+messages, and events pushed by Node (in-game `!bot` chat and dashboard button commands).
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import time
 
 from websockets.sync.client import connect
 
-PUSHED = {"mode", "skill", "resize"}
+PUSHED = {"mode", "skill", "resize", "command"}
 
 
 class BridgeError(RuntimeError):
@@ -89,13 +89,17 @@ class Bridge:
             pass
 
     def drain_events(self) -> list:
-        """Pushed in-game `!bot` events (mode / skill / resize), oldest first."""
+        """Pushed events: `!bot` chat (mode / skill / resize) and dashboard/chat commands, oldest first."""
         out = []
         while True:
             try:
                 out.append(self._events.get_nowait())
             except queue.Empty:
                 return out
+
+    @property
+    def is_closed(self) -> bool:
+        return self._ws is None or self._closed.is_set()
 
     def close(self) -> None:
         try:

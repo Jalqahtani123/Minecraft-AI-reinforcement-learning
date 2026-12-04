@@ -1,8 +1,9 @@
 """Mode loop shared by train.py and play.py.
 
-Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "stage": ...},
-{"mode": "mannequin", "variant": "jump"}, {"mode": "play"}, {"mode": "idle"}, {"mode": "quit"}.
-In-game `!bot ...` commands arrive from the Node server as pushed events.
+Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "team_size": 2, "stage": ...},
+{"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2}, {"mode": "idle"}, {"mode": "quit"}.
+In-game `!bot ...` chat and dashboard buttons arrive from the Node server as pushed events;
+terminal commands come from rl.terminal.
 """
 from __future__ import annotations
 
@@ -10,39 +11,47 @@ import time
 
 from rl.bridge import Bridge, BridgeError
 from rl.config import bridge_url
+from rl.terminal import Terminal
 
 TRAIN_MODES = ("train", "mannequin")
 
 
-def wait_for_mode(bridge: Bridge) -> dict:
-    print("Paused (!bot stop). Waiting for the next !bot command...")
+def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
+    print("Paused. Waiting for a !bot command (or type 'quit')...")
     while True:
-        for ev in bridge.drain_events():
+        cmds, events = terminal.poll(bridge)
+        for cmd, _arg, _src in cmds:
+            if cmd == "quit":
+                return {"mode": "quit"}
+        for ev in events:
             if ev.get("type") == "mode":
                 return ev
         time.sleep(0.2)
 
 
-def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None, resume: bool = True) -> None:
+def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None, resume: bool = True,
+        terminal: Terminal | None = None) -> None:
+    terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     bridge = Bridge(bridge_url(settings))
     mode = dict(initial)
     try:
-        while mode["mode"] != "quit":
+        while mode["mode"] != "quit" and not (terminal.stop_requested.is_set() and mode["mode"] == "idle"):
             try:
                 bridge.connect()
                 while mode["mode"] != "quit":
                     m = mode["mode"]
                     if m in TRAIN_MODES and train_fn:
-                        mode = train_fn(bridge, settings, device, mode, resume)
+                        mode = train_fn(bridge, settings, device, mode, resume, terminal)
                     elif m == "play" and play_fn:
-                        mode = play_fn(bridge, settings, device, mode)
+                        mode = play_fn(bridge, settings, device, mode, terminal)
                     elif m == "idle":
-                        mode = wait_for_mode(bridge)
+                        mode = wait_for_mode(bridge, terminal)
                     else:
-                        print(f"'{m}' is not available in this process "
-                              "(use scripts/train to train). Pausing.")
-                        mode = wait_for_mode(bridge)
+                        print(f"'{m}' is not available in this process (use scripts/train to train). Pausing.")
+                        mode = wait_for_mode(bridge, terminal)
             except BridgeError as exc:
+                if terminal.stop_requested.is_set():
+                    break
                 print(f"\nBridge problem: {exc}. Reconnecting in 3s...")
                 bridge.close()
                 time.sleep(3)
@@ -54,3 +63,4 @@ def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None,
         except Exception:
             pass
         bridge.close()
+        terminal.close()

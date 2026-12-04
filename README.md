@@ -1,30 +1,38 @@
-# Minecraft PvP RL Bot — 100 % local training on an Intel Arc laptop
+# DRIFTPVP-RL-Bot: human-like Minecraft 1.21.11 PvP AI, trained 100 % locally on an Intel Arc laptop
 
-Rocket-League-style (RLGym) reinforcement learning for Minecraft 1v1 PvP:
+Rocket-League-style (RLGym / RLViser) reinforcement learning for Minecraft PvP:
 
-* **Any number of parallel 1v1 arenas** (1, 4, 10, 20, 40 …): `Arena01`…`Arena<N>`, 500 blocks apart, each a pair
-  of lightweight headless [mineflayer](https://github.com/PrismarineJS/mineflayer) packet clients.
-* **Stable-Baselines3 PPO** on the **Intel Arc integrated GPU** via native `torch.xpu` (no `intel-extension-for-pytorch`),
-  4-tick frame stacking (`VecFrameStack(n_stack=4)` = 200 ms of velocity/knockback history).
-* **Auto-curriculum:** `standing_dummy → strafing_dummy → scripted_pvp_bot → parallel_selfplay`, promoted when the rolling win rate exceeds 75 %.
-* **1.21.11 PvP kit:** offhand shield blocking, axe shield-breaks (target shield cooldown is observed), mace + wind-charge aerial smashes, golden-apple healing.
-* **Fully local:** setup downloads the latest PaperMC 1.21.11 into `local_server/`; `train.bat` starts it, trains, and stops
-  it again. No external server, no manual `op`, nothing leaves the laptop (the server only listens on `127.0.0.1`).
-* **Play anywhere:** `play.bat` puts one trained bot (`DriftAI`) into your Singleplayer LAN world or a Multiplayer server.
-* **One** third-person spectator window (`prismarine-viewer`, `http://localhost:3000`) with a Rocket-League-style HUD overlay. Every other arena is 100 % headless.
+* **Team A vs Team B in any number of parallel arenas.** Each arena can be 1v1 up to 10v10 (`team_size`). All learner
+  bots of all arenas are stepped in **one batched request per 50 ms tick**, so the policy runs on a single
+  `[total_bots, obs]` tensor on the **Intel Arc iGPU** (`device="xpu"`, `float32`).
+* **Human-like aim and movement.** Predictive aim features, mouse acceleration, snap clamping and sensitivity-GCD
+  quantisation; W-tap/S-tap, sprint-crits, jump-resets, hit-selecting and A/D strafe switching are detected and rewarded.
+* **1.21.11 utility kit, no Mace.** Sword, Axe+Shield and Full Utility presets: shield + auto-axe stun, wind charges,
+  ender pearls, cobwebs, smart healing (golden apples / splash potions), bow/crossbow beyond 4.5 blocks.
+* **RLViser-style wireframe dashboard** on `http://<LAN-IP>:3001`. It is a line-only Three.js scene that works on a
+  phone, with a live reward editor and control buttons.
+* **Interactive terminal with safe Ctrl+C.** Type `save`, `pause`, `duel`, `kit axe`, `team 2`... The first Ctrl+C
+  saves `models/latest.zip` and stops the server cleanly; a second Ctrl+C forces the exit.
+* **Self-play with memory.** Two older policy snapshots stay in RAM; 20 % of the arenas spar against them, so the bot
+  does not forget how to beat its past selves.
+* **Strict disk cap:** at most **2 checkpoints and 10 MB** in `models/`. Rollouts live in RAM only.
+* **Fully local.** Setup downloads PaperMC 1.21.11 into `local_server/`; `train.bat` starts it, trains, then stops it.
 
 ```
- local_server/paper.jar  (127.0.0.1:25565, started/stopped by scripts/launcher.js)
-        ▲  packets
- Node.js  bot/  ── Referee (op) · N × (Red_NN, Blue_NN) · DriftAI · ONE viewer + HUD on :3000
-        ▲  ws://127.0.0.1:8765   (1 control socket + 1 socket per arena env)
- Python  rl/    ── N × ArenaEnv → DummyVecEnv (N ≤ 8) / SubprocVecEnv (N > 8) → VecFrameStack → PPO on torch.xpu
+ local_server/paper.jar  127.0.0.1:25565 (started / stopped by scripts/launcher.js)
+        ▲ packets
+ Node.js bot/   Referee (op, TeamA red / TeamB blue, friendlyFire off) · N arenas × (team_size Red + team_size Blue)
+                Dashboard :3001 (HTTP + API) / :3002 (telemetry WS) · DriftAI play bots
+        ▲ ws://127.0.0.1:8765: ONE step_all per 50 ms tick carrying every bot's action and observation
+ Python rl/     ArenaVecEnv [N×team_size bots] → reaction-delay buffer → VecFrameStack(4) → PPO on torch.xpu
+                Team B in self-play: OpponentPool (latest + 2 RAM snapshots), one batch per tick on the same device
+                Terminal (stdin thread + SIGINT) · dashboard / chat commands
 ```
 
 ## Requirements
 
 * Windows 11 with current Intel Arc graphics drivers (Linux/WSL also works via the `.sh` helpers)
-* Python 3.10–3.12, Node.js 18+ and **Java 21+** ([Adoptium](https://adoptium.net)) for the local Paper server
+* Python 3.10–3.12 and Node.js 18+; **Java 21+** is installed automatically on Windows (winget Temurin 21 JRE)
 * About 3 GB of free RAM for the server (`-Xms2G -Xmx3G`) plus the trainer
 
 ## 1. Install (also sets up the local server)
@@ -48,174 +56,253 @@ The same script runs `scripts/setup_local_server.js`, which builds **`local_serv
 |------|---------|
 | `paper.jar` | latest PaperMC build for 1.21.11 (Fill API, SHA-256 verified; re-run setup to update) |
 | `eula.txt` | `eula=true` |
-| `server.properties` | `server-port=25565`, `online-mode=false`, `max-players=60`, `level-type=minecraft:flat`, `view-distance=2`, `simulation-distance=4`, `spawn-protection=0`, `generate-structures=false` (+ loopback-only `server-ip`, no mobs, no idle kick) |
+| `server.properties` | `server-port=25565`, `online-mode=false`, `max-players=250`, `level-type=minecraft:flat`, `view-distance=2`, `simulation-distance=4`, `spawn-protection=0`, `generate-structures=false` (+ loopback-only `server-ip`, no mobs, no idle kick) |
 | `bukkit.yml` | `connection-throttle: -1` (bots join from one IP) |
 | `ops.json` | `Referee` pre-opped at level 4, so no manual `op Referee` |
 
-Everything in `local_server/` except `.gitkeep` is git-ignored. The kit needs 1.21+ items (`mace`, `wind_charge`);
+Everything in `local_server/` except `.gitkeep` is git-ignored. The kit needs 1.21+ items (`wind_charge`, item components);
 `server.version: null` in `config/settings.json` lets mineflayer auto-detect, set it if your build needs a pin.
 
 ## 2. Train (one click)
 
 ```bat
-scripts\train.bat
+train.bat                                   :: asks for the arena count (default 20)
+scripts\train.bat --arenas 8 --team-size 2  :: 8 arenas of 2v2 = 16 learner bots per tick
 ```
 
-Asks `Enter number of parallel arenas [default 20]: `, then `scripts/launcher.js`:
+`scripts/launcher.js`:
 
 1. starts `java -Xms2G -Xmx3G -jar paper.jar --nogui` in the background (log: `logs/local_server.log`),
 2. waits until `127.0.0.1:25565` accepts connections (the first start generates the world, about 20–60 s),
-3. starts the bot server (`Referee`, N arenas, spectator window) and runs the trainer on `device="xpu"`,
-4. on exit (training finished, `Ctrl+C`, or an error) stops the bot server and sends `stop` to Paper so the world saves cleanly.
+3. starts the bot server (Referee, arenas, dashboard) and runs the trainer on `device="xpu"`,
+4. on exit stops the bot server and sends `stop` to Paper so the world saves cleanly.
 
-If something already listens on port 25565 it is reused and left running. `--no-server` skips the local server
-(point `server.host`/`server.port` in `config/settings.json` at your own).
-
-## 3. All launch options
-
-| Mode | Windows | Linux/WSL | In-game chat |
-|------|---------|-----------|--------------|
-| **Train (curriculum, N arenas, local server)** | `scripts\train.bat [--arenas N]` | `scripts/train.sh [--arenas N]` | `!bot train [stage]` |
-| Shortcut for 20 arenas | `scripts\train_20x.bat` | `scripts/train_20x.sh` | |
-| **A — Mannequin target training** | `scripts\train_mannequin.bat [stand\|strafe\|jump]` | `scripts/train_mannequin.sh` | `!bot mannequin [stand\|strafe\|jump]` |
-| **C — Real match (`DriftAI`, one bot)** | `scripts\play.bat` | `scripts/play.sh` | `!bot skill <1-10>`, `!bot stop` |
-| Pause cleanly | `Ctrl+C` | `Ctrl+C` | `!bot stop` |
-| Switch viewed arena | | | `!bot watch <1..N>` (or click the HUD buttons) |
-| Change arena count live | | | `!bot arenas <N>` |
-
-`train.bat` / `train.sh` / `train_mannequin.bat` without `--arenas` ask `Enter number of parallel arenas [default 20]: ` (Enter keeps the
-`parallel_arenas` default from `config/settings.json`). Extra flags pass through to `python -m rl.train`
-(`--stage scripted_pvp_bot`, `--no-curriculum`, `--no-resume`, `--mode selfplay`).
-
-### How many arenas?
-
-| Arenas | Use it for |
-|--------|-----------|
-| `1` | debugging, watching one fight |
-| `4–8` | light testing and laptops (in-process `DummyVecEnv`) |
-| `16–24` | fast training (`SubprocVecEnv` worker processes) |
-| `29` | the most the default local server allows (`max-players=60` = 2 bots per arena + Referee; 3 GB heap is also tight) |
-| `32+` | needs `max-players` raised in `scripts/setup_local_server.js`, more `-Xmx` in `config/settings.json → local_server.java_args`, and plenty of RAM |
-
-Any `N ≥ 1` works: PPO's `batch_size` is automatically reduced to the largest divisor of `n_steps × N` that is ≤ the
-configured target (1024), so there are never shape errors. `N ≤ 8` uses `DummyVecEnv` (pipelined so all arenas still
-step concurrently); `N > 8` uses `SubprocVecEnv`, started under `if __name__ == "__main__":`.
-
-`!bot arenas <N>` resizes live: the trainer saves a checkpoint, the bot server starts/stops arenas, and training resumes
-with the new count. `!bot watch <1..N>` always follows the current N.
-
-### The single spectator window + HUD
-
-Open **http://localhost:3000**. `prismarine-viewer` (`firstPerson: false`, `viewDistance: 4`) is attached **only** to the
-watched arena's Red bot (Arena 1 by default), no matter how large N is. A lightweight HTML/WebSocket overlay is injected
-into the same page: live **Elo**, curriculum stage and win %, clickable **arena buttons 1..N**, **HP bars**, an **attack
-cooldown bar**, shield/weapon tags and floating `+`/`-` **reward flashes** (values come from `config/rewards.json`).
-Switching arenas reloads the page automatically.
-
-The terminal shows one live line:
+The trainer prints the dashboard links, including the phone one:
 
 ```
-GPU: Intel Arc iGPU (xpu) | Arenas: 20/20 | Mode: strafing_dummy | Steps/s: 412 | Reward: +3.21 | Hit: 41.2% | Win: 55.0% | Elo: 1043 | Watch: A01
+Active Compute Device: Intel Arc iGPU (xpu)
+20 arena(s) x 1v1 -> one [20, 172] tensor per 50 ms tick on Intel Arc iGPU (xpu); rollout 10240 steps, batch_size 1024; reaction delay 1 tick(s)
+Dashboard: http://localhost:3001  |  iPhone/phone on the same Wi-Fi: http://192.168.1.23:3001
+GPU: Intel Arc iGPU (xpu) | Arenas: 20/20 | Team: 1v1 | Mode: strafing_dummy | Steps/s: 380 | Reward: +3.21 | Hit: 41.2% | Win: 55.0% | Elo: 1043
 ```
 
-`rl/train.py` and `rl/play.py` print `Active Compute Device: Intel Arc iGPU (xpu)` on startup (they warn and fall back to CPU if `torch.xpu.is_available()` is false).
+| Flag (`train.bat` / `python -m rl.train`) | Meaning |
+|---|---|
+| `--arenas N` | parallel arenas, any N ≥ 1 (default `parallel_arenas` = 20) |
+| `--team-size K` | bots per team, 1–10 (default `team_size` = 1) |
+| `--kit sword\|axe\|utility` | kit preset (default `kit.preset` = utility) |
+| `--mode train\|mannequin\|selfplay`, `--variant stand\|strafe\|jump` | fixed stages |
+| `--stage <stage>`, `--no-curriculum`, `--no-resume` | curriculum start / pin / fresh model |
 
-### Curriculum (`config/settings.json → curriculum`)
+`train_mannequin.bat [stand|strafe|jump]` trains against dummies only. `--no-server` skips the local server.
 
-| Stage | Opponent |
-|-------|----------|
-| `standing_dummy` | motionless mannequin |
-| `strafing_dummy` | strafing mannequin |
-| `scripted_pvp_bot` | scripted sword fighter |
-| `parallel_selfplay` | frozen in-RAM snapshot of the policy, refreshed every `opponent_update_steps` |
+### Terminal commands (type while it trains)
 
-Promotion needs a rolling win rate **above `promote_win_rate` (75 %)** over at least `min_episodes`. The current stage
-and Elo are stored in `models/meta.json` so training resumes where it stopped. `!bot mannequin …` pins a dummy stage
-(curriculum paused); `!bot train` re-enables it.
+| Command | Effect |
+|---|---|
+| `save [tag]` | writes `models/latest.zip`, or `models/driftai_<tag>.zip` with a tag (cap: 2 files / 10 MB, the oldest tag is pruned) |
+| `pause` / `resume` | holds training; every bot's keys are released while paused |
+| `duel` / `train` | `deterministic=True` evaluation (nothing learned) / back to stochastic training |
+| `watch N` | the dashboard follows arena N |
+| `kit sword\|axe\|utility` | preset from the next round |
+| `team K` | saves, rebuilds every arena as KvK and resumes from `latest.zip` |
+| `status` | stage, steps, Elo, win rate, opponent pool, disk usage |
+| `quit` / **Ctrl+C** | finish the current step → `release_all_inputs` → save `models/latest.zip` → stop Paper → exit |
+| **Ctrl+C twice** | immediate `os._exit(1)` (the launcher still stops the servers; a third Ctrl+C kills them) |
 
-### The 1.21.11 PvP kit
+The same commands are available from the dashboard buttons and in-game chat (`!bot save`, `!bot team 2`, …, plus
+`!bot skill <1-10>`, `!bot arenas <N>`, `!bot mannequin [variant]`, `!bot status`). Paper and the bot server run
+detached (no console window, no Ctrl+C), so only Python sees the first Ctrl+C and can save before anything stops.
 
-Each fighter gets a sword, axe, mace, 64 wind charges, 16 golden apples, an offhand shield and iron armor. The policy has
-nine discrete action heads: forward/back, strafe, jump, sprint, attack, yaw, pitch, **block**, and **item**
-(`none/sword/axe/mace/wind charge/golden apple`). The 20-value observation adds own/target shield state and the target's
-shield-disable cooldown, held weapon, wind-charge readiness, apples, fall distance and eating state. Mace smashes need
-fall distance > 1.5 blocks; wind charges are thrown at your feet to launch you; axes disable a blocking target's shield
-for 5 s. Blocking detection on *human* opponents is best-effort (entity metadata).
+## 3. The dashboard (`http://localhost:3001`, phone: `http://<LAN-IP>:3001`)
 
-### Mode C — play against DriftAI (`scripts\play.bat`)
+An RLViser-style **wireframe** view of the watched arena. There is no prismarine-viewer and no `canvas` package: the
+browser draws only lines with Three.js (`three@0.187.0` from jsDelivr) on a `#090d16` background, from 10 Hz telemetry
+on WebSocket port 3002.
+
+* **Arena:** `EdgesGeometry` cage and floor grid.
+* **Players:** 0.6 × 1.8 × 0.6 hitboxes (Team A `#ff4757`, Team B `#38bdf8`, flashing `#ffffff` when hurt), a head
+  box that shows where the bot is looking, and a held-item badge.
+* **Aim overlays:** 3.0-block reach ring, eye-level (Y+1.62) look ray that turns `#2ed573` when it is on the enemy
+  hitbox, and velocity arrows.
+* **HUD:** Elo / stage / win rate / steps-per-second, team HP bars and floating reward flashes (`+1.5 SPRINT CRIT`…).
+* **Camera:** orbit / pinch-zoom (touch works), presets **Follow / Side / Top**, the arena selector and layer toggles.
+* **Rewards & Controls drawer:** Save Checkpoint, Pause/Resume, Duel/Train, Kit preset, Team size 1v1/2v2/3v3/5v5
+  (`POST /api/command`), plus the **live reward editor**: every weight as a slider + number. `POST /api/rewards`
+  validates and saves `config/rewards.json` atomically (temp file + rename); the trainer picks the change up at the
+  next rollout.
+
+API: `GET /api/state`, `GET/POST /api/rewards`, `POST /api/command {cmd, arg}`, `POST /api/watch {arena}`. The dashboard
+listens on `0.0.0.0` so a phone on the same Wi-Fi can open it (set `viewer.host` to `127.0.0.1` to keep it local;
+Windows may ask to allow Node.js through the firewall).
+
+## 4. Teams
+
+The Referee creates `TeamA` (red) and `TeamB` (blue) with `friendlyFire false`. Bots are named `Red_01`/`Blue_01` in
+1v1 arenas and `Red03_1`, `Red03_2`, … in team arenas. Targets are always `entity.team !== self.team` (the nearest
+living enemy). The observation carries `nearby_allies / 10` and `nearby_enemies / 10`. A round ends when a whole team
+is eliminated (death or ring-out → spectator), on the time limit, or after **20 s without damage** (stalemate
+watchdog). Rewards are per bot, plus `kill_win` for every bot of the winning team.
+
+| Arenas × team size | Learner bots per tick | Server players |
+|---|---|---|
+| 20 × 1v1 | 20 | 41 |
+| 10 × 2v2 | 20 | 41 |
+| 6 × 3v3 | 18 | 37 |
+| 4 × 5v5 | 20 | 41 |
+
+The local server allows `max-players=250` (re-run setup on an older install); the trainer warns when
+`arenas × 2 × team_size + 1` would exceed it. Each bot is a full client, so RAM and CPU, not the GPU, set the
+practical limit (≈ 40–60 bots on a laptop).
+
+## 5. Human aim, mechanics and abilities
+
+**Observation (43 values per tick, 4 ticks stacked, delayed by `reaction_delay_ticks`, default 1 = 50 ms):**
+
+* **Aim:** `yaw_err`, `pitch_err`, line-of-sight angular velocity `d_yaw` / `d_pitch`, target velocity (forward / right
+  / vertical relative to the bot), distance, and `ray_on_hitbox` (eye ray vs the 0.6 × 1.8 box + 0.1 margin).
+* **Self, target, kit and arena state:** HP, ground / sprint / hurt, attack cooldown, fall distance, webs, blocking,
+  shield cooldowns, item readiness, edge distance, allies / enemies nearby.
+
+**Actions:** 9 discrete heads: W/S, A/D, jump, sprint, attack, yaw delta (9 bins up to ±30°), pitch delta, shield, and
+item (keep, sword, axe, bow, wind charge, pearl, cobweb, golden apple, healing potion, buff potion).
+
+**`"humanize_aim": true`** passes every look through:
+
+* **Mouse acceleration:** speed eases toward the request (factor 0.55).
+* **Snap clamp:** at most 35° yaw / 25° pitch per tick.
+* **GCD quantisation:** vanilla `f³ × 1.2` degree steps with `f = sens × 0.6 + 0.2`. The remainder is carried over, so
+  slow tracking still works and the rotations look like a real mouse.
+
+**Mechanics** (`bot/mechanics.js`, unit-tested):
+
+| Technique | Detected when | Reward |
+|---|---|---|
+| Sprint-crit | falling crit (sprint released, as vanilla requires) within 600 ms of sprinting | `sprint_crit_bonus` |
+| W-tap / S-tap | W released or S tapped after a sprint hit, then the next sprint hit within 1.2 s | `w_tap_combo_bonus` |
+| Jump-reset | jump on the ground within 2 ticks of taking a hit | `jump_reset_bonus` |
+| Hit-select | no swing for 250 ms while the enemy whiffs, then a hit within 600 ms | `hit_select_bonus` |
+| A/D strafe switch | direction change near an enemy after holding a side ≥ 150 ms | `strafe_switch_bonus` |
+
+**Kit presets** (`kit sword|axe|utility`; iron armor in all):
+
+* **Sword:** iron sword only.
+* **Axe+Shield:** sword and axe, shield in the offhand.
+* **Full Utility:** the default; adds a bow and 32 arrows, 16 wind charges, 4 ender pearls, 8 cobwebs, 6 golden apples,
+  3 healing II splash potions, and a strength or swiftness splash.
+
+Abilities:
+
+* **Shield + auto-axe:** attacking a blocking target switches to the axe and disables the shield for 5 s.
+* **Wind charge:** rewarded when it closes a gap of more than 5 blocks, escapes while low, or launches a nearby enemy.
+* **Ender pearl:** rewarded for chasing down a low-HP enemy or escaping while low.
+* **Cobweb:** placed at the target's feet; rewarded when they get trapped.
+* **Smart healing:** apples / splash potions below 12 HP and away from the enemy earn `smart_heal_bonus`; healing at
+  ≥ 18 HP is penalised.
+* **Bow / crossbow:** used beyond 4.5 blocks.
+
+## 6. Curriculum and self-play
+
+| Stage | Team B |
+|---|---|
+| `standing_dummy` | motionless mannequins |
+| `strafing_dummy` | strafing mannequins |
+| `scripted_pvp_bot` | scripted fighters (strafing, W-taps, blocks, low-HP apples) |
+| `parallel_selfplay` | the policy itself: frozen latest snapshot in 80 % of arenas, 2 older snapshots in 20 % |
+
+Promotion needs a rolling win rate **above 75 %** over at least 100 decisive rounds. Opponent snapshots refresh every
+`opponent_pool.update_steps` and stay in RAM only. Stage and Elo are kept in `models/meta.json`.
+
+## 7. Rewards: `config/rewards.json` (edit live in the dashboard)
+
+| Key | Default | | Key | Default |
+|---|---|---|---|---|
+| `hit_landed` | +1.0 | | `smart_heal_bonus` | +1.0 |
+| `sprint_crit_bonus` | +1.5 | | `wasted_heal_penalty` | −0.5 |
+| `w_tap_combo_bonus` | +0.7 | | `outnumbered_retreat_bonus` | +0.4 |
+| `jump_reset_bonus` | +0.6 | | `kill_win` | +10.0 |
+| `shield_disable_bonus` | +1.4 | | `death_loss` | −10.0 |
+| `wind_charge_play_bonus` | +0.8 | | `damage_taken` | −0.8 |
+| `ring_out_penalty` | −5.0 | | | |
+
+Shaping extras:
+
+* Technique bonuses: `hit_select_bonus` +0.5, `strafe_switch_bonus` +0.05, `shield_block_bonus` +0.3,
+  `pearl_play_bonus` +0.5, `cobweb_trap_bonus` +0.6, `bow_hit_bonus` +0.6.
+* `missed_swing` −0.1.
+* +0.02 per tick at 2.5–3.0 blocks while facing the target; −0.02 per tick facing more than 45° away.
+
+`bot/rewards.js` and `rl/rewards.py` share the same keys (a test checks it). The trainer re-reads the file when it
+changes (between rollouts); a half-written or invalid file is ignored and the previous weights stay.
+
+## 8. Disk cap: `config/settings.json → storage`
+
+* `models/latest.zip` (autosave every `checkpoint_every_steps`, `team K` restarts, and quit / Ctrl+C) plus at most one
+  tagged `driftai_<tag>.zip`. That is **`max_checkpoints: 2`** files and **`max_total_mb: 10`**; the oldest tag is
+  deleted first and `latest.zip` never is. A checkpoint (256×256 MLP + optimizer state) is about 2.7 MB.
+* Writes are atomic (temp file + rename). Rollout buffers, opponent snapshots and telemetry stay in RAM; nothing
+  else is logged to disk except the server / bot logs in `logs/`.
+
+## 9. Play: `play.bat`
 
 ```
-Where should DriftAI play?
-  [1] Singleplayer World (Open to LAN)
+Where should DriftAI play?            Match format:
+  [1] Singleplayer World (Open to LAN)   [1] 1v1  [2] 2v2  [3] 3v3  [4] Custom NvN
   [2] Multiplayer Server
 ```
 
-* **[1] Singleplayer:** in your world press `Esc → Open to LAN → Start LAN World`, read the port from the chat message
-  (e.g. `55916`) and type it. `DriftAI` connects to `127.0.0.1:<port>` (LAN worlds accept offline accounts).
-* **[2] Multiplayer:** type `host:port` (port defaults to 25565). You are then asked whether to log in with a Microsoft
-  account (the `--microsoft` flag, for `online-mode=true` servers): a device-code prompt appears in the terminal.
-  The login token cache is managed by the auth library, nothing of the model or its play is stored.
-* Skip the menu with flags: `play.bat --lan 55916`, `play.bat --server mc.example.com:25565 [--microsoft]`.
-
-Exactly **one** bot joins. Strict inference only: `deterministic=True`, learning is never called, the rollout buffer is
-dropped, nothing is stored and nothing is written to disk. There is no `Referee` on someone else's server, so no arenas,
-teleports or kit commands: DriftAI uses the swords/axes/mace/wind charges/golden apples it finds in its hotbar (give
-it some, e.g. `/give DriftAI iron_sword` with cheats on), and duels the nearest other player. Type `!bot skill <1-10>`,
-`!bot stop`, `!bot status` in chat to adjust it: the slider only post-processes actions in memory (reaction delay up to
-300 ms and aim smoothing; 10 = full strength) and never alters the saved model. Train first, otherwise `play` reports
-that no model exists in `models/`.
-
-## Editing rewards — `config/rewards.json`
-
-Hot-reloaded (no restart).
-
-| Event | Default |
-|-------|---------|
-| Melee hit landed | `+3.0` (`+2.0` more for a falling/critical hit) |
-| Win duel (kill) | `+25.0` |
-| Optimal spacing `2.4–3.2` blocks while facing target | `+0.1` / tick |
-| Taking damage | `-2.5` |
-| Lose duel (death) | `-25.0` |
-| Missed swing | `-0.2` |
-| Facing away (`> 45°`) | `-0.1` / tick |
-| Mace smash / shield block / shield break | `+4.0` / `+0.5` / `+2.0` |
-| Golden apple at HP < 8 / wasted apple | `+2.0` / `-0.5` |
-
-## Strict data cap — `config/settings.json → storage`
-
-* `max_checkpoints: 3` rolling checkpoints in `models/` with `max_total_mb: 15` (the MLP is well under 1 MB per file,
-  so a full set is a few MB). `models/meta.json` (stage + Elo) is a few dozen bytes.
-* `training.n_steps: 512` rollout buffers live only in RAM; logging goes to the terminal, never to disk.
+* **Bots:** 1–10 `DriftAI` bots (`DriftAI`, `DriftAI_2`, …) join as one team and are driven by one batched policy call
+  per tick. On servers with scoreboard teams, players on the bots' team are allies; everyone else is a target.
+* **Inference only:** `deterministic=True` by default (`train` switches to stochastic sampling, `duel` back). Nothing
+  is learned or written to disk, and Ctrl+C releases every input before disconnecting.
+* **Items:** there is no Referee on someone else's server, so the bots use whatever kit items are in their hotbar
+  (give them some with cheats on).
+* **Chat:** `!bot skill <1-10>` adds reaction delay / aim smoothing in memory only.
+* **Flags:** `play.bat --lan 55916 --bots 2`, or `play.bat --server mc.example.com:25565 --bots 3 [--microsoft]`.
 
 ## Project layout
 
 ```
-bot/        Node.js: referee, manager (N arenas), agents, kit, viewer + HUD, chat commands, ws bridge
-rl/         Python: device, ArenaEnv + vec envs, curriculum, rewards, PPO training, inference, skill slider
-config/     settings.json (arenas, curriculum, caps) and rewards.json
-scripts/    setup / train / train_20x / train_mannequin / play (.bat .sh), setup.ps1, launcher.js, setup_local_server.js
-local_server/  generated Paper server (git-ignored)
-tests/      offline unit tests (npm test)
+bot/      Node: referee (TeamA/TeamB), manager (arenas, commands), arena (rounds, eliminations, stalemate), agent
+          (aim, mechanics, abilities, observations), aim.js, mechanics.js, kit.js, rewards.js, viewer.js, bridge, play
+viewer/   dashboard frontend: index.html, style.css, app.js (Three.js wireframe)
+rl/       Python: env (batched VecEnv), delay, opponent pool, train, terminal, checkpoints, rewards, curriculum, play
+config/   settings.json, rewards.json
+scripts/  setup / train / train_mannequin / play (.bat .sh), launcher.js, setup_local_server.js, run_tests.js
+tests/    offline tests (npm test)
 ```
 
 ## Tests
 
-`npm test` validates the JSON configs, syntax-checks all JavaScript and Python and runs offline unit tests (rewards,
-checkpoint cap, batch sizing for any N, curriculum promotion, skill slider, numpy opponent, geometry/action decoding,
-kit commands, HUD flashes). It never starts Minecraft, a server or a GPU job.
+`npm test` validates the JSON configs, syntax-checks every JavaScript / Python file and runs the offline tests. It never
+starts Minecraft or a GPU job. Covered:
+
+* **Observations and actions:** observation layout, eye-ray vs hitbox, action decoding.
+* **Aim and mechanics:** GCD / acceleration / clamp, and every mechanic detector.
+* **Kits:** presets, no Mace.
+* **Rewards:** required values, Node/Python/JSON parity, validation and atomic save.
+* **Dashboard:** frontend checks and a live API test on free ports.
+* **Commands:** command routing and terminal parsing, Ctrl+C staging.
+* **Training internals:** the 2-file / 10 MB cap, reaction delay, opponent pool and the batched env.
+* **End to end:** a full train → duel → pause → save → 1v1→2v2 restart → quit run against a fake bot server.
 
 ## Troubleshooting
 
-* **`XPU NOT available`** – update the Intel Arc graphics driver, use a supported Python (3.10–3.12), re-run setup.
-* **`java` not found / server exits early** – install Java 21+; see `logs/local_server.log`.
-* **Port 25565 busy** – another server is running; it is reused. Stop it or change `server.port` and re-run setup.
-* **Bots kicked for spamming / nothing gets built** – `local_server/ops.json` lost the `Referee`; re-run `scripts/setup`.
-* **Joins time out** – re-run setup (restores `connection-throttle: -1`, `max-players=60`: 2 fighters per arena + Referee, so up to 29 arenas).
-* **`play`: "The bot server stopped"** – the LAN port is stale (re-open the world to LAN) or the server is unreachable.
-* **Blank spectator page** – the watched bot must be connected; try `!bot watch 1`. If no viewer can attach, a HUD-only page is served on port 3001.
-* **Old checkpoint ignored** – the observation/action layout changed (frame stack, kit); training starts a fresh model and the old files are pruned by the cap.
+* **`XPU NOT available`:** update the Intel Arc graphics driver, use Python 3.10–3.12, re-run setup.
+* **`java` not found / server exits early:** install Java 21+; see `logs/local_server.log`.
+* **Joins time out or players are refused:** too many bots for `max-players`; use fewer arenas or a smaller team size,
+  or re-run setup (`max-players=250`, `connection-throttle: -1`).
+* **Dashboard not reachable from the phone:** same Wi-Fi, allow Node.js in the Windows firewall, use the printed LAN URL.
+* **Old checkpoint ignored:** the observation/action layout changed (43 values, 9 heads). Training starts a fresh model;
+  the cap prunes the old files.
+* **Gamerules:** 1.21.11 uses snake_case game rules (`immediate_respawn`, `keep_inventory`, `advance_time`,
+  `spawn_mobs`, …); the referee already uses them.
 
-> Status: syntax, offline unit tests, a real PaperMC 1.21.11 server (download, launch, readiness wait, clean stop, Referee
-> op, arena build, bots joining) and DriftAI inference play over `--lan` have been verified on Linux/CPU. The Windows
-> `.bat` scripts and Intel Arc (`xpu`) have not been run on real hardware yet, so expect to tune `episode.step_ms`, aim
-> tolerances and arena settings on first run.
+> **Tested:**
+> * Offline: `npm test`.
+> * Real Linux/CPU run against PaperMC 1.21.11: two arenas training as 1v1, then switched to 2v2 from the dashboard;
+>   every dashboard command; the live reward editor; Ctrl+C saving `latest.zip` and stopping Paper cleanly; play
+>   mode with 2 DriftAI bots against a test client.
+>
+> **Not tested yet:** the Windows `.bat` scripts and Intel Arc (`xpu`) on real hardware. Expect to tune
+> `episode.step_ms`, the aim settings and reward weights on the first run.

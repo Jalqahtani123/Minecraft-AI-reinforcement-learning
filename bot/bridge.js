@@ -4,9 +4,9 @@ const { WebSocketServer } = require('ws');
 const log = require('./log');
 
 /**
- * Local WebSocket server (ws://127.0.0.1:8765).
- *  - control connection: the Python trainer (sends hello / hud, receives pushed chat events)
- *  - env connections: one per arena environment, carrying independent step / reset requests
+ * Local WebSocket server (ws://127.0.0.1:8765) between Node and the Python trainer / player.
+ * One connection carries everything: hello, one batched step_all per tick (every bot of every
+ * arena), control messages, and pushed events (chat / dashboard commands) going back to Python.
  */
 class Bridge {
   constructor(cfg, manager) {
@@ -24,7 +24,8 @@ class Bridge {
       ws.on('close', () => {
         if (this.control === ws) {
           this.control = null;
-          log.info('Python trainer disconnected');
+          this.manager.releaseAll(); // never leave keys held when Python goes away
+          log.info('Python disconnected');
         }
       });
       ws.on('error', (err) => log.warn('bridge socket error:', err.message));
@@ -36,7 +37,7 @@ class Bridge {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
   }
 
-  /** Push an event (chat command) to the trainer. Returns false when none is connected. */
+  /** Push an event (chat / dashboard command) to Python. Returns false when none is connected. */
   pushToControl(msg) {
     if (!this.control || this.control.readyState !== 1) return false;
     this._send(this.control, msg);
@@ -50,34 +51,48 @@ class Bridge {
     } catch (_) {
       return;
     }
+    const m = this.manager;
     try {
       switch (msg.type) {
         case 'hello':
           if (this.control !== ws) {
             this.control = ws;
-            log.info('Python trainer connected');
+            log.info('Python connected');
           }
-          await this.manager.configure(msg);
+          await m.configure(msg);
           this._send(ws, {
             type: 'ack',
-            mode: this.manager.mode,
-            n_arenas: this.manager.arenas.length,
+            mode: m.mode,
+            n_arenas: m.arenas.length,
+            team_size: m.teamSize,
+            bots: m.play ? m.play.agents.length : 0,
+            kit: m.kit,
             env: this.cfg.env,
-            skill: this.manager.skill,
+            skill: m.skill,
           });
           break;
         case 'hud':
-          this.manager.hud.setInfo(msg);
+          m.viewer.setInfo(msg);
           break;
-        case 'reset':
-          this._send(ws, { type: 'reset_result', arena: msg.arena, ...(await this.manager.resetArena(msg.arena)) });
+        case 'reset_all':
+          this._send(ws, { type: 'reset_all_result', results: await m.resetAll() });
           break;
-        case 'step':
-          this._send(ws, {
-            type: 'step_result',
-            arena: msg.arena,
-            ...(await this.manager.stepArena(msg.arena, msg.red, msg.blue)),
-          });
+        case 'step_all':
+          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue) });
+          break;
+        case 'release_all_inputs':
+          m.releaseAll();
+          this._send(ws, { type: 'ok' });
+          break;
+        case 'pause':
+          m.setPaused(!!msg.value);
+          this._send(ws, { type: 'ok' });
+          break;
+        case 'kit':
+          this._send(ws, { type: 'ok', kit: m.setKit(msg.preset) });
+          break;
+        case 'watch':
+          this._send(ws, { type: 'ok', message: await m.watch(parseInt(msg.arena, 10)) });
           break;
         default:
           this._send(ws, { type: 'error', message: `unknown message type "${msg.type}"` });

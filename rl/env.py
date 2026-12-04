@@ -1,145 +1,167 @@
-"""One gymnasium environment per arena, plus the vec-env factory.
+"""Batched multi-arena, multi-bot vector environment.
 
-Each ArenaEnv owns its own WebSocket connection to the Node bot server, so it works both
-in-process (DummyVecEnv, N <= 8) and inside SubprocVecEnv workers (N > 8). This module must
-not import torch / stable-baselines3 at import time: SubprocVecEnv workers import it.
+Every learner bot (Team A / Red) of every arena is one env slot: num_envs = n_arenas * team_size.
+Each 50 ms tick is ONE `step_all` request to the Node server carrying every bot's action, and
+returns every bot's observation, so the policy runs on a single [total_bots, obs] tensor on the
+Intel Arc iGPU, and so do the self-play opponents (Team B) through the in-RAM opponent pool.
+
+Observations pass through a `reaction_delay_ticks` ring buffer (simulated ping) before the
+policy sees them. Arenas that finish reset in the background on the Node side; their bots
+report `ready: false` filler ticks (zero obs, zero reward) until the next round starts.
 """
 from __future__ import annotations
 
-from functools import partial
-
-import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
+from stable_baselines3.common.vec_env import VecEnv
 
-from rl.bridge import Bridge
-from rl.config import bridge_url
-from rl.opponent import NumpyOpponent
+from rl.delay import FrameStacker, ObsDelay
 from rl.rewards import RewardCalculator
-from rl.scaling import vec_env_kind
 
 
-class ArenaEnv(gym.Env):
-    """Red (learner) vs Blue in arena `index` (0-based). Blue is scripted by the server unless
-    the stage is self-play, in which case a numpy snapshot of the policy controls it."""
-
-    metadata: dict = {}
-
-    def __init__(self, index: int, settings: dict):
-        super().__init__()
+class ArenaVecEnv(VecEnv):
+    def __init__(self, bridge, settings: dict, n_arenas: int, team_size: int, stats=None):
         ec = settings["env"]
-        self.index = int(index)
+        self.bridge = bridge
         self.settings = settings
+        self.n_arenas = int(n_arenas)
+        self.team_size = int(team_size)
         self.obs_dim = int(ec["obs_dim"])
-        self.n_stack = int(ec["frame_stack"])
-        self.action_dims = list(ec["action_dims"])
-        self.observation_space = spaces.Box(-10.0, 10.0, (self.obs_dim,), dtype=np.float32)
-        self.action_space = spaces.MultiDiscrete(self.action_dims)
-        self.rewards = RewardCalculator()
-        self.bridge: Bridge | None = None
-        self.stage_mode = "other"  # "selfplay" -> Python drives Blue
-        self.opponent: NumpyOpponent | None = None
-        self._obs = np.zeros(self.obs_dim, dtype=np.float32)
-        self._blue_stack = np.zeros(self.obs_dim * self.n_stack, dtype=np.float32)
-        self._fresh_obs: np.ndarray | None = None
-        self._steps = 0
-
-    # -- remote control hooks (called through VecEnv.env_method) --------------------
-    def set_stage(self, node_mode: str) -> None:
-        self.stage_mode = "selfplay" if node_mode == "selfplay" else "other"
-
-    def set_opponent(self, weights: dict) -> None:
-        self.opponent = NumpyOpponent(weights, self.action_dims, seed=self.index)
-
-    # -- helpers --------------------------------------------------------------------
-    def _bridge(self) -> Bridge:
-        if self.bridge is None:
-            self.bridge = Bridge(bridge_url(self.settings))
-            self.bridge.connect()
-        return self.bridge
-
-    def _push_blue(self, obs) -> None:
-        self._blue_stack = np.roll(self._blue_stack, -self.obs_dim)
-        self._blue_stack[-self.obs_dim :] = np.asarray(obs, dtype=np.float32)
-
-    def _blue_action(self) -> list:
-        if self.stage_mode == "selfplay":
-            if self.opponent is not None:
-                return self.opponent.act(self._blue_stack).tolist()
-            return [int(x) for x in self.action_space.sample()]
-        return [0] * len(self.action_dims)
-
-    # -- gymnasium API --------------------------------------------------------------
-    def reset(self, *, seed=None, options=None):
-        super().reset(seed=seed)
-        self._steps = 0
-        if self._fresh_obs is not None:  # the server already reset this arena after the kill
-            self._obs, self._fresh_obs = self._fresh_obs, None
-            return self._obs.copy(), {}
-        res = self._bridge().request({"type": "reset", "arena": self.index}, timeout=600)
-        self._obs = np.asarray(res["red"]["obs"], dtype=np.float32)
-        self._blue_stack[:] = 0
-        self._push_blue(res["blue"]["obs"])
-        return self._obs.copy(), {}
-
-    def send_step(self, action) -> None:
-        """Non-blocking half of step(), so many envs can be stepped concurrently."""
-        self._bridge().send(
-            {
-                "type": "step",
-                "arena": self.index,
-                "red": [int(x) for x in action],
-                "blue": self._blue_action(),
-            }
+        self.action_dims = [int(d) for d in ec["action_dims"]]
+        n = self.n_arenas * self.team_size
+        super().__init__(
+            n,
+            spaces.Box(-10.0, 10.0, (self.obs_dim,), dtype=np.float32),
+            spaces.MultiDiscrete(self.action_dims),
         )
+        delay = int(settings.get("reaction_delay_ticks", 0))
+        self.delay = ObsDelay(n, self.obs_dim, delay)
+        self.blue_delay = ObsDelay(n, self.obs_dim, delay)
+        self.blue_stack = FrameStacker(n, self.obs_dim, int(ec["frame_stack"]))
+        self.rewards = RewardCalculator()
+        self.stats = stats
+        self.opponents = None  # OpponentPool when Team B is driven by the policy
+        self.selfplay = False
+        self._actions = None
+        self._ready = np.zeros(n, dtype=bool)
+        self._blue_obs = np.zeros((n, self.obs_dim * int(ec["frame_stack"])), dtype=np.float32)
+        self._ticks = 0
+        # dashboard / terminal status
+        self.active = 0
+        self.mode = ""
+        self.watch = None
 
-    def recv_step(self):
-        res = self._bridge().recv(timeout=60)
-        self._steps += 1
-        if self._steps % 200 == 0:
-            self.rewards.reload()  # pick up edits to config/rewards.json
-        ev = res["red"].get("events") or {}
-        done = bool(res.get("done"))
-        live = bool(res.get("ready")) or done
-        reward = self.rewards.compute(ev) if live else 0.0
-        info = {"ev": ev, "ready": bool(res.get("ready")), "watch": res.get("watch")}
+    # ---- helpers ---------------------------------------------------------------------------
+    def _split(self, results):
+        """Arena results -> flat per-bot arrays for both teams."""
+        red_obs = np.zeros((self.num_envs, self.obs_dim), dtype=np.float32)
+        blue_obs = np.zeros_like(red_obs)
+        bots, blues = [], []
+        for i, res in enumerate(results):
+            for k in range(self.team_size):
+                j = i * self.team_size + k
+                r = res["red"][k] if k < len(res.get("red", [])) else {"obs": None, "ready": False}
+                b = res["blue"][k] if k < len(res.get("blue", [])) else {"obs": None, "ready": False}
+                if r.get("obs") is not None:
+                    red_obs[j] = r["obs"]
+                if b.get("obs") is not None:
+                    blue_obs[j] = b["obs"]
+                bots.append(r)
+                blues.append(b)
+        return red_obs, blue_obs, bots, blues
 
-        if done:
-            terminal = np.asarray(res["red"]["terminal_obs"], dtype=np.float32)
-            self._fresh_obs = np.asarray(res["red"]["obs"], dtype=np.float32)
-            self._blue_stack[:] = 0
-            self._push_blue(res["blue"]["obs"])
-            terminated = res.get("reason") == "kill"
-            return terminal, float(reward), terminated, not terminated, info
-        if live:
-            self._obs = np.asarray(res["red"]["obs"], dtype=np.float32)
-            self._push_blue(res["blue"]["obs"])
-        return self._obs.copy(), float(reward), False, False, info
+    def _blue_actions(self):
+        if not self.selfplay:
+            return None
+        groups = []
+        assign = self.opponents.assignment(self.n_arenas) if self.opponents else ["latest"] * self.n_arenas
+        for i in range(self.n_arenas):
+            groups += [assign[i]] * self.team_size
+        if self.opponents is None:
+            acts = np.stack([np.random.randint(0, d, self.num_envs) for d in self.action_dims], axis=1)
+        else:
+            acts = self.opponents.act(self._blue_obs, groups, self.action_dims)
+        return acts.reshape(self.n_arenas, self.team_size, -1).tolist()
 
-    def step(self, action):
-        self.send_step(action)
-        return self.recv_step()
+    def _push_blue(self, blue_obs, fresh_rows=()):
+        rows = np.asarray(list(fresh_rows), dtype=np.int64)
+        if rows.size:
+            self.blue_delay.reset_rows(rows, blue_obs[rows])
+            self.blue_stack.reset_rows(rows)
+        self._blue_obs = self.blue_stack.push(self.blue_delay.push(blue_obs)).copy()
+
+    # ---- VecEnv API ---------------------------------------------------------------------------
+    def reset(self):
+        res = self.bridge.request({"type": "reset_all"}, timeout=900)["results"]
+        red_obs, blue_obs, bots, _ = self._split(res)
+        self._ready = np.array([bool(b.get("ready")) for b in bots])
+        all_rows = np.arange(self.num_envs)
+        self.delay.reset_rows(all_rows, red_obs)
+        self._push_blue(blue_obs, all_rows)
+        return self.delay.push(red_obs)
+
+    def step_async(self, actions):
+        self._actions = np.asarray(actions, dtype=np.int64).reshape(self.n_arenas, self.team_size, -1)
+
+    def step_wait(self):
+        msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions()}
+        res = self.bridge.request(msg, timeout=120)["results"]
+        self._ticks += 1
+        if self._ticks % 400 == 0:
+            self.rewards.reload()
+        red_obs, blue_obs, bots, blues = self._split(res)
+
+        n = self.num_envs
+        rewards = np.zeros(n, dtype=np.float32)
+        dones = np.zeros(n, dtype=bool)
+        infos = [{} for _ in range(n)]
+        events = []
+        fresh = []
+        blue_fresh = []
+        for j, b in enumerate(bots):
+            ready = bool(b.get("ready"))
+            ev = b.get("events") or {}
+            events.append(ev if ready else {})
+            if ready:
+                rewards[j] = self.rewards.compute(ev)
+            if ready and not self._ready[j]:
+                fresh.append(j)  # a new round started for this bot
+            if bool(b.get("done")):
+                dones[j] = True
+                infos[j]["TimeLimit.truncated"] = res[j // self.team_size].get("reason") in ("timeout", "stalemate")
+            infos[j]["ev"] = ev
+            self._ready[j] = ready and not dones[j]
+        for j, bl in enumerate(blues):
+            if bl.get("done") or not bl.get("ready"):
+                blue_fresh.append(j)
+
+        if fresh:
+            self.delay.reset_rows(fresh, red_obs[fresh])
+        seen = self.delay.push(red_obs)
+        for j in np.nonzero(dones)[0]:
+            infos[j]["terminal_observation"] = seen[j].copy()
+            self.delay.reset_rows([j], np.zeros(self.obs_dim, dtype=np.float32))
+            seen[j] = 0.0
+        self._push_blue(blue_obs, blue_fresh)
+
+        if self.stats is not None:
+            winners = [r.get("winner") if r.get("done") else None for r in res]
+            self.stats.record_tick(rewards, events, dones, winners)
+        self.active = sum(1 for r in res if r.get("ready"))
+        return seen, rewards, dones, infos
 
     def close(self):
-        if self.bridge is not None:
-            self.bridge.close()
-            self.bridge = None
+        pass
 
+    # SB3 plumbing (this env has no per-slot gym.Env objects)
+    def get_attr(self, attr_name, indices=None):
+        return [getattr(self, attr_name, None)] * len(self._get_indices(indices))
 
-def make_vec_env(n_envs: int, settings: dict, stats):
-    """Base vec env (+ stats wrapper). Dummy for N <= dummy_max_envs, Subproc above.
+    def set_attr(self, attr_name, value, indices=None):
+        setattr(self, attr_name, value)
 
-    SubprocVecEnv spawns worker processes, so the caller must be running under
-    `if __name__ == "__main__":` (rl/train.py is).
-    """
-    from rl.vec import PipelinedDummyVecEnv, StatsVecEnv
+    def env_method(self, method_name, *method_args, indices=None, **method_kwargs):
+        return [None] * len(self._get_indices(indices))
 
-    fns = [partial(ArenaEnv, i, settings) for i in range(n_envs)]
-    kind = vec_env_kind(n_envs, settings["training"]["dummy_max_envs"])
-    if kind == "dummy":
-        base = PipelinedDummyVecEnv(fns)
-    else:
-        from stable_baselines3.common.vec_env import SubprocVecEnv
-
-        base = SubprocVecEnv(fns)
-    return StatsVecEnv(base, stats), kind
+    def env_is_wrapped(self, wrapper_class, indices=None):
+        return [False] * len(self._get_indices(indices))

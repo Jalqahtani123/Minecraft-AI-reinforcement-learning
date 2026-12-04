@@ -40,9 +40,11 @@ for (const f of ['config/settings.json', 'config/rewards.json', 'package.json'])
 }
 
 console.log('JavaScript syntax');
-for (const f of [...jsFiles('bot'), ...jsFiles('bot/public'), ...jsFiles('scripts'), ...jsFiles('tests')]) {
+for (const f of [...jsFiles('bot'), ...jsFiles('scripts'), ...jsFiles('tests')]) {
   step(f, () => run(process.execPath, ['--check', f]));
 }
+// The dashboard frontend is an ES module (imports Three.js from the CDN in the browser).
+step('viewer/app.js (ES module)', () => run(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(ROOT, 'viewer', 'app.js'), 'utf8') }));
 
 console.log('JavaScript unit tests');
 for (const f of jsFiles('tests').filter((x) => x.endsWith('.test.js'))) {

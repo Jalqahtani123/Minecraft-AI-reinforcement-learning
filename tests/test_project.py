@@ -33,19 +33,40 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(self.s["bridge"]["port"], 8765)
         self.assertEqual(self.s["server"]["play_name"], "DriftAI")
 
-    def test_single_viewer(self):
+    def test_dashboard_ports(self):
         v = self.s["viewer"]
-        self.assertEqual((v["port"], v["firstPerson"], v["viewDistance"], v["default_arena"]), (3000, False, 4, 1))
-        arena_js = read("bot/arena.js")
-        self.assertNotIn("prismarine-viewer", arena_js)  # only viewer.js may attach a viewer
+        self.assertEqual((v["port"], v["ws_port"], v["host"], v["default_arena"]), (3001, 3002, "0.0.0.0", 1))
+        self.assertNotIn("hud", self.s)
+        for f in ("index.html", "style.css", "app.js"):
+            self.assertTrue((ROOT / "viewer" / f).exists(), f)
+        self.assertFalse((ROOT / "bot" / "hud.js").exists())
 
     def test_data_caps(self):
         self.assertEqual(self.s["training"]["n_steps"], 512)
-        self.assertEqual(self.s["storage"]["max_checkpoints"], 3)
-        self.assertLess(self.s["storage"]["max_total_mb"], 15 + 1e-9)
-        self.assertEqual(self.s["training"]["dummy_max_envs"], 8)
+        self.assertEqual(self.s["storage"]["max_checkpoints"], 2)
+        self.assertEqual(self.s["storage"]["max_total_mb"], 10)
         self.assertEqual(self.s["env"]["frame_stack"], 4)
         self.assertEqual(self.s["curriculum"]["promote_win_rate"], 0.75)
+
+    def test_human_like_settings(self):
+        s = self.s
+        self.assertIs(s["humanize_aim"], True)
+        self.assertEqual(s["reaction_delay_ticks"], 1)
+        self.assertEqual(s["team_size"], 1)
+        self.assertEqual(s["episode"]["step_ms"], 50)
+        self.assertEqual(s["episode"]["stalemate_s"], 20)
+        self.assertEqual(s["opponent_pool"]["size"], 2)
+        self.assertEqual(s["opponent_pool"]["arena_fraction"], 0.2)
+        c = s["combat"]
+        self.assertEqual((c["reach"], c["heal_threshold_hp"], c["wasted_heal_hp"], c["bow_min_range"]), (3.0, 12.0, 18.0, 4.5))
+        self.assertEqual(s["env"]["obs_dim"], 43)
+        self.assertEqual(len(s["env"]["action_dims"]), 9)
+
+    def test_no_mace(self):
+        for rel in ("config/settings.json", "config/rewards.json", "bot/kit.js", "bot/agent.js", "bot/arena.js",
+                    "bot/rewards.js", "rl/rewards.py", "viewer/app.js"):
+            self.assertNotIn("minecraft:mace", read(rel), rel)
+            self.assertIsNone(re.search(r"\bmace_|smash", read(rel)), rel)
 
 
 class RequirementTests(unittest.TestCase):
@@ -94,6 +115,7 @@ class DeviceAndModeTests(unittest.TestCase):
         for rel in ("rl/train.py", "rl/play.py"):
             self.assertIn("get_device()", read(rel))
         self.assertIn('device=device', read("rl/train.py"))
+        self.assertIn("torch.float32", read("rl/train.py"))
 
     def test_play_is_inference_only(self):
         src = read("rl/play.py")
@@ -110,8 +132,20 @@ class DeviceAndModeTests(unittest.TestCase):
 
     def test_chat_commands_present(self):
         src = read("bot/manager.js")
-        for cmd in ("'mannequin'", "'train'", "'play'", "'stop'", "'watch'", "'skill'", "'arenas'"):
+        for cmd in ("'mannequin'", "'stop'", "'skill'", "'arenas'", "'status'"):
             self.assertIn(f"case {cmd}", src)
+        for cmd in ("save", "pause", "resume", "duel", "train", "watch", "kit", "team", "quit"):
+            self.assertIn(f"'{cmd}'", src)
+
+    def test_gamerules_are_snake_case(self):
+        ref = read("bot/referee.js")
+        for rule in ("immediate_respawn", "keep_inventory", "advance_time", "spawn_mobs", "show_death_messages"):
+            self.assertIn(rule, ref)
+        for old in ("doImmediateRespawn", "keepInventory", "doDaylightCycle", "doMobSpawning"):
+            self.assertNotIn(old, ref)
+        self.assertIn("friendlyFire false", ref)
+        self.assertIn("TeamA", ref)
+        self.assertIn("TeamB", ref)
 
 
 class ArenaCountTests(unittest.TestCase):
@@ -124,27 +158,45 @@ class ArenaCountTests(unittest.TestCase):
         self.assertIn("--arenas 20", read("scripts/train_20x.bat"))
         self.assertIn("--arenas 20", read("scripts/train_20x.sh"))
 
-    def test_train_cli_and_env_selection(self):
+    def test_train_cli_and_batched_env(self):
         train = read("rl/train.py")
-        self.assertIn('"--arenas"', train)
+        for flag in ('"--arenas"', '"--team-size"', '"--kit"'):
+            self.assertIn(flag, train)
         self.assertIn('if __name__ == "__main__":', train)
         self.assertIn("VecFrameStack", train)
+        self.assertIn("OpponentPool", train)
         env = read("rl/env.py")
-        self.assertIn("SubprocVecEnv", env)
-        self.assertIn("PipelinedDummyVecEnv", env)
-        self.assertIn("class PipelinedDummyVecEnv(DummyVecEnv)", read("rl/vec.py"))
+        self.assertIn("class ArenaVecEnv(VecEnv)", env)
+        self.assertIn('"step_all"', env)
+        self.assertNotIn("SubprocVecEnv", env)
+        self.assertFalse((ROOT / "rl" / "vec.py").exists())
+        self.assertIn("--team-size", read("bot/index.js"))
 
-    def test_env_workers_do_not_import_torch(self):
-        # SubprocVecEnv workers import rl.env; keep it light.
-        for line in read("rl/env.py").splitlines():
-            if line.startswith(("import ", "from ")):
-                self.assertNotIn("torch", line)
-                self.assertNotIn("stable_baselines3", line)
+    def test_terminal_and_safe_shutdown(self):
+        term = read("rl/terminal.py")
+        self.assertIn("signal.SIGINT", term)
+        self.assertIn("os._exit(1)", term)
+        train = read("rl/train.py")
+        self.assertIn("release_all_inputs", train)
+        self.assertIn("Terminal().start()", train)
+        self.assertIn("dashboard_banner(settings)", train)
+        self.assertIn('LATEST = "latest.zip"', read("rl/checkpoints.py"))
+        launcher = read("scripts/launcher.js")
+        self.assertIn("detached: true", launcher)
+        self.assertIn("windowsHide: true", launcher)
+        self.assertIn("'stop\\n'", launcher)
 
-    def test_single_viewer_hud(self):
-        self.assertIn("prismarine-viewer", read("bot/viewer.js"))
-        self.assertIn("/api/watch", read("bot/hud.js"))
-        self.assertEqual(sum(1 for f in (ROOT / "bot").glob("*.js") if "prismarine-viewer" in f.read_text() and f.name not in ("viewer.js", "hud.js")), 0)
+    def test_play_team_prompt(self):
+        play = read("rl/play.py")
+        self.assertIn("choose_team_size()", play)
+        self.assertIn('"--bots"', play)
+        self.assertIn("[4] Custom NvN", read("rl/play_target.py"))
+
+    def test_package_dependencies(self):
+        pkg = json.loads(read("package.json"))
+        self.assertNotIn("prismarine-viewer", pkg["dependencies"])
+        for dep in ("mineflayer", "ws", "vec3"):
+            self.assertIn(dep, pkg["dependencies"])
 
 
 if __name__ == "__main__":

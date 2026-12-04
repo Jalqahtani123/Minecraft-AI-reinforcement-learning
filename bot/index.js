@@ -2,7 +2,8 @@
 
 // Entry point:
 //   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play] [--variant stand|strafe|jump]
-//   node bot/index.js --mode play --external --host <host> --port <port> [--microsoft]   (LAN / multiplayer, DriftAI only)
+//   node bot/index.js [--team-size 1-10] ...                                (Team A vs Team B arenas)
+//   node bot/index.js --mode play --external --host <host> --port <port> [--bots k] [--microsoft]
 
 const { load } = require('./config');
 const { Manager, MODES } = require('./manager');
@@ -31,7 +32,9 @@ async function main() {
   if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
 
   const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
-  const manager = new Manager(cfg, { arenas, external });
+  const teamSize = arg('team-size') ? Number(arg('team-size')) : undefined;
+  const bots = arg('bots') ? Number(arg('bots')) : undefined;
+  const manager = new Manager(cfg, { arenas, external, teamSize, bots });
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);
   bridge.start();
@@ -48,7 +51,7 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   if (mode !== 'idle') await manager.setMode(mode, variant, 'startup');
-  log.info(`ready (${mode === 'play' ? 'play mode, no arenas' : `${manager.count} arenas`}). In-game: ${'!bot mannequin | train | play | skill | stop | watch | arenas'}`);
+  log.info(`ready (${mode === 'play' ? 'play mode, no arenas' : `${manager.count} arenas`}). In-game: !bot help`);
 }
 
 process.on('unhandledRejection', (err) => log.error('unhandled rejection:', err && err.message));

@@ -3,33 +3,36 @@
 const { Arena } = require('./arena');
 const { PlaySession } = require('./play');
 const { Referee, NullReferee } = require('./referee');
-const { ViewerManager } = require('./viewer');
-const { Hud } = require('./hud');
+const { Viewer } = require('./viewer');
 const { VARIANTS } = require('./mannequin');
-const { zeroObs } = require('./obs');
-const { validateCount } = require('./counts');
+const { presetName, PRESETS } = require('./kit');
+const { validateCount, validateTeamSize } = require('./counts');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MODES = ['idle', 'mannequin', 'scripted', 'selfplay', 'play'];
-const BOT_NAME = /^(Red|Blue)_\d+$/;
+const BOT_NAME = /^(Red|Blue)(_\d+|\d+_\d+)$/;
 
-const HELP =
-  '!bot mannequin [stand|strafe|jump] | train [stage] | play | skill <1-10> | stop | watch <n> | arenas <n> | status';
+// Commands understood from the terminal, the dashboard and `!bot ...` chat.
+const COMMANDS = ['save', 'pause', 'resume', 'duel', 'train', 'watch', 'kit', 'team', 'status', 'quit', 'help'];
+const HELP = '!bot save [tag] | pause | resume | duel | train | watch <n> | kit <sword|axe|utility> | team <1-10> | status | skill <1-10> | arenas <n> | mannequin [stand|strafe|jump]';
 
-/** Owns the referee, the N arenas, the single viewer + HUD and the DriftAI play session. */
+/** Owns the referee, the N team arenas, the dashboard and the DriftAI play session. */
 class Manager {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
     this.external = !!opts.external; // LAN / multiplayer server: no referee, play mode only
     this.referee = this.external ? new NullReferee() : new Referee(cfg);
-    this.hud = new Hud(cfg, this);
-    this.viewer = new ViewerManager(cfg, this.hud);
+    this.viewer = new Viewer(cfg, this);
     this.arenas = [];
     this.count = validateCount(opts.arenas || cfg.parallel_arenas);
+    this.teamSize = validateTeamSize(opts.teamSize || cfg.team_size);
+    this.playBots = validateTeamSize(opts.bots || 1);
+    this.kit = presetName(cfg.kit.preset);
     this.play = null;
     this.mode = 'idle';
     this.variant = 'stand';
+    this.paused = false;
     this.skill = cfg.play.skill;
     this.watchIndex = cfg.viewer.default_arena;
     this.bridge = null;
@@ -47,12 +50,12 @@ class Manager {
   }
 
   isBotName(name) {
-    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || name === this.cfg.server.play_name;
+    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || /^DriftAI(_\d+)?$/.test(name);
   }
 
   async init() {
     await this.referee.connect();
-    this.hud.start();
+    this.viewer.start();
     this.referee.onChat((user, msg) => {
       this.handleChat(user, msg).catch((err) => {
         log.warn('chat command failed:', err.message);
@@ -76,9 +79,11 @@ class Manager {
     return p;
   }
 
-  /** `hello` from the Python trainer: arena count + mode in one go. */
-  configure({ mode, variant, n_arenas: n }) {
-    const p = this.setMode(mode, variant, 'python', n);
+  /** `hello` from Python: mode, arena count, team size and kit in one go. */
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots }) {
+    if (kit) this.setKit(kit);
+    if (bots) this.playBots = validateTeamSize(bots);
+    const p = this.setMode(mode, variant, 'python', n, t);
     if (!this.external) return p;
     // Nothing to retry against a server we do not control: report the join error and exit.
     return p.catch((err) => {
@@ -88,8 +93,8 @@ class Manager {
     });
   }
 
-  setMode(mode, variant, source = 'python', n = undefined) {
-    return this._enqueue(() => this._setMode(mode, variant, source, n));
+  setMode(mode, variant, source = 'python', n = undefined, teamSize = undefined) {
+    return this._enqueue(() => this._setMode(mode, variant, source, n, teamSize));
   }
 
   _isActive(mode) {
@@ -98,17 +103,17 @@ class Manager {
     return this.arenas.length > 0 && this.arenas.every((a) => a.started);
   }
 
-  async _setMode(mode, variant, source, n) {
+  async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
     if (n !== undefined && n !== null) this.count = validateCount(n);
+    if (teamSize !== undefined && teamSize !== null) this.teamSize = validateTeamSize(teamSize);
     variant = VARIANTS.includes(variant) ? variant : this.variant;
-    const sameSize = this.arenas.length === 0 || this.arenas.length === this.count;
+    const sameSize = this.arenas.length === 0 || (this.arenas.length === this.count && this.arenas[0].teamSize === this.teamSize);
     if (mode === this.mode && variant === this.variant && this._isActive(mode) && sameSize) return;
 
     switch (mode) {
       case 'idle':
-        this.arenas.forEach((a) => a.release());
-        if (this.play) this.play.release();
+        this.releaseAll();
         break;
       case 'mannequin':
       case 'scripted':
@@ -117,20 +122,21 @@ class Manager {
           await this.play.stop();
           this.play = null;
         }
-        await this.ensureArenas(this.count);
+        await this.ensureArenas(this.count, this.teamSize);
         this.variant = variant;
         await Promise.all(this.arenas.map((a) => a.setMode(mode, variant)));
         break;
       case 'play':
-        await this.shutdownArenas();
+        this.shutdownArenas();
         if (!this.play) {
           this.play = new PlaySession(this.cfg, this.referee, (u) => this.isBotName(u), {
             external: this.external,
+            bots: this.playBots,
+            kit: this.kit,
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
           });
         }
         await this.play.start();
-        if (!this.viewer.bot) this.hud.standalone();
         break;
       default:
         break;
@@ -138,20 +144,22 @@ class Manager {
     this.mode = mode;
     if (mode === 'mannequin') this.variant = variant;
     if (source === 'chat') this.push({ type: 'mode', mode, variant: this.variant });
-    log.info(`mode -> ${mode}${mode === 'mannequin' ? ` (${this.variant})` : ''}, ${this.arenas.length} arena(s)`);
+    log.info(`mode -> ${mode}${mode === 'mannequin' ? ` (${this.variant})` : ''}, ${this.arenas.length} arena(s) of ${this.teamSize}v${this.teamSize}`);
   }
 
   push(msg) {
     return !!(this.bridge && this.bridge.pushToControl(msg));
   }
 
-  /** Create / start / stop arenas so exactly `n` are online (Arena01..Arena<n>). */
-  async ensureArenas(n) {
+  /** Create / start / stop arenas so exactly `n` arenas of `teamSize`v`teamSize` are online. */
+  async ensureArenas(n, teamSize) {
+    if (this.arenas.length && this.arenas[0].teamSize !== teamSize) this.shutdownArenas(); // rebuild teams
     while (this.arenas.length > n) this.arenas.pop().stop();
     if (this.watchIndex > n) this.watchIndex = 1;
-    const hooks = { onRedConnected: (arena) => this._onRedConnected(arena) };
     while (this.arenas.length < n) {
-      this.arenas.push(new Arena(this.arenas.length + 1, this.cfg, this.referee, hooks));
+      const arena = new Arena(this.arenas.length + 1, this.cfg, this.referee, teamSize);
+      arena.setKit(this.kit);
+      this.arenas.push(arena);
     }
     const pending = this.arenas.filter((a) => !a.started);
     if (!pending.length) return;
@@ -167,44 +175,107 @@ class Manager {
         }
       }
     }
-    const stagger = this.cfg.server.join_stagger_ms;
-    log.info(`joining ${pending.length * 2} fighter bots for ${pending.length} arena(s)...`);
-    await Promise.all(pending.map((a, i) => a.start(i * 2 * stagger)));
+    const stagger = this.cfg.server.join_stagger_ms * 2 * teamSize;
+    log.info(`joining ${pending.length * 2 * teamSize} fighter bots for ${pending.length} arena(s) of ${teamSize}v${teamSize}...`);
+    await Promise.all(pending.map((a, i) => a.start(i * stagger)));
     await Promise.all(pending.map((a) => a.initialize()));
-    await this._attachViewer();
     log.info(`${this.arenas.length} arena(s) online`);
   }
 
-  async shutdownArenas() {
-    await this.viewer.detach();
+  shutdownArenas() {
     this.arenas.forEach((a) => a.stop());
+    this.arenas = [];
   }
 
-  async _attachViewer() {
-    try {
-      await this.viewer.watch(this.arenas[this.watchIndex - 1]);
-    } catch (err) {
-      log.warn('viewer failed to start:', err.message);
-    }
-    if (!this.viewer.bot) this.hud.standalone();
+  releaseAll() {
+    this.arenas.forEach((a) => a.release());
+    if (this.play) this.play.release();
   }
 
-  _onRedConnected(arena) {
-    if (arena.index === this.watchIndex && this.viewer.bot !== arena.red.bot) {
-      this.viewer.watch(arena).catch((err) => log.warn('viewer reattach failed:', err.message));
-    }
+  setPaused(value) {
+    this.paused = !!value;
+    if (this.paused) this.releaseAll();
+    else this.arenas.forEach((a) => a.pauseClock());
+    this.viewer.setInfo({ paused: this.paused });
+  }
+
+  setKit(preset) {
+    this.kit = presetName(preset);
+    this.arenas.forEach((a) => a.setKit(this.kit));
+    if (this.play) this.play.kit = this.kit;
+    return this.kit;
   }
 
   async watch(n) {
     const max = this.arenas.length || this.count;
     if (!Number.isInteger(n) || n < 1 || n > max) throw new Error(`arena must be 1-${max}`);
     this.watchIndex = n;
+    return `dashboard now shows Arena${String(n).padStart(2, '0')}`;
+  }
+
+  // ---- batched stepping (one request per tick for every bot in every arena) -------------
+  _blank() {
+    return this.arenas.map((a) => a._notReady());
+  }
+
+  /** Initial observations for all arenas (resets any arena that needs it, in parallel). */
+  async resetAll() {
+    await this._lock;
+    if (this.mode === 'play') return this.play ? [this.play.collect()] : [];
+    if (this.mode === 'idle') return this._blank();
+    await Promise.all(this.arenas.filter((a) => a.wantsReset()).map((a) => a.reset()));
+    return this.arenas.map((a) => a.freshResult());
+  }
+
+  /**
+   * red[i][k] / blue[i][k]: action of bot k of arena i (blue is null unless Python drives it).
+   * All arenas advance concurrently; finished arenas reset in the background.
+   */
+  async stepAll(red, blue) {
+    const stepMs = this.cfg.episode.step_ms;
     if (this.mode === 'play') {
-      this.say(`watch ${n} saved; there are no arenas in play mode`);
-      return;
+      if (!this.play || this.paused) {
+        await sleep(stepMs);
+        return this.play ? [this.play.blank()] : [];
+      }
+      this.play.applyActions((red && red[0]) || []);
+      await sleep(stepMs);
+      return [this.play.collect()];
     }
-    if (this.arenas.length && this.arenas.every((a) => a.started)) await this._attachViewer();
-    this.say(`spectator window now shows Arena${String(n).padStart(2, '0')} (http://localhost:${this.cfg.viewer.port})`);
+    if (this.mode === 'idle' || this.paused || !this.arenas.length) {
+      await sleep(stepMs);
+      return this._blank();
+    }
+    this.arenas.forEach((a, i) => a.applyActions(red && red[i], blue && blue[i]));
+    await sleep(stepMs);
+    const results = this.arenas.map((a) => {
+      const r = a.collect();
+      a.kickReset();
+      return r;
+    });
+    const w = this.currentArena();
+    if (w) this.viewer.onStep(w, results[w.index - 1]);
+    return results;
+  }
+
+  // ---- commands (terminal / dashboard / chat all end up here or in Python) ---------------
+  async handleCommand(cmd, arg, source = 'dashboard') {
+    cmd = String(cmd).trim().toLowerCase();
+    if (!COMMANDS.includes(cmd)) throw new Error(`unknown command "${cmd}" (${COMMANDS.join(', ')})`);
+    if (cmd === 'help') return HELP;
+    if (cmd === 'watch') return this.watch(parseInt(arg, 10));
+    if (cmd === 'kit') {
+      const preset = this.setKit(arg);
+      this.push({ type: 'command', cmd: 'kit', arg: preset, source });
+      return `kit -> ${PRESETS[preset].label} (from the next round)`;
+    }
+    if (cmd === 'team') validateTeamSize(parseInt(arg, 10));
+    if (this.push({ type: 'command', cmd, arg: arg === undefined ? null : arg, source })) return `${cmd} sent to the trainer`;
+    if (cmd === 'pause' || cmd === 'resume') {
+      this.setPaused(cmd === 'pause');
+      return this.paused ? 'paused' : 'resumed';
+    }
+    throw new Error('no trainer connected: start scripts/train or scripts/play first');
   }
 
   async handleChat(username, message) {
@@ -220,21 +291,10 @@ class Manager {
           this.say(`mannequin variant must be one of: ${VARIANTS.join(', ')}`);
           return;
         }
-        this.say(`Mode A: mannequin training (${variant})`);
-        await this.setMode('mannequin', variant, 'chat');
-        break;
+        if (!this.push({ type: 'mode', mode: 'mannequin', variant })) this.say('no trainer connected');
+        else this.say(`mannequin training (${variant})`);
+        return;
       }
-      case 'train':
-        if (!this.push({ type: 'mode', mode: 'train', stage: arg || undefined })) {
-          this.say('no trainer connected: start scripts/train first');
-        } else {
-          this.say(`Mode B: curriculum training${arg ? ` from ${arg}` : ''}`);
-        }
-        break;
-      case 'play':
-        this.say(`Mode C: ${this.cfg.server.play_name} inference-only duel (skill ${this.skill}/10, no data collected)`);
-        await this.setMode('play', this.variant, 'chat');
-        break;
       case 'skill': {
         const v = parseInt(arg, 10);
         if (!Number.isInteger(v) || v < 1 || v > 10) {
@@ -242,92 +302,34 @@ class Manager {
           return;
         }
         this.skill = v;
-        this.hud.setInfo({ skill: v });
+        this.viewer.setInfo({ skill: v });
         this.push({ type: 'skill', value: v });
-        this.say(this.mode === 'play' ? `skill set to ${v}/10` : `skill ${v}/10 saved; it applies in !bot play`);
-        break;
+        this.say(`skill set to ${v}/10`);
+        return;
       }
       case 'arenas': {
         const n = validateCount(parseInt(arg, 10));
-        if (this.push({ type: 'resize', n })) {
-          this.say(`resizing to ${n} parallel arenas (the trainer rebuilds its environments)`);
-        } else {
-          await this.setMode(this.mode === 'idle' ? 'idle' : this.mode, this.variant, 'chat', n);
-          this.say(`arena count set to ${n}`);
-        }
-        break;
+        if (this.push({ type: 'resize', n })) this.say(`resizing to ${n} parallel arenas`);
+        else this.say('no trainer connected');
+        return;
       }
       case 'stop':
-        await this.setMode('idle', this.variant, 'chat');
-        this.say('paused');
-        break;
-      case 'watch':
-        await this.watch(parseInt(arg, 10));
-        break;
+        this.say(await this.handleCommand('pause', null, 'chat'));
+        return;
       case 'status':
-        this.say(`mode=${this.mode} arenas=${this.arenas.length} watching=Arena${String(this.watchIndex).padStart(2, '0')} skill=${this.skill}`);
-        break;
+        this.say(`mode=${this.mode} arenas=${this.arenas.length} team=${this.teamSize}v${this.teamSize} kit=${this.kit} watching=Arena${String(this.watchIndex).padStart(2, '0')} paused=${this.paused}`);
+        return;
       default:
-        this.say(HELP);
+        if (COMMANDS.includes(cmd)) this.say(await this.handleCommand(cmd, arg, 'chat'));
+        else this.say(HELP);
     }
-  }
-
-  _blankResult() {
-    const dim = this.cfg.env.obs_dim;
-    return {
-      ready: false,
-      done: false,
-      reason: null,
-      red: { obs: zeroObs(dim), events: {} },
-      blue: { obs: zeroObs(dim), events: {} },
-    };
-  }
-
-  /** Reset one arena (or fetch the play bot's observation) -> fresh result. */
-  async resetArena(i) {
-    await this._lock; // wait out any mode change in progress
-    if (this.mode === 'play') return this.play && i === 0 ? this.play.collect() : this._blankResult();
-    const a = this.arenas[i];
-    if (this.mode === 'idle' || !a) return this._blankResult();
-    await a.reset();
-    return a.freshResult();
-  }
-
-  /** One independent step of arena `i` (all arenas advance concurrently on their own sockets). */
-  async stepArena(i, red, blue) {
-    const stepMs = this.cfg.episode.step_ms;
-    if (this.mode === 'play') {
-      if (!this.play || i !== 0) {
-        await sleep(stepMs);
-        return this._blankResult();
-      }
-      this.play.applyActions(red);
-      await sleep(stepMs);
-      return this.play.collect();
-    }
-    const a = this.arenas[i];
-    if (this.mode === 'idle' || !a) {
-      await sleep(stepMs);
-      return this._blankResult();
-    }
-    a.applyActions(red, blue);
-    await sleep(stepMs);
-    const r = a.collect();
-    if (r.done || a.wantsReset()) {
-      await Promise.race([a.reset(), sleep(this.cfg.episode.reset_wait_ms)]);
-    }
-    if (r.done) a.attachFreshObs(r);
-    r.watch = this.watchIndex;
-    this.hud.onStep(a, r);
-    return r;
   }
 
   async shutdown() {
-    this.hud.stop();
-    await this.viewer.detach();
+    this.viewer.stop();
     this.arenas.forEach((a) => a.stop());
     if (this.play) await this.play.stop();
   }
 }
 
-module.exports = { Manager, MODES };
+module.exports = { Manager, MODES, COMMANDS };

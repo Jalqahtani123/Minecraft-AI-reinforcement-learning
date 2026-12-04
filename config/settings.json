@@ -1,5 +1,8 @@
 {
   "parallel_arenas": 20,
+  "team_size": 1,
+  "humanize_aim": true,
+  "reaction_delay_ticks": 1,
   "server": {
     "host": "127.0.0.1",
     "port": 25565,
@@ -14,47 +17,126 @@
     "dir": "local_server",
     "jar": "paper.jar",
     "minecraft_version": "1.21.11",
-    "java_args": ["-Xms2G", "-Xmx3G"],
+    "java_args": [
+      "-Xms2G",
+      "-Xmx3G"
+    ],
     "ready_timeout_s": 240
   },
-  "bridge": { "host": "127.0.0.1", "port": 8765 },
+  "bridge": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
   "viewer": {
     "enabled": true,
-    "port": 3000,
-    "firstPerson": false,
-    "viewDistance": 4,
+    "host": "0.0.0.0",
+    "port": 3001,
+    "ws_port": 3002,
+    "interval_ms": 100,
     "default_arena": 1
   },
-  "hud": { "enabled": true, "fallback_port": 3001, "interval_ms": 200 },
   "arenas": {
     "spacing": 500,
-    "origin": { "x": 0, "y": 100, "z": 0 },
+    "origin": {
+      "x": 0,
+      "y": 100,
+      "z": 0
+    },
     "radius": 12,
     "spawn_distance": 5,
+    "ring_out_drop": 2.5,
     "build_on_start": true
   },
-  "episode": { "step_ms": 100, "max_steps": 600, "reset_wait_ms": 1500, "settle_ms": 250 },
+  "episode": {
+    "step_ms": 50,
+    "max_steps": 2400,
+    "stalemate_s": 20,
+    "settle_ms": 250
+  },
   "combat": {
     "reach": 3.0,
-    "aim_yaw_deg": 15,
-    "aim_pitch_deg": 25,
-    "cooldown_ticks": 12,
+    "hitbox_margin": 0.1,
+    "place_reach": 4.5,
+    "sword_cooldown_ticks": 12.5,
+    "axe_cooldown_ticks": 20,
+    "auto_axe": true,
     "shield_disable_ms": 5000,
     "wind_charge_cooldown_ms": 500,
-    "eat_ms": 1700,
-    "smash_fall_blocks": 1.5
+    "pearl_cooldown_ms": 1000,
+    "eat_ms": 1650,
+    "potion_intent_ms": 700,
+    "bow_draw_ms": 1000,
+    "bow_min_range": 4.5,
+    "heal_threshold_hp": 12.0,
+    "wasted_heal_hp": 18.0,
+    "safe_heal_dist": 6.0
+  },
+  "aim": {
+    "sensitivity": 0.5,
+    "acceleration": 0.55,
+    "max_yaw_snap_deg": 35,
+    "max_pitch_snap_deg": 25
+  },
+  "mechanics": {
+    "tap_window_ms": 300,
+    "combo_window_ms": 1200,
+    "sprint_memory_ms": 600,
+    "jump_reset_ms": 100,
+    "bait_ms": 250,
+    "counter_ms": 600,
+    "strafe_min_hold_ms": 150,
+    "strafe_reward_cooldown_ms": 500,
+    "strafe_near_blocks": 4.5
+  },
+  "kit": {
+    "preset": "utility"
   },
   "env": {
-    "obs_dim": 20,
+    "obs_dim": 43,
     "frame_stack": 4,
-    "action_dims": [3, 3, 2, 2, 2, 7, 5, 2, 6],
-    "yaw_bins_deg": [-30, -12, -4, 0, 4, 12, 30],
-    "pitch_bins_deg": [-10, -3, 0, 3, 10]
+    "action_dims": [
+      3,
+      3,
+      2,
+      2,
+      2,
+      9,
+      7,
+      2,
+      10
+    ],
+    "yaw_bins_deg": [
+      -30,
+      -12,
+      -5,
+      -1.5,
+      0,
+      1.5,
+      5,
+      12,
+      30
+    ],
+    "pitch_bins_deg": [
+      -12,
+      -4,
+      -1,
+      0,
+      1,
+      4,
+      12
+    ]
   },
-  "play": { "skill": 10 },
+  "play": {
+    "skill": 10
+  },
   "curriculum": {
     "enabled": true,
-    "stages": ["standing_dummy", "strafing_dummy", "scripted_pvp_bot", "parallel_selfplay"],
+    "stages": [
+      "standing_dummy",
+      "strafing_dummy",
+      "scripted_pvp_bot",
+      "parallel_selfplay"
+    ],
     "promote_win_rate": 0.75,
     "min_episodes": 100,
     "window": 100
@@ -62,11 +144,19 @@
   "elo": {
     "start": 1000,
     "k": 16,
-    "opponent_ratings": { "standing_dummy": 600, "strafing_dummy": 800, "scripted_pvp_bot": 1000 }
+    "opponent_ratings": {
+      "standing_dummy": 600,
+      "strafing_dummy": 800,
+      "scripted_pvp_bot": 1000
+    }
+  },
+  "opponent_pool": {
+    "size": 2,
+    "arena_fraction": 0.2,
+    "update_steps": 51200
   },
   "controllers": [],
   "training": {
-    "dummy_max_envs": 8,
     "n_steps": 512,
     "batch_size": 1024,
     "n_epochs": 4,
@@ -75,15 +165,17 @@
     "gae_lambda": 0.95,
     "clip_range": 0.2,
     "ent_coef": 0.01,
-    "net_arch": [128, 128],
+    "net_arch": [
+      256,
+      256
+    ],
     "seed": 0,
-    "opponent_update_steps": 51200,
     "dashboard_interval_s": 1.0
   },
   "storage": {
     "model_dir": "models",
-    "max_checkpoints": 3,
-    "max_total_mb": 15,
+    "max_checkpoints": 2,
+    "max_total_mb": 10,
     "checkpoint_every_steps": 102400
   }
 }

@@ -56,7 +56,7 @@ Run $py @("-m", "pip", "install", "torch", "torchvision", "torchaudio", "--index
 Write-Host "Installing gymnasium, stable-baselines3, websockets..." -ForegroundColor Cyan
 Run $py @("-m", "pip", "install", "-r", "rl/requirements.txt")
 
-Write-Host "Installing Node.js bot dependencies (mineflayer, prismarine-viewer, ws)..." -ForegroundColor Cyan
+Write-Host "Installing Node.js bot dependencies (mineflayer, vec3, ws)..." -ForegroundColor Cyan
 Run "npm" @("install", "--no-audit", "--no-fund")
 
 New-Item -ItemType Directory -Force -Path "models", "logs", "local_server" | Out-Null

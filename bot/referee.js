@@ -84,43 +84,37 @@ class Referee {
     }
   }
 
+  /** Game rules (1.21.11 snake_case names, verified on Paper 1.21.11) + Team A / Team B. */
   async setupWorld() {
-    for (const rule of [
-      'doImmediateRespawn true',
-      'keepInventory true',
-      'doDaylightCycle false',
-      'doWeatherCycle false',
-      'doMobSpawning false',
-      'announceAdvancements false',
-      'sendCommandFeedback false',
-      'logAdminCommands false',
-    ]) {
-      this.run(`gamerule ${rule}`);
-    }
+    for (const rule of WORLD_RULES) this.run(`gamerule ${rule}`);
     this.run('time set day');
+    this.run('weather clear');
     this.run('difficulty normal');
+    for (const [team, color] of [['TeamA', 'red'], ['TeamB', 'blue']]) {
+      this.run(`team add ${team}`);
+      this.run(`team modify ${team} color ${color}`);
+      this.run(`team modify ${team} friendlyFire false`);
+    }
     await this.idle();
   }
 
-  /** Floor + invisible barrier box (walls and ceiling) so fights never leave the arena. */
+  /** Open stone-brick platform (no walls: getting knocked off is a ring-out). Clears any old cage. */
   async buildArena(arena) {
     const { x, y, z } = arena.center;
-    const r = this.cfg.arenas.radius;
-    this.run(`forceload add ${x - r - 1} ${z - r - 1} ${x + r + 1} ${z + r + 1}`);
+    const r = arena.radius;
+    this.run(`forceload add ${x - r - 2} ${z - r - 2} ${x + r + 2} ${z + r + 2}`);
     await this.idle();
     await sleep(500); // let the forced chunks load before /fill
+    this.run(`fill ${x - r - 1} ${y} ${z - r - 1} ${x + r + 1} ${y + 7} ${z + r + 1} minecraft:air`);
     this.run(`fill ${x - r} ${y - 1} ${z - r} ${x + r} ${y - 1} ${z + r} minecraft:stone_bricks`);
-    this.run(
-      `fill ${x - r - 1} ${y} ${z - r - 1} ${x + r + 1} ${y + 6} ${z + r + 1} minecraft:barrier hollow`
-    );
     await this.idle();
-    log.info(`${arena.name} built at ${x},${y},${z}`);
+    log.info(`${arena.name} built at ${x},${y},${z} (${2 * r + 1}x${2 * r + 1} platform)`);
   }
 }
 
 /**
  * Stand-in used on external servers (singleplayer LAN world / multiplayer): there is no op'd referee,
- * so no arenas, kits or teleports. `say` is routed to a sink (the DriftAI chat) when one is set.
+ * so no arenas, kits or teleports. `say` is routed to a sink (a DriftAI bot's chat) when one is set.
  */
 class NullReferee {
   constructor() {
@@ -150,4 +144,17 @@ class NullReferee {
   async buildArena() {}
 }
 
-module.exports = { Referee, NullReferee };
+const WORLD_RULES = [
+  'immediate_respawn true',
+  'keep_inventory true',
+  'advance_time false',
+  'advance_weather false',
+  'spawn_mobs false',
+  'spawn_phantoms false',
+  'show_advancement_messages false',
+  'show_death_messages false',
+  'send_command_feedback false',
+  'log_admin_commands false',
+];
+
+module.exports = { Referee, NullReferee, WORLD_RULES };

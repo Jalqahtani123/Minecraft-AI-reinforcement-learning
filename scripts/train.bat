@@ -4,7 +4,7 @@ rem Starts local_server\paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui) in
 rem waits for 127.0.0.1:25565, runs the bot server + trainer on the Intel Arc GPU (xpu) and stops the
 rem local server cleanly when training exits.
 rem Usage: train.bat [--arenas N] [--no-server] [other rl.train flags, e.g. --stage scripted_pvp_bot]
-rem Watch the single spectator window at http://localhost:3000
+rem Dashboard: http://localhost:3001 (phone: http://<LAN-IP>:3001). Type commands (save, pause, duel, team 2...) or Ctrl+C to save and quit.
 setlocal enabledelayedexpansion
 cd /d "%~dp0.."
 call "%~dp0bootstrap.bat"

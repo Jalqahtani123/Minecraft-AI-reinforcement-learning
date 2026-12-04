@@ -3,58 +3,92 @@
 const { Agent } = require('./agent');
 const { Mannequin } = require('./mannequin');
 const { ScriptedFighter } = require('./scripted');
-const { kitCommands, restockCommands } = require('./kit');
-const { decodeAction, zeroObs } = require('./obs');
+const { kitCommands } = require('./kit');
+const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pad2 = (n) => String(n).padStart(2, '0');
 const rnd = (a, b) => a + Math.random() * (b - a);
 const f2 = (v) => v.toFixed(2);
+const NEAR_BLOCKS = 8;
 
 const blankEvents = () => ({
   swing: false,
   hit: false,
   crit: false,
-  smash: false,
+  sprint_crit: false,
+  w_tap_combo: false,
+  jump_reset: false,
+  hit_select: false,
+  strafe_switch: false,
   miss: false,
   shield_block: false,
-  shield_break: false,
-  apple_low_hp: false,
-  apple_wasted: false,
+  shield_disable: false,
+  wind_play: false,
+  pearl_play: false,
+  cobweb_trap: false,
+  bow_hit: false,
+  smart_heal: false,
+  wasted_heal: false,
+  outnumbered_retreat: false,
   damage_taken: 0,
-  kill: false,
   death: false,
+  ring_out: false,
+  win: false,
+  loss: false,
   dist: 0,
   angle_deg: 180,
 });
 
-/** One isolated 1v1 arena: Red_NN vs Blue_NN, 500 blocks away from its neighbours. */
+/** Usernames for one side of an arena (<= 16 chars, e.g. Red_01 or Red01_3). */
+function teamNames(prefix, index, size) {
+  if (size === 1) return [`${prefix}_${pad2(index)}`];
+  return Array.from({ length: size }, (_, k) => `${prefix}${pad2(index)}_${k + 1}`);
+}
+
+/** One isolated Team A (Red) vs Team B (Blue) arena, 500 blocks away from its neighbours. */
 class Arena {
-  constructor(index, cfg, referee, hooks = {}) {
+  constructor(index, cfg, referee, teamSize = 1, hooks = {}) {
     this.index = index; // 1-based
     this.cfg = cfg;
     this.referee = referee;
+    this.teamSize = teamSize;
     this.hooks = hooks;
     this.name = `Arena${pad2(index)}`;
     const a = cfg.arenas;
     this.center = { x: a.origin.x + (index - 1) * a.spacing, y: a.origin.y, z: a.origin.z };
-    this.red = new Agent(`Red_${pad2(index)}`, cfg);
-    this.blue = new Agent(`Blue_${pad2(index)}`, cfg);
-    this.mannequin = new Mannequin('stand');
-    this.scripted = new ScriptedFighter();
+    this.radius = a.radius;
+    this.red = teamNames('Red', index, teamSize).map((n) => new Agent(n, cfg, 'TeamA'));
+    this.blue = teamNames('Blue', index, teamSize).map((n) => new Agent(n, cfg, 'TeamB'));
+    this.mannequins = this.blue.map(() => new Mannequin('stand'));
+    this.scripted = this.blue.map(() => new ScriptedFighter());
     this.mode = 'selfplay'; // mannequin | scripted | selfplay
     this.variant = 'stand';
+    this.kit = cfg.kit.preset;
     this.steps = 0;
     this.started = false;
     this.resetting = false;
     this.needsReset = true;
-    this.dtTicks = cfg.episode.step_ms / 50;
+    this.lastDamageAt = Date.now();
+    this.prevNearest = new Map();
+    this.lastRetreat = new Map();
+    this.lastObs = new Map();
 
-    for (const agent of [this.red, this.blue]) {
-      agent.on('end', () => this._scheduleReconnect(agent, 3000));
-    }
-    this.red.on('connected', () => this.hooks.onRedConnected && this.hooks.onRedConnected(this));
+    for (const agent of this.agents()) agent.on('end', () => this._scheduleReconnect(agent, 3000));
+    this.red[0].on('connected', () => this.hooks.onConnected && this.hooks.onConnected(this));
+  }
+
+  agents() {
+    return [...this.red, ...this.blue];
+  }
+
+  enemiesOf(agent) {
+    return agent.team === 'TeamA' ? this.blue : this.red;
+  }
+
+  alliesOf(agent) {
+    return (agent.team === 'TeamA' ? this.red : this.blue).filter((a) => a !== agent);
   }
 
   _scheduleReconnect(agent, delay) {
@@ -64,6 +98,7 @@ class Arena {
       agent.reconnecting = true;
       try {
         await agent.connect();
+        this.referee.run(`team join ${agent.team} ${agent.username}`);
         this.needsReset = true;
         log.info(`${agent.username} reconnected`);
       } catch (err) {
@@ -91,85 +126,92 @@ class Arena {
 
   async start(delayMs) {
     await sleep(delayMs);
-    await this._connectWithRetry(this.red);
-    await sleep(this.cfg.server.join_stagger_ms);
-    await this._connectWithRetry(this.blue);
+    for (const agent of this.agents()) {
+      await this._connectWithRetry(agent);
+      await sleep(this.cfg.server.join_stagger_ms);
+    }
     this.started = true;
   }
 
   stop() {
     this.started = false;
-    this.red.disconnect();
-    this.blue.disconnect();
+    this.agents().forEach((a) => a.disconnect());
   }
 
-  /** Survival mode + the 1.21.11 kit (sword, axe, mace, wind charges, golden apples, shield, armor). */
+  /** Put every fighter on its scoreboard team (friendly fire is off on both teams). */
   async initialize() {
-    for (const agent of [this.red, this.blue]) {
-      this.referee.run(`gamemode survival ${agent.username}`);
-      kitCommands(agent.username).forEach((c) => this.referee.run(c));
-    }
+    this.referee.run(`team join TeamA ${this.red.map((a) => a.username).join(' ')}`);
+    this.referee.run(`team join TeamB ${this.blue.map((a) => a.username).join(' ')}`);
     await this.referee.idle();
-    await sleep(400);
-    this.red.prepare();
-    this.blue.prepare();
   }
 
   release() {
-    this.red.release();
-    this.blue.release();
+    this.agents().forEach((a) => a.release());
   }
 
   async setMode(mode, variant) {
     this.mode = mode;
     this.variant = variant;
-    this.mannequin.setVariant(variant);
+    this.mannequins.forEach((m) => m.setVariant(variant));
+    this.needsReset = true;
     await this.reset();
   }
 
-  bothUp() {
-    return this.red.isUp() && this.blue.isUp();
+  setKit(preset) {
+    this.kit = preset;
+    this.needsReset = true; // applied at the next episode
+  }
+
+  allUp() {
+    return this.agents().every((a) => a.isUp());
   }
 
   isReady() {
-    return this.started && !this.resetting && !this.needsReset && this.bothUp();
+    return this.started && !this.resetting && !this.needsReset && this.allUp();
   }
 
   wantsReset() {
-    return this.started && this.needsReset && !this.resetting && this.bothUp();
+    return this.started && this.needsReset && !this.resetting && this.allUp();
   }
 
-  /** Teleport both fighters to fresh spawns, heal, feed and restock them, clear episode state. */
+  /** Clear webs/projectiles, revive, teleport both teams to fresh spawns, heal and re-kit. */
   async reset() {
     if (this.resetting) return;
     this.resetting = true;
     try {
       this.release();
-      await Promise.all([this.red.waitAlive(3000), this.blue.waitAlive(3000)]);
+      await Promise.all(this.agents().map((a) => a.waitAlive(3000)));
       const { x, y, z } = this.center;
-      const d = this.cfg.arenas.spawn_distance + rnd(-1.5, 1.5);
-      // Minecraft /tp yaw: 0 = +Z (south). Red stands north of centre looking south, Blue the reverse.
-      this.referee.run(
-        `tp ${this.red.username} ${f2(x + rnd(-3, 3))} ${y} ${f2(z - d)} ${f2(rnd(-40, 40))} 0`
-      );
-      this.referee.run(
-        `tp ${this.blue.username} ${f2(x + rnd(-3, 3))} ${y} ${f2(z + d)} ${f2(180 + rnd(-40, 40))} 0`
-      );
-      const near = `execute positioned ${x} ${y} ${z} run effect give @a[distance=..30] minecraft:`;
-      this.referee.run(`${near}instant_health 1 10 true`);
-      this.referee.run(`${near}saturation 1 20 true`);
-      for (const agent of [this.red, this.blue]) {
-        restockCommands(agent.username, agent.needsRestock()).forEach((c) => this.referee.run(c));
-      }
+      const r = this.radius;
+      const at = `execute positioned ${x} ${y} ${z} run`;
+      const sel = '@a[distance=..60,team=!]';
+      const run = (c) => this.referee.run(c);
+      run(`fill ${x - r} ${y} ${z - r} ${x + r} ${y + 4} ${z + r} minecraft:air replace minecraft:cobweb`);
+      run(`${at} kill @e[distance=..60,type=!player]`);
+      run(`${at} gamemode survival ${sel}`);
+      const d = this.cfg.arenas.spawn_distance + rnd(-1, 1);
+      const spread = (k, n) => (k - (n - 1) / 2) * 2.0 + rnd(-0.5, 0.5);
+      // /tp yaw: 0 = +Z (south). Team A starts north looking south, Team B the reverse.
+      this.red.forEach((a, k) => run(`tp ${a.username} ${f2(x + spread(k, this.teamSize))} ${y} ${f2(z - d)} ${f2(rnd(-30, 30))} 0`));
+      this.blue.forEach((a, k) => run(`tp ${a.username} ${f2(x + spread(k, this.teamSize))} ${y} ${f2(z + d)} ${f2(180 + rnd(-30, 30))} 0`));
+      run(`${at} effect clear ${sel}`);
+      run(`${at} effect give ${sel} minecraft:instant_health 1 10 true`);
+      run(`${at} effect give ${sel} minecraft:saturation 1 20 true`);
+      const buff = Math.random() < 0.5 ? 'strength' : 'swiftness';
+      kitCommands(sel, this.kit, buff).forEach((c) => run(`${at} ${c}`));
       await this.referee.idle();
       await sleep(this.cfg.episode.settle_ms);
-      this.red.resetEpisode();
-      this.blue.resetEpisode();
-      this.red.prepare();
-      this.blue.prepare();
-      this.mannequin.reset();
-      this.scripted.reset();
+      for (const a of this.agents()) {
+        a.resetEpisode();
+        a.prepare();
+      }
+      this.mannequins.forEach((m) => m.reset());
+      this.scripted.forEach((s) => s.reset());
+      this.prevNearest.clear();
+      this.lastRetreat.clear();
+      this.lastObs.clear();
       this.steps = 0;
+      this.lastDamageAt = Date.now();
       this.needsReset = false;
     } catch (err) {
       log.warn(`${this.name} reset failed: ${err.message}`);
@@ -178,101 +220,222 @@ class Arena {
     }
   }
 
-  applyActions(redAct, blueAct) {
+  /** Start an async reset if one is due; never blocks the batched step. */
+  kickReset() {
+    if (this.wantsReset()) this.reset().catch(() => {});
+  }
+
+  pauseClock() {
+    this.lastDamageAt = Date.now(); // the stalemate watchdog does not count paused time
+  }
+
+  nearestEnemy(agent) {
+    const me = agent.entity();
+    if (!me) return null;
+    let best = null;
+    let bestD = Infinity;
+    for (const e of this.enemiesOf(agent)) {
+      const ent = e.entity();
+      if (e.eliminated || !ent) continue;
+      const d = me.position.distanceTo(ent.position);
+      if (d < bestD) {
+        best = ent;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  _nearCount(agent, list) {
+    const me = agent.entity();
+    if (!me) return 0;
+    return list.filter((o) => !o.eliminated && o.entity() && o.entity().position.distanceTo(me.position) <= NEAR_BLOCKS).length;
+  }
+
+  applyActions(redActs, blueActs) {
     if (!this.isReady()) return;
     const env = this.cfg.env;
-    this.red.act(decodeAction(redAct, env), this.blue.entity());
-    const redEntity = this.red.entity();
-    if (this.mode === 'mannequin') {
-      this.blue.act(this.mannequin.next(), redEntity);
-    } else if (this.mode === 'scripted') {
-      this.blue.act(this.scripted.next(this.blue, redEntity), redEntity);
-    } else {
-      this.blue.act(decodeAction(blueAct, env), redEntity);
-    }
+    this.red.forEach((a, k) => {
+      if (!a.eliminated) a.act(decodeAction(redActs && redActs[k], env), this.nearestEnemy(a));
+    });
+    this.blue.forEach((a, k) => {
+      if (a.eliminated) return;
+      const target = this.nearestEnemy(a);
+      let controls;
+      if (this.mode === 'mannequin') controls = this.mannequins[k].next();
+      else if (this.mode === 'scripted') controls = this.scripted[k].next(a, target);
+      else controls = decodeAction(blueActs && blueActs[k], env);
+      a.act(controls, target);
+    });
+  }
+
+  _eliminate(agent) {
+    agent.eliminated = true;
+    agent.release();
+    const { x, y, z } = this.center;
+    // after the instant respawn: watch the rest of the round from above as a spectator
+    setTimeout(() => {
+      this.referee.run(`gamemode spectator ${agent.username}`);
+      this.referee.run(`tp ${agent.username} ${x} ${y + 12} ${z}`);
+    }, 300);
+  }
+
+  _observe(agent) {
+    const target = this.nearestEnemy(agent);
+    const ctx = {
+      allies: this._nearCount(agent, this.alliesOf(agent)),
+      enemies: this._nearCount(agent, this.enemiesOf(agent)),
+      center: this.center,
+      radius: this.radius,
+    };
+    const o = target ? agent.observe(target, ctx) : null;
+    if (o) this.lastObs.set(agent.username, o.obs);
+    return { o, ctx };
   }
 
   _notReady() {
-    const dim = this.cfg.env.obs_dim;
-    return {
-      ready: false,
-      done: false,
-      reason: null,
-      red: { obs: zeroObs(dim), events: blankEvents() },
-      blue: { obs: zeroObs(dim), events: blankEvents() },
-    };
+    const bot = () => ({ obs: zeroObs(OBS_DIM), events: blankEvents(), ready: false, done: false });
+    return { ready: false, done: false, reason: null, winner: null, red: this.red.map(bot), blue: this.blue.map(bot) };
   }
 
   /** Observations for a freshly reset arena (no events). */
   freshResult() {
     if (!this.isReady()) return this._notReady();
-    const dim = this.cfg.env.obs_dim;
-    const ro = this.red.observe(this.blue.entity(), this.dtTicks, 'opp');
-    const bo = this.blue.observe(this.red.entity(), this.dtTicks, 'opp');
-    return {
-      ready: true,
-      done: false,
-      reason: null,
-      red: { obs: ro ? ro.obs : zeroObs(dim), events: blankEvents() },
-      blue: { obs: bo ? bo.obs : zeroObs(dim), events: blankEvents() },
-    };
+    const side = (list) =>
+      list.map((a) => {
+        const { o } = this._observe(a);
+        return { obs: o ? o.obs : zeroObs(OBS_DIM), events: blankEvents(), ready: true, done: false };
+      });
+    return { ready: true, done: false, reason: null, winner: null, red: side(this.red), blue: side(this.blue) };
   }
 
-  /** Resolve one step: observations, combat events, done flag. */
+  /** Resolve one tick for every fighter: observations, combat events, eliminations, done. */
   collect() {
     if (!this.isReady()) return this._notReady();
+    const now = Date.now();
+    const c = this.cfg;
     this.steps++;
-    const dim = this.cfg.env.obs_dim;
-    const ro = this.red.observe(this.blue.entity(), this.dtTicks, 'opp');
-    const bo = this.blue.observe(this.red.entity(), this.dtTicks, 'opp');
-    const er = this.red.drain();
-    const eb = this.blue.drain();
+    const all = this.agents();
+    const pending = new Map(all.map((a) => [a.username, a.drain()]));
+    const live = all.filter((a) => !a.eliminated);
 
-    // `e` = my pending events, `o` = opponent's, `m` = my observation geometry.
-    const build = (e, o, m) => {
-      const hit = e.landed && o.damage > 0;
-      const blockedContact = e.landed && e.targetBlocking && !hit;
-      return {
-        swing: e.swing,
-        hit,
-        crit: hit && e.crit,
-        smash: hit && e.smash,
-        miss: e.swing && !hit && !blockedContact,
-        shield_break: blockedContact && e.weapon === 'axe',
-        shield_block: o.landed && o.targetBlocking && o.weapon !== 'axe' && e.damage === 0,
-        apple_low_hp: !!(e.apple && e.apple.low),
-        apple_wasted: !!(e.apple && !e.apple.low),
-        damage_taken: Math.round(e.damage * 100) / 100,
-        kill: o.died,
-        death: e.died,
-        dist: m ? Math.round(m.geo.dist * 100) / 100 : 0,
-        angle_deg: m ? Math.round(m.geo.angleDeg * 10) / 10 : 180,
-      };
-    };
+    // who was meleed this tick (for shield blocks and bow attribution)
+    const meleedBy = new Map();
+    for (const a of live) {
+      const e = pending.get(a.username);
+      if (e.landed && e.hitName) {
+        if (!meleedBy.has(e.hitName)) meleedBy.set(e.hitName, []);
+        meleedBy.get(e.hitName).push({ attacker: a, e });
+      }
+      if (e.swing && !e.landed) {
+        for (const enemy of this.enemiesOf(a)) {
+          const me = a.entity();
+          const en = enemy.entity();
+          if (me && en) enemy.mech.onEnemyMiss(now, me.position.distanceTo(en.position));
+        }
+      }
+    }
 
-    const killed = er.died || eb.died;
-    const timeout = !killed && this.steps >= this.cfg.episode.max_steps;
-    if (killed || timeout) this.needsReset = true;
-    return {
+    const out = new Map();
+    for (const a of all) {
+      const ev = blankEvents();
+      const e = pending.get(a.username);
+      const wasOut = a.eliminated;
+      if (!wasOut) {
+        const victim = e.hitName ? pending.get(e.hitName) : null;
+        const hit = e.landed && !!victim && victim.damage > 0;
+        ev.swing = e.swing;
+        ev.hit = hit;
+        ev.crit = hit && e.crit;
+        ev.sprint_crit = hit && e.mech.sprint_crit;
+        ev.w_tap_combo = hit && e.mech.w_tap_combo;
+        ev.hit_select = hit && e.mech.hit_select;
+        ev.miss = e.swing && !e.landed;
+        ev.jump_reset = e.jump_reset;
+        ev.strafe_switch = e.strafe_switch;
+        ev.shield_disable = e.shield_disable;
+        ev.shield_block = (meleedBy.get(a.username) || []).some((m) => m.e.targetBlocking && m.e.weapon !== 'axe') && e.damage === 0;
+        ev.wind_play = e.wind_play;
+        ev.pearl_play = e.pearl_play;
+        ev.cobweb_trap = e.web_trap;
+        ev.smart_heal = !!(e.heal && e.heal.smart);
+        ev.wasted_heal = !!(e.heal && e.heal.wasted);
+        ev.damage_taken = Math.round(e.damage * 100) / 100;
+        if (e.damage > 0) this.lastDamageAt = now;
+        // ranged damage with no melee hit on this victim -> credit a recent enemy arrow
+        if (e.damage > 0 && !meleedBy.has(a.username)) {
+          for (const shooter of this.enemiesOf(a)) {
+            const s = shooter.lastShot;
+            if (s && !s.credited && now - s.at <= 2500) {
+              s.credited = true;
+              if (s.dist > c.combat.bow_min_range) out.set(`bow:${shooter.username}`, true);
+              break;
+            }
+          }
+        }
+        const me = a.entity();
+        if (e.died) {
+          ev.death = true;
+          this._eliminate(a);
+        } else if (me && me.position.y < this.center.y - c.arenas.ring_out_drop) {
+          ev.ring_out = true;
+          this._eliminate(a);
+        }
+      }
+      out.set(a.username, { ev, wasOut });
+    }
+
+    // bow credit, team result
+    for (const a of all) if (out.get(`bow:${a.username}`)) out.get(a.username).ev.bow_hit = true;
+    const redAlive = this.red.some((a) => !a.eliminated);
+    const blueAlive = this.blue.some((a) => !a.eliminated);
+    const decided = !redAlive || !blueAlive;
+    const winner = decided ? (redAlive ? 'red' : blueAlive ? 'blue' : null) : null;
+    const timeout = !decided && this.steps >= c.episode.max_steps;
+    const stalemate = !decided && !timeout && now - this.lastDamageAt > c.episode.stalemate_s * 1000;
+    const done = decided || timeout || stalemate;
+
+    const side = (list, sideName) =>
+      list.map((a) => {
+        const { ev, wasOut } = out.get(a.username);
+        if (wasOut) return { obs: zeroObs(OBS_DIM), events: ev, ready: false, done: false };
+        const { o, ctx } = this._observe(a);
+        if (o) {
+          ev.dist = Math.round(o.geo.dist * 100) / 100;
+          ev.angle_deg = Math.round(o.geo.angleDeg * 10) / 10;
+          // retreating while outnumbered (e.g. 1v2) is good team play, rewarded at most once a second
+          const prev = this.prevNearest.get(a.username);
+          this.prevNearest.set(a.username, o.geo.dist);
+          if (ctx.enemies > ctx.allies + 1 && prev !== undefined && o.geo.dist > prev + 0.05) {
+            if (now - (this.lastRetreat.get(a.username) || 0) >= 1000) {
+              ev.outnumbered_retreat = true;
+              this.lastRetreat.set(a.username, now);
+            }
+          }
+        }
+        if (done && winner) {
+          ev.win = winner === sideName && !a.eliminated;
+          ev.loss = winner !== sideName;
+        }
+        const obs = o ? o.obs : this.lastObs.get(a.username) || zeroObs(OBS_DIM);
+        return { obs, events: ev, ready: true, done: done || a.eliminated };
+      });
+
+    const result = {
       ready: true,
-      done: killed || timeout,
-      reason: killed ? 'kill' : timeout ? 'timeout' : null,
-      red: { obs: ro ? ro.obs : zeroObs(dim), events: build(er, eb, ro) },
-      blue: { obs: bo ? bo.obs : zeroObs(dim), events: build(eb, er, bo) },
+      done,
+      reason: decided ? 'win' : timeout ? 'timeout' : stalemate ? 'stalemate' : null,
+      winner,
+      red: side(this.red, 'red'),
+      blue: side(this.blue, 'blue'),
     };
+    if (done) this.needsReset = true;
+    return result;
   }
 
-  /** After a done step: keep the terminal obs and attach the post-reset obs. */
-  attachFreshObs(result) {
-    result.red.terminal_obs = result.red.obs;
-    result.blue.terminal_obs = result.blue.obs;
-    const fresh = this.freshResult();
-    if (fresh.ready) {
-      result.red.obs = fresh.red.obs;
-      result.blue.obs = fresh.blue.obs;
-    }
-    result.ready = fresh.ready;
+  telemetry() {
+    return this.agents().map((a) => a.telemetry()).filter(Boolean);
   }
 }
 
-module.exports = { Arena, blankEvents };
+module.exports = { Arena, blankEvents, teamNames };

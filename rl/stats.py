@@ -34,7 +34,13 @@ class TrainingStats:
         expected = 1.0 / (1.0 + 10 ** ((self.opp_rating - self.elo) / 400.0))
         self.elo += self.elo_k * ((1.0 if won else 0.0) - expected)
 
-    def record_vec_step(self, rewards, events_list, dones) -> None:
+    def record_result(self, won: bool) -> None:
+        self._results.append(1 if won else 0)
+        self._update_elo(won)
+
+    def record_tick(self, rewards, events_list, dones, winners=()) -> None:
+        """Per-bot rewards/events/dones for one tick, plus each finished arena's winner
+        ('red' = Team A, the learner; 'blue'; None for timeouts, stalemates and running arenas)."""
         swings = hits = 0
         for i, (r, ev, done) in enumerate(zip(rewards, events_list, dones)):
             self._running[i] += float(r)
@@ -43,16 +49,15 @@ class TrainingStats:
             if done:
                 self._returns.append(self._running[i])
                 self._running[i] = 0.0
-                kill, death = bool(ev.get("kill")), bool(ev.get("death"))
-                if kill != death:  # timeouts and trades are not decisive
-                    self._results.append(1 if kill else 0)
-                    self._update_elo(kill)
+        for w in winners:
+            if w in ("red", "blue"):
+                self.record_result(w == "red")
         self._swing_hit.append((swings, hits))
         self.total_env_steps += len(rewards)
 
     @property
     def episodes(self) -> int:
-        """Decisive episodes in the current rolling window."""
+        """Decisive rounds in the current rolling window."""
         return len(self._results)
 
     @property

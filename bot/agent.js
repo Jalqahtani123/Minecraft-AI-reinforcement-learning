@@ -2,41 +2,63 @@
 
 const EventEmitter = require('events');
 const mineflayer = require('mineflayer');
-const { geometry, buildObs, clamp } = require('./obs');
-const { HOTBAR, WEAPONS } = require('./kit');
+const { Vec3 } = require('vec3');
+const O = require('./obs');
+const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
+const { HumanAim } = require('./aim');
+const { Mechanics } = require('./mechanics');
 const log = require('./log');
 
-const registry = new Map(); // username -> Agent, so opponents' shield state is observable
+const registry = new Map(); // username -> Agent, so other bots' internal state is observable
+const DEG = Math.PI / 180;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Everything that happened to/through this bot since the last drain (one tick). */
 const blankPending = () => ({
   swing: false,
-  landed: false,
+  landed: false, // our ray hit an enemy hitbox and the attack packet was sent
+  hitName: null,
   crit: false,
-  smash: false,
   weapon: null,
   targetBlocking: false,
+  mech: { w_tap_combo: false, sprint_crit: false, hit_select: false },
+  jump_reset: false,
+  strafe_switch: false,
+  shield_disable: false,
   damage: 0,
   died: false,
-  apple: null, // {low: bool} when a golden apple finished this step
+  heal: null, // {smart, wasted}
+  wind_play: false,
+  pearl_play: false,
+  web_trap: false,
+  shot: false,
 });
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const RAD2DEG = 180 / Math.PI;
+const decay = (since, now, ms) => Math.max(0, 1 - (now - since) / ms);
 
-/** One headless mineflayer packet client (a fighter, mannequin or the DriftAI play bot). */
+/** One headless mineflayer client: arena fighter, dummy, scripted opponent or a DriftAI play bot. */
 class Agent extends EventEmitter {
-  constructor(username, cfg) {
+  constructor(username, cfg, team = null) {
     super();
     this.username = username;
     this.cfg = cfg;
+    this.team = team;
     this.bot = null;
     this.connected = false;
     this.alive = false;
     this.wantConnected = false;
     this.reconnecting = false;
-    this.slots = { ...HOTBAR }; // item -> hotbar slot (rescanned on external servers)
+    this.slots = { ...HOTBAR }; // item kind -> hotbar index (re-scanned on external servers)
+    this.aim = new HumanAim(cfg.aim || {}, cfg.humanize_aim !== false);
+    this.mech = new Mechanics(cfg.mechanics || {});
+    this.hurtSeen = new Map(); // entity id -> last hurt animation (works for humans too)
+    this.swingSeen = new Map(); // entity id -> last swing animation
     registry.set(username, this);
     this.resetEpisode();
+  }
+
+  static lookup(name) {
+    return registry.get(name) || null;
   }
 
   entity() {
@@ -47,33 +69,46 @@ class Agent extends EventEmitter {
     return this.connected && !!this.entity();
   }
 
-  /** Clear per-episode combat state (call after teleporting to a fresh spawn). */
+  /** Clear per-episode state (after teleporting to a fresh spawn). */
   resetEpisode() {
+    const now = Date.now();
     this.lastHealth = this.bot && this.bot.health ? this.bot.health : 20;
-    this.prevTargetPos = null;
-    this.prevTargetKey = null;
-    this.lastAttackAt = 0;
     this.pending = blankPending();
+    this.track = new Map(); // target id -> {pos, at, yaw, pitch} for velocity / angular velocity
+    this.lastAttackAt = 0;
+    this.lastSwapAt = 0;
+    this.lastHurtAt = -Infinity;
+    this.lastMissAt = -Infinity;
+    this.lastRayHit = false;
     this.blocking = false;
     this.shieldDisabledUntil = 0;
-    this.theirShield = new Map();
-    this.eating = false;
-    this.eatingUntil = 0;
-    this.eatStartHp = 20;
+    this.theirShield = new Map(); // human name -> shield disabled until
+    this.eating = null; // {until, smart, wasted}
+    this.drawing = null; // {at, crossbow, loaded}
+    this.intent = null; // potion throw: {kind, until}
+    this.restoreWeapon = false;
     this.weapon = 'sword';
-    this.chargeReadyAt = 0;
+    this.windReadyAt = 0;
+    this.pearlReadyAt = 0;
+    this.windEval = null;
+    this.lastShot = null;
+    this.pearlEval = null;
+    this.webEval = null;
     this.airTopY = 0;
     this.fallDist = 0;
-    this.forcedPitch = null;
+    this.eliminated = false;
+    this.aim.reset();
+    this.mech.reset();
+    this.spawnedAt = now;
   }
 
-  /** Put the sword in hand and lower the shield at the start of an episode. */
+  /** Sword in hand, shield down, at the start of an episode. */
   prepare() {
     try {
       if (!this.bot || !this.bot.entity) return;
-      if (this.blocking) this.bot.deactivateItem();
+      if (this.blocking || this.eating || this.drawing) this.bot.deactivateItem();
       this.blocking = false;
-      this._equip('sword');
+      this._select('sword') || this._select('axe');
     } catch (_) {
       /* inventory not synced yet */
     }
@@ -91,10 +126,7 @@ class Agent extends EventEmitter {
       }
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
-      const timer = setTimeout(
-        () => reject(new Error(`${this.username}: join timed out`)),
-        45000
-      );
+      const timer = setTimeout(() => reject(new Error(`${this.username}: join timed out`)), 45000);
 
       bot.once('spawn', () => {
         clearTimeout(timer);
@@ -110,16 +142,24 @@ class Agent extends EventEmitter {
       });
       bot.on('health', () => {
         const hp = bot.health;
-        if (hp < this.lastHealth - 1e-3) this.pending.damage += this.lastHealth - hp;
+        if (hp < this.lastHealth - 1e-3) {
+          const now = Date.now();
+          this.pending.damage += this.lastHealth - hp;
+          this.lastHurtAt = now;
+          this.mech.onDamage(now);
+        }
         this.lastHealth = hp;
       });
       bot.on('death', () => {
         this.alive = false;
         this.blocking = false;
-        this.eating = false;
+        this.eating = null;
+        this.drawing = null;
         this.pending.died = true;
         bot.clearControlStates();
       });
+      bot.on('entityHurt', (e) => e && this.hurtSeen.set(e.id, Date.now()));
+      bot.on('entitySwingArm', (e) => e && this.swingSeen.set(e.id, Date.now()));
       bot.on('kicked', (reason) => log.warn(`${this.username} kicked:`, String(reason).slice(0, 160)));
       bot.on('error', (err) => {
         clearTimeout(timer);
@@ -146,16 +186,20 @@ class Agent extends EventEmitter {
     this.alive = false;
   }
 
+  /** release_all_inputs: no keys held, shield down, nothing being used. */
   release() {
     try {
       if (this.bot && this.bot.entity) {
         this.bot.clearControlStates();
-        if (this.blocking) this.bot.deactivateItem();
+        if (this.blocking || this.eating || this.drawing) this.bot.deactivateItem();
       }
     } catch (_) {
       /* ignore */
     }
     this.blocking = false;
+    this.eating = null;
+    this.drawing = null;
+    this.intent = null;
   }
 
   async waitAlive(timeoutMs) {
@@ -167,23 +211,76 @@ class Agent extends EventEmitter {
     return false;
   }
 
-  countItem(name) {
-    if (!this.bot || !this.bot.inventory) return 0;
-    return this.bot.inventory
-      .items()
-      .filter((i) => i.name === name)
-      .reduce((n, i) => n + i.count, 0);
+  // ---- inventory --------------------------------------------------------------------
+  slotItem(kind) {
+    const s = this.slots[kind];
+    if (s === null || s === undefined || !this.bot || !this.bot.inventory) return null;
+    return this.bot.inventory.slots[36 + s] || null;
   }
 
-  needsRestock() {
-    return { needApples: this.countItem('golden_apple') < 2, needCharges: this.countItem('wind_charge') < 8 };
+  has(kind) {
+    return !!this.slotItem(kind);
+  }
+
+  countItem(name) {
+    if (!this.bot || !this.bot.inventory) return 0;
+    return this.bot.inventory.items().filter((i) => i.name === name).reduce((n, i) => n + i.count, 0);
+  }
+
+  hasShield() {
+    const off = this.bot && this.bot.inventory && this.bot.inventory.slots[45];
+    return !!(off && off.name === 'shield');
+  }
+
+  /** External servers: find kit items in whatever hotbar the bot has. */
+  scanHotbar() {
+    const names = [];
+    for (let i = 0; i < 9; i++) {
+      const it = this.bot && this.bot.inventory ? this.bot.inventory.slots[36 + i] : null;
+      names.push(it ? it.name : null);
+    }
+    this.slots = scanHotbarNames(names);
+    return this.slots;
+  }
+
+  _select(kind) {
+    const s = this.slots[kind];
+    if (s === null || s === undefined || !this.slotItem(kind)) return false;
+    if (this.bot.quickBarSlot !== s) {
+      this.bot.setQuickBarSlot(s);
+      this.lastSwapAt = Date.now(); // vanilla resets the attack cooldown on item switch
+    }
+    return true;
+  }
+
+  _holdWeapon() {
+    if (!this._select(this.weapon)) {
+      if (this._select('sword')) this.weapon = 'sword';
+      else if (this._select('axe')) this.weapon = 'axe';
+    }
+  }
+
+  heldKind() {
+    if (!this.bot) return null;
+    for (const [kind, s] of Object.entries(this.slots)) if (s === this.bot.quickBarSlot) return kind;
+    return null;
+  }
+
+  // ---- combat state (also read for other bots through the registry) ------------------
+  cooldownTicks() {
+    const c = this.cfg.combat;
+    return this.weapon === 'axe' ? c.axe_cooldown_ticks : c.sword_cooldown_ticks;
   }
 
   cooldownProgress() {
-    return Math.min(1, (Date.now() - this.lastAttackAt) / 50 / this.cfg.combat.cooldown_ticks);
+    const since = Math.max(this.lastAttackAt, this.lastSwapAt);
+    return Math.min(1, (Date.now() - since) / 50 / this.cooldownTicks());
   }
 
-  // ---- shield / combat-state queries (also used for opponents) ----------------------
+  busy() {
+    return !!(this.eating || this.drawing || this.intent);
+  }
+
   isBlocking() {
     return this.blocking && Date.now() >= this.shieldDisabledUntil;
   }
@@ -192,12 +289,11 @@ class Agent extends EventEmitter {
     return Math.max(0, this.shieldDisabledUntil - Date.now()) / this.cfg.combat.shield_disable_ms;
   }
 
-  /** Is `target` (another agent or a human) currently blocking with a shield? Best effort for humans. */
   targetBlocking(target) {
     if (!target) return false;
     const other = registry.get(target.username);
     if (other) return other.isBlocking();
-    const m = target.metadata && target.metadata[8]; // living-entity flags: bit0 hand active, bit1 offhand
+    const m = target.metadata && target.metadata[8]; // living flags: bit0 hand active, bit1 offhand
     return typeof m === 'number' && (m & 3) === 3;
   }
 
@@ -207,6 +303,31 @@ class Agent extends EventEmitter {
     if (other) return other.shieldCd();
     const until = this.theirShield.get(target.username) || 0;
     return Math.max(0, until - Date.now()) / this.cfg.combat.shield_disable_ms;
+  }
+
+  targetHp(target) {
+    const other = registry.get(target.username);
+    if (other && other.bot) return other.bot.health || 0;
+    const h = target.metadata && target.metadata[9]; // living entity health
+    return typeof h === 'number' ? h : 20;
+  }
+
+  inWeb(pos) {
+    try {
+      const b = this.bot.blockAt(pos.floored ? pos.floored() : new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)));
+      return !!(b && b.name === 'cobweb');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** Did the target swing and miss recently? Bots report it; for humans: swing with no damage to us. */
+  targetMissedRecently(target, now) {
+    const other = registry.get(target.username);
+    if (other) return decay(other.lastMissAt, now, 600);
+    const swung = this.swingSeen.get(target.id) || -Infinity;
+    if (now - swung > 600 || this.lastHurtAt >= swung) return 0;
+    return now - swung > 150 ? decay(swung, now, 600) : 0;
   }
 
   _updateFall(me) {
@@ -219,39 +340,9 @@ class Agent extends EventEmitter {
     }
   }
 
-  // ---- kit actions ------------------------------------------------------------------
-  /** Select the hotbar slot holding `name`; false when the kit item is not in the hotbar. */
-  _equip(name) {
-    const slot = this.slots[name];
-    if (slot === null || slot === undefined) return false;
-    if (this.bot.quickBarSlot !== slot) this.bot.setQuickBarSlot(slot);
-    return true;
-  }
-
-  /** External servers (LAN / multiplayer): find kit items in the hotbar instead of using the fixed layout. */
-  scanHotbar() {
-    const found = { sword: null, axe: null, mace: null, charge: null, apple: null };
-    const kinds = [
-      ['sword', /_sword$/], ['axe', /_axe$/], ['mace', /^mace$/],
-      ['charge', /^wind_charge$/], ['apple', /^(enchanted_)?golden_apple$/],
-    ];
-    for (let i = 0; i < 9; i++) {
-      const it = this.bot.inventory.slots[36 + i];
-      if (!it) continue;
-      for (const [key, re] of kinds) {
-        if (found[key] === null && re.test(it.name)) found[key] = i;
-      }
-    }
-    this.slots = found;
-    return found;
-  }
-
-  _selectWeapon(name) {
-    if (this._equip(name)) this.weapon = name;
-  }
-
+  // ---- shield -----------------------------------------------------------------------
   _setBlock(want) {
-    const can = want && !this.eating && Date.now() >= this.shieldDisabledUntil;
+    const can = want && !this.busy() && Date.now() >= this.shieldDisabledUntil && this.hasShield();
     if (can && !this.blocking) {
       this.bot.activateItem(true); // offhand shield
       this.blocking = true;
@@ -263,156 +354,373 @@ class Agent extends EventEmitter {
 
   _forceUnblock() {
     this.shieldDisabledUntil = Date.now() + this.cfg.combat.shield_disable_ms;
+    if (this.blocking && this.bot) {
+      try {
+        this.bot.deactivateItem();
+      } catch (_) {
+        /* ignore */
+      }
+    }
     this.blocking = false;
   }
 
-  /** Returns true when a consumable slot was used this step (so the weapon is restored later). */
-  _useItem(code) {
-    if (code >= 1 && code <= 3) {
-      this._selectWeapon(WEAPONS[code - 1]);
+  // ---- abilities --------------------------------------------------------------------
+  _healVerdict(hp, nearestEnemy) {
+    const c = this.cfg.combat;
+    const wasted = hp >= c.wasted_heal_hp;
+    const smart = !wasted && (hp < c.heal_threshold_hp || nearestEnemy > c.safe_heal_dist);
+    return { smart, wasted };
+  }
+
+  /** Item action. Returns true when a consumable was used (weapon is re-selected next tick). */
+  _useItem(code, target, geo, now) {
+    const kind = ITEM_ACTIONS[code];
+    const c = this.cfg.combat;
+    const hp = this.bot.health || 20;
+    const dist = geo ? geo.dist3d : Infinity;
+    if (!kind) return false;
+    if (kind === 'sword' || kind === 'axe') {
+      if (this.drawing) this._cancelDraw();
+      if (this._select(kind)) this.weapon = kind;
       return false;
     }
-    const now = Date.now();
-    if (code === 4) {
-      if (now < this.chargeReadyAt || this.countItem('wind_charge') < 1 || !this._equip('charge')) return false;
-      this.forcedPitch = -1.5; // look straight down: the burst launches us upward
+    if (this.busy()) return false;
+    if (kind === 'bow') {
+      if (!this.has('bow') || this.countItem('arrow') < 1) return false;
+      this._setBlock(false);
+      this._select('bow');
       this.bot.activateItem();
-      this.chargeReadyAt = now + this.cfg.combat.wind_charge_cooldown_ms;
+      this.drawing = { at: now, crossbow: this.slotItem('bow').name === 'crossbow', loaded: false };
+      return false;
+    }
+    if (kind === 'wind_charge') {
+      if (now < this.windReadyAt || !this._select('wind_charge')) return false;
+      this.bot.activateItem();
+      this.windReadyAt = now + c.wind_charge_cooldown_ms;
+      this.windEval = { at: now, dist0: dist, hp0: hp, launchVy: 0 };
       return true;
     }
-    if (code === 5) {
-      if (this.eating || this.countItem('golden_apple') < 1 || this.slots.apple == null) return false;
-      this._setBlock(false);
-      this._equip('apple');
+    if (kind === 'ender_pearl') {
+      if (now < this.pearlReadyAt || !this._select('ender_pearl')) return false;
       this.bot.activateItem();
-      this.eating = true;
-      this.eatingUntil = now + this.cfg.combat.eat_ms;
-      this.eatStartHp = this.bot.health || 20;
+      this.pearlReadyAt = now + c.pearl_cooldown_ms;
+      this.pearlEval = { at: now, dist0: dist, hp0: hp, thp0: target ? this.targetHp(target) : 20 };
       return true;
+    }
+    if (kind === 'cobweb') {
+      if (!target || dist > c.place_reach || !this.has('cobweb')) return false;
+      const feet = target.position.floored();
+      const below = this.bot.blockAt(feet.offset(0, -1, 0));
+      const at = this.bot.blockAt(feet);
+      if (!below || below.boundingBox !== 'block' || !at || at.name !== 'air') return false;
+      this._select('cobweb');
+      this.bot.placeBlockWithOptions(below, new Vec3(0, 1, 0), { forceLook: 'ignore', swingArm: 'right' }).catch(() => {});
+      this.webEval = { at: now, id: target.id };
+      return true;
+    }
+    if (kind === 'golden_apple') {
+      if (hp >= 20 || !this._select('golden_apple')) return false;
+      this._setBlock(false);
+      this.bot.activateItem();
+      this.eating = { until: now + c.eat_ms, ...this._healVerdict(hp, dist) };
+      return false;
+    }
+    if (kind === 'heal_potion' || kind === 'buff_potion') {
+      if (!this.has(kind)) return false;
+      this._setBlock(false);
+      this.intent = { kind, until: now + c.potion_intent_ms, verdict: this._healVerdict(hp, dist) };
+      return false;
     }
     return false;
   }
 
-  _finishEat() {
+  _cancelDraw() {
     try {
       this.bot.deactivateItem();
     } catch (_) {
       /* ignore */
     }
-    this.eating = false;
-    this.pending.apple = { low: this.eatStartHp < 8 };
+    this.drawing = null;
   }
 
-  /** Apply decoded controls (see obs.decodeAction). */
+  _tickBow(now, dist) {
+    const d = this.drawing;
+    if (!d) return;
+    if (now - d.at < this.cfg.combat.bow_draw_ms) return;
+    if (d.crossbow && !d.loaded) {
+      this.bot.deactivateItem(); // crossbow is now loaded
+      d.loaded = true;
+      return;
+    }
+    if (d.crossbow) this.bot.activateItem();
+    else this.bot.deactivateItem(); // release a fully drawn bow
+    this.pending.shot = { at: now, dist };
+    this.lastShot = { at: now, dist, credited: false };
+    this.drawing = null;
+    this.restoreWeapon = true;
+  }
+
+  /** Potion throw: look down at the feet with human-speed mouse movement, then throw. */
+  _tickIntent(now, me) {
+    const it = this.intent;
+    if (now > it.until) {
+      this.intent = null;
+      return null;
+    }
+    const pitchDeg = me.pitch / DEG;
+    if (pitchDeg <= -70 && this._select(it.kind)) {
+      this.bot.activateItem();
+      if (it.kind === 'heal_potion') this.pending.heal = it.verdict;
+      this.intent = null;
+      this.restoreWeapon = true;
+      return null;
+    }
+    return { dyawDeg: 0, dpitchDeg: -88 - pitchDeg };
+  }
+
+  /** Apply decoded controls (obs.decodeAction shape). */
   act(d, target) {
     const bot = this.bot;
     const me = this.entity();
-    if (!bot || !me || !this.alive) return;
+    if (!bot || !me || !this.alive || this.eliminated) return;
+    const now = Date.now();
     try {
       this._updateFall(me);
-      if (this.eating && Date.now() >= this.eatingUntil) this._finishEat();
-
-      let consumable = false;
-      if (!this.eating) {
-        if (d.item) consumable = this._useItem(d.item);
-        this._setBlock(!!d.block);
+      const geo = target && target.position ? O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position) : null;
+      if (this.eating && now >= this.eating.until) {
+        bot.deactivateItem();
+        this.pending.heal = { smart: this.eating.smart, wasted: this.eating.wasted };
+        this.eating = null;
+        this.restoreWeapon = true;
       }
-      if (!consumable && !this.eating) this._equip(this.weapon); // back to the weapon after a throw / apple
+      this._tickBow(now, geo ? geo.dist3d : Infinity);
 
+      let consumed = false;
+      if (d.item) consumed = this._useItem(d.item, target, geo, now);
+      if (this.restoreWeapon && !consumed && !this.busy()) {
+        this._holdWeapon();
+        this.restoreWeapon = false;
+      }
+      if (consumed) this.restoreWeapon = true;
+      this._setBlock(!!d.block && !d.attack);
+
+      // movement (sprint only while moving forward, like a keyboard)
       bot.setControlState('forward', !!d.forward);
       bot.setControlState('back', !!d.back);
       bot.setControlState('left', !!d.left);
       bot.setControlState('right', !!d.right);
       bot.setControlState('jump', !!d.jump);
       bot.setControlState('sprint', !!(d.sprint && d.forward));
-      const yaw = me.yaw + (d.dyaw || 0);
-      let pitch = clamp(me.pitch + (d.dpitch || 0), -1.45, 1.45);
-      if (this.forcedPitch !== null) {
-        pitch = this.forcedPitch;
-        this.forcedPitch = null;
-      }
-      Promise.resolve(bot.look(yaw, pitch, true)).catch(() => {});
-      if (d.attack && !this.eating) this._attack(target, yaw, pitch);
+      const m = this.mech.onControls(now, d, { onGround: !!me.onGround, dist: geo ? geo.dist : Infinity });
+      if (m.jump_reset) this.pending.jump_reset = true;
+      if (m.strafe_switch) this.pending.strafe_switch = true;
+
+      // humanised mouse
+      const want = this.intent ? this._tickIntent(now, me) || d : d;
+      const turn = this.aim.step(want.dyawDeg || 0, want.dpitchDeg || 0);
+      const yaw = me.yaw + turn.dyaw * DEG;
+      const pitch = O.clamp(me.pitch + turn.dpitch * DEG, -Math.PI / 2, Math.PI / 2);
+      bot.look(yaw, pitch, true).catch(() => {});
+      me.yaw = yaw; // look(force) applies immediately; keep the local copy in sync for the ray test
+      me.pitch = pitch;
+
+      if (d.attack && !this.busy()) this._attack(target, now);
     } catch (err) {
       log.warn(`${this.username} act failed: ${err.message}`);
     }
   }
 
-  /**
-   * Swings; the attack packet is only sent when the target is in reach AND under the
-   * crosshair (vanilla servers do not check aim, so the bot must earn it).
-   */
-  _attack(target, yaw, pitch) {
+  /** Swing; the attack packet is only sent when the eye ray actually hits the enemy hitbox in reach. */
+  _attack(target, now) {
     const me = this.entity();
     const c = this.cfg.combat;
-    this.pending.swing = true;
-    let landed = false;
-    if (target && target.position) {
-      const g = geometry({ pos: me.position, yaw, pitch }, target.position);
-      landed =
-        g.dist3d <= c.reach &&
-        Math.abs(g.relYaw) * RAD2DEG <= c.aim_yaw_deg &&
-        Math.abs(g.pitchErr) * RAD2DEG <= c.aim_pitch_deg;
+    if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
+    const blocked = target ? this.targetBlocking(target) : false;
+    if (blocked && c.auto_axe && this.weapon !== 'axe' && this.has('axe')) {
+      this._select('axe'); // shield stun: axe for this hit, sword again next tick
+      this.restoreWeapon = true;
     }
-    if (landed) {
+    this.pending.swing = true;
+    this.mech.onSwing(now);
+    const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
+    const hit = target && target.position ? O.rayHitsAabb(eye, O.lookDir(me.yaw, me.pitch), target.position, c.reach, c.hitbox_margin) : null;
+    this.lastRayHit = hit !== null;
+    if (hit !== null) {
       const vy = me.velocity ? me.velocity.y : 0;
-      const blocked = this.targetBlocking(target);
+      const crit = !me.onGround && vy < -0.05 && this.fallDist > 0;
+      const sprinting = this.bot.getControlState('sprint');
+      if (crit && sprinting) this.bot.setControlState('sprint', false); // vanilla crits need sprint off
+      const held = this.heldKind() === 'axe' ? 'axe' : 'sword';
       this.pending.landed = true;
-      this.pending.weapon = this.weapon;
+      this.pending.hitName = target.username || null;
+      this.pending.crit = crit;
+      this.pending.weapon = held;
       this.pending.targetBlocking = blocked;
-      this.pending.crit = !me.onGround && vy < -0.05 && !this.bot.getControlState('sprint');
-      this.pending.smash = this.weapon === 'mace' && this.fallDist > c.smash_fall_blocks;
-      if (this.weapon === 'axe' && blocked) {
-        // axes disable the shield for ~5 s: track that cooldown
+      const m = this.mech.onHit(now, { sprinting, crit });
+      for (const k of Object.keys(m)) this.pending.mech[k] = this.pending.mech[k] || m[k];
+      if (held === 'axe' && blocked) {
         const other = registry.get(target.username);
         if (other) other._forceUnblock();
-        else this.theirShield.set(target.username, Date.now() + c.shield_disable_ms);
+        else this.theirShield.set(target.username, now + c.shield_disable_ms);
+        this.pending.shield_disable = true;
       }
       this.bot.attack(target);
     } else {
       this.bot.swingArm('right');
+      this.lastMissAt = now;
     }
-    this.lastAttackAt = Date.now();
+    this.lastAttackAt = now;
   }
 
-  /** Returns {geo, obs} relative to `target`, or null when either side is missing. */
-  observe(target, dtTicks, key) {
+  // ---- observation --------------------------------------------------------------------
+  /**
+   * Observation against `target`. ctx: {allies, enemies, center, radius} (team counts within
+   * 8 blocks, arena centre/radius for edge distance). Returns {geo, obs, feat} or null.
+   */
+  observe(target, ctx = {}) {
     const me = this.entity();
     if (!me || !target || !target.position) return null;
+    const now = Date.now();
     this._updateFall(me);
-    const geo = geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
+    const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
+    const chest = { x: target.position.x, y: target.position.y + O.CHEST_HEIGHT, z: target.position.z };
+    const geo = O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
+    const br = O.bearing(eye, chest);
+
+    // target velocity + angular velocity of the line of sight, per tick, from real elapsed time
+    const prev = this.track.get(target.id);
     let tvel = { x: 0, y: 0, z: 0 };
-    if (this.prevTargetPos && this.prevTargetKey === key) {
-      const dt = Math.max(dtTicks, 1);
+    let dYaw = 0;
+    let dPitch = 0;
+    if (prev) {
+      const dt = Math.max((now - prev.at) / 50, 0.5);
       tvel = {
-        x: (target.position.x - this.prevTargetPos.x) / dt,
-        y: (target.position.y - this.prevTargetPos.y) / dt,
-        z: (target.position.z - this.prevTargetPos.z) / dt,
+        x: (target.position.x - prev.pos.x) / dt,
+        y: (target.position.y - prev.pos.y) / dt,
+        z: (target.position.z - prev.pos.z) / dt,
       };
+      dYaw = O.wrapPi(br.yaw - prev.yaw) / dt;
+      dPitch = (br.pitch - prev.pitch) / dt;
     }
-    this.prevTargetPos = { x: target.position.x, y: target.position.y, z: target.position.z };
-    this.prevTargetKey = key;
-    const obs = buildObs({
-      geo,
-      hp: this.bot.health || 0,
-      selfVy: me.velocity ? me.velocity.y : 0,
-      onGround: !!me.onGround,
+    this.track.set(target.id, { pos: target.position.clone(), at: now, yaw: br.yaw, pitch: br.pitch });
+    const tv = O.localVelocity(tvel, me.yaw);
+    const ray = O.rayHitsAabb(eye, O.lookDir(me.yaw, me.pitch), target.position, this.cfg.combat.reach, this.cfg.combat.hitbox_margin);
+    this.lastRayHit = ray !== null;
+    const back = O.bearing(target.position, me.position);
+    const facing = typeof target.yaw === 'number' ? Math.cos(O.wrapPi(back.yaw - target.yaw)) : 0;
+    const vel = me.velocity || { x: 0, y: 0, z: 0 };
+    const hp = this.bot.health || 0;
+
+    this._evaluate(now, target, geo, tvel);
+
+    const center = ctx.center;
+    const feat = {
+      yaw_err: geo.relYaw,
+      pitch_err: geo.pitchErr,
+      d_yaw: dYaw,
+      d_pitch: dPitch,
+      t_v_forward: tv.forward,
+      t_v_right: tv.right,
+      t_vy: tvel.y,
+      dist: geo.dist3d,
+      ray_on_hitbox: ray !== null,
+      hp,
+      self_vy: vel.y,
+      on_ground: me.onGround,
       cooldown: this.cooldownProgress(),
-      tvel,
+      self_speed: Math.hypot(vel.x, vel.z),
+      sprinting: this.bot.getControlState('sprint'),
+      hurt_recent: decay(this.lastHurtAt, now, 500),
+      fall_dist: this.fallDist,
+      self_in_web: this.inWeb(me.position),
+      t_hp: this.targetHp(target),
+      t_on_ground: target.onGround,
+      t_hurt_recent: decay(this.hurtSeen.get(target.id) || -Infinity, now, 500),
+      t_blocking: this.targetBlocking(target),
+      t_shield_cd: this.targetShieldCd(target),
+      t_in_web: this.inWeb(target.position),
+      t_facing_me: facing,
+      t_missed_recent: this.targetMissedRecently(target, now),
+      weapon_axe: this.weapon === 'axe',
+      blocking: this.isBlocking(),
+      shield_cd: this.shieldCd(),
+      has_shield: this.hasShield(),
+      wind_ready: now >= this.windReadyAt && this.has('wind_charge'),
+      pearl_ready: now >= this.pearlReadyAt && this.has('ender_pearl'),
+      web_ready: this.has('cobweb'),
+      apple_ready: this.has('golden_apple'),
+      heal_ready: this.has('heal_potion'),
+      buff_ready: this.has('buff_potion'),
+      bow_ready: this.has('bow') && this.countItem('arrow') > 0,
+      draw_progress: this.drawing ? Math.min(1, (now - this.drawing.at) / this.cfg.combat.bow_draw_ms) : 0,
+      busy: this.busy(),
+      allies_near: ctx.allies || 0,
+      enemies_near: ctx.enemies || 1,
+      edge_dist: center ? O.edgeDistance(me.position, center, ctx.radius) : 1,
+      t_edge_dist: center ? O.edgeDistance(target.position, center, ctx.radius) : 1,
+    };
+    return { geo, obs: O.buildObs(feat), feat };
+  }
+
+  /** Delayed verdicts for wind charges, pearls and cobwebs. */
+  _evaluate(now, target, geo, tvel) {
+    const c = this.cfg.combat;
+    const w = this.windEval;
+    if (w) {
+      if (w.dist0 < 4) w.launchVy = Math.max(w.launchVy, tvel.y);
+      if (now - w.at >= 1000) {
+        const gap = w.dist0 > 5 && geo.dist3d < w.dist0 - 2.5;
+        const escape = w.hp0 < c.heal_threshold_hp && geo.dist3d > w.dist0 + 3;
+        const launch = w.launchVy > 0.4;
+        this.pending.wind_play = gap || escape || launch;
+        this.windEval = null;
+      }
+    }
+    const p = this.pearlEval;
+    if (p && now - p.at >= 1500) {
+      const chase = p.thp0 < 8 && geo.dist3d < p.dist0 - 4;
+      const disengage = p.hp0 < 6 && geo.dist3d > p.dist0 + 5;
+      this.pending.pearl_play = chase || disengage;
+      this.pearlEval = null;
+    }
+    const web = this.webEval;
+    if (web) {
+      if (web.id === target.id && this.inWeb(target.position)) {
+        this.pending.web_trap = true;
+        this.webEval = null;
+      } else if (now - web.at > 2500) {
+        this.webEval = null;
+      }
+    }
+  }
+
+  /** Live state for the dashboard (positions in world coordinates). */
+  telemetry() {
+    const me = this.entity();
+    if (!me) return null;
+    const now = Date.now();
+    const dir = O.lookDir(me.yaw, me.pitch);
+    const v = me.velocity || { x: 0, y: 0, z: 0 };
+    return {
+      name: this.username,
+      team: this.team,
+      x: me.position.x,
+      y: me.position.y,
+      z: me.position.z,
       yaw: me.yaw,
-      kit: {
-        selfBlock: this.isBlocking(),
-        selfShieldCd: this.shieldCd(),
-        tgtBlock: this.targetBlocking(target),
-        tgtShieldCd: this.targetShieldCd(target),
-        weaponSlot: this.slots[this.weapon] || 0,
-        chargeReady: Date.now() >= this.chargeReadyAt && this.countItem('wind_charge') > 0,
-        hasApple: this.countItem('golden_apple') > 0,
-        fall: this.fallDist,
-        eating: this.eating,
-      },
-    });
-    return { geo, obs };
+      pitch: me.pitch,
+      dir,
+      vx: v.x,
+      vy: v.y,
+      vz: v.z,
+      hp: this.bot.health || 0,
+      hurt: now - this.lastHurtAt < 500,
+      item: this.drawing ? 'bow' : this.eating ? 'golden_apple' : this.intent ? this.intent.kind : this.heldKind(),
+      blocking: this.isBlocking(),
+      cooldown: this.cooldownProgress(),
+      rayHit: this.lastRayHit,
+      eliminated: this.eliminated,
+    };
   }
 
   /** Events accumulated since the last drain. */
@@ -423,4 +731,4 @@ class Agent extends EventEmitter {
   }
 }
 
-module.exports = { Agent };
+module.exports = { Agent, registry };

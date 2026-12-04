@@ -1,4 +1,4 @@
-"""Arena-count scaling helpers (any N >= 1). Dependency-free."""
+"""Arena-count / team-size helpers. Dependency-free."""
 from __future__ import annotations
 
 
@@ -28,6 +28,30 @@ def pick_batch_size(n_steps: int, n_envs: int, target: int = 1024) -> int:
     return 1
 
 
-def vec_env_kind(n_envs: int, dummy_max: int = 8) -> str:
-    """DummyVecEnv for small N, SubprocVecEnv above that."""
-    return "dummy" if n_envs <= dummy_max else "subproc"
+MAX_TEAM = 10
+
+
+def validate_team_size(n) -> int:
+    """Bots per team: 1 (1v1) .. 10 (10v10)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        raise ValueError(f"team size must be an integer, got {n!r}")
+    if not 1 <= n <= MAX_TEAM:
+        raise ValueError(f"team size must be 1-{MAX_TEAM}")
+    return n
+
+
+def player_slots_needed(n_arenas: int, team_size: int) -> int:
+    """Fighter bots on the server (both teams of every arena) + the Referee."""
+    return int(n_arenas) * 2 * int(team_size) + 1
+
+
+def server_max_players(properties_path) -> int | None:
+    try:
+        for line in open(properties_path, encoding="utf-8"):
+            if line.startswith("max-players="):
+                return int(line.split("=", 1)[1].strip())
+    except (OSError, ValueError):
+        pass
+    return None

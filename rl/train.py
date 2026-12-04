@@ -1,134 +1,266 @@
-"""Training entry point (PPO on the Intel Arc iGPU via torch.xpu).
+"""Training entry point (PPO on the Intel Arc iGPU via torch.xpu, float32).
 
-    python -m rl.train --arenas 8                 # auto-curriculum, 8 parallel arenas
+    python -m rl.train --arenas 8                    # auto-curriculum, 8 parallel 1v1 arenas
+    python -m rl.train --arenas 4 --team-size 2      # 4 arenas of 2v2 (8 learner bots per tick)
     python -m rl.train --mode mannequin --variant jump
     python -m rl.train --mode selfplay --arenas 20
 
-The 4-stage curriculum (standing_dummy -> strafing_dummy -> scripted_pvp_bot ->
-parallel_selfplay) promotes automatically when the rolling win rate exceeds 75%.
+Every learner bot of every arena is stepped in ONE batched request per 50 ms tick and the policy
+runs on a single [total_bots, obs] tensor. Type commands while it trains (save, pause, duel, kit,
+team, watch, status, quit) or use the dashboard at http://<LAN-IP>:3001. Ctrl+C saves
+models/latest.zip and exits cleanly; a second Ctrl+C forces the exit.
 """
 from __future__ import annotations
 
 import argparse
 import time
 
-import numpy as np
 import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecFrameStack
 
+from rl.bridge import BridgeError
 from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
 from rl.curriculum import STAGE_NODE, Curriculum
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device
-from rl.env import make_vec_env
-from rl.scaling import pick_batch_size, validate_arenas
+from rl.env import ArenaVecEnv
+from rl.netinfo import dashboard_banner
+from rl.opponent import OpponentPool
+from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
 from rl.stats import TrainingStats
+from rl.terminal import HELP, Terminal
 
 MANNEQUIN_STAGE = {"stand": "standing_dummy", "strafe": "strafing_dummy", "jump": "jump_dummy"}
 
 
-def extract_opponent_weights(policy) -> dict:
-    """Plain numpy copy of the actor MLP (Tanh) for the self-play opponent. RAM only."""
-    linears = [m for m in policy.mlp_extractor.policy_net if isinstance(m, torch.nn.Linear)]
-    grab = lambda m: (m.weight.detach().cpu().numpy().copy(), m.bias.detach().cpu().numpy().copy())
-    return {"layers": [grab(m) for m in linears], "action": grab(policy.action_net)}
-
-
 class Session:
-    """Mutable training state shared with the callback."""
+    """Mutable training state shared by the callback, the duel loop and command handling."""
 
-    def __init__(self, bridge, settings, venv, top, stats, cur, n, node, variant, stage, fixed):
+    def __init__(self, bridge, settings, venv, top, stats, cur, n, team, node, variant, stage, fixed, ckpts, terminal):
         self.bridge, self.settings, self.venv, self.top = bridge, settings, venv, top
-        self.stats, self.cur, self.n = stats, cur, n
+        self.stats, self.cur, self.n, self.team = stats, cur, n, team
         self.node_mode, self.variant, self.stage, self.fixed = node, variant, stage, fixed
+        self.ckpts, self.terminal = ckpts, terminal
+        self.kit = settings["kit"]["preset"]
         self.model = None
+        self.pool = None
+        self.paused = False
+        self.deterministic = False
+        self.next_request = None
+        self.dash = None
 
+    # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
         self.bridge.request(
-            {"type": "hello", "mode": node_mode, "variant": variant, "n_arenas": self.n}, timeout=900
+            {"type": "hello", "mode": node_mode, "variant": variant, "n_arenas": self.n,
+             "team_size": self.team, "kit": self.kit},
+            timeout=900,
         )
-        self.top.env_method("set_stage", node_mode)
         self.node_mode, self.variant, self.stage = node_mode, variant, stage
         self.venv.mode = stage
-        ratings = self.settings["elo"]["opponent_ratings"]
-        if node_mode == "selfplay":
-            self.sync_opponent()
+        self.venv.selfplay = node_mode == "selfplay"
+        if self.venv.selfplay:
+            if self.pool.latest_sd is None:
+                self.pool.refresh(self.model.policy)
+            self.stats.set_opponent_rating(self.stats.elo)
         else:
-            self.stats.set_opponent_rating(ratings.get(stage, 700))
+            self.stats.set_opponent_rating(self.settings["elo"]["opponent_ratings"].get(stage, 700))
         self.stats.reset_results()
-        print(f"\n[stage] {stage} ({node_mode}/{variant}) on {self.n} arenas")
+        print(f"\n[stage] {stage} ({node_mode}/{variant}) on {self.n} arena(s) of {self.team}v{self.team}")
 
-    def sync_opponent(self) -> None:
-        if self.model is None:
-            return
-        self.top.env_method("set_opponent", extract_opponent_weights(self.model.policy))
+    def refresh_opponent(self) -> None:
+        self.pool.refresh(self.model.policy)
         self.stats.set_opponent_rating(self.stats.elo)
 
     def carry(self) -> dict:
-        """State to resume with after a live resize."""
+        """State to resume with after a restart (team size / arena count change)."""
+        base = {"arenas": self.n, "team_size": self.team, "kit": self.kit, "resume": True}  # continue this model
         if self.fixed:
-            return {"mode": "mannequin", "variant": self.variant}
-        return {"mode": "train", "stage": self.cur.stage, "curriculum": self.cur.enabled}
+            return {**base, "mode": "mannequin", "variant": self.variant}
+        return {**base, "mode": "train", "stage": self.cur.stage, "curriculum": self.cur.enabled}
 
-
-class TrainCallback(BaseCallback):
-    """Dashboard, curriculum, in-game commands, opponent refresh and rolling checkpoints."""
-
-    def __init__(self, sess: Session, dashboard, ckpts):
-        super().__init__()
-        self.sess, self.dashboard, self.ckpts = sess, dashboard, ckpts
-        st = sess.settings
-        self.every = st["storage"]["checkpoint_every_steps"]
-        self.opp_every = st["training"]["opponent_update_steps"]
-        self._last_ckpt = self._last_opp = 0
-        self._last_hud = 0.0
-        self.next_request = None
-
-    def save(self) -> None:
-        s = self.sess
-        self.ckpts.save(self.model, int(self.model.num_timesteps))
+    # ---- persistence -----------------------------------------------------------------------------
+    def save(self, tag=None):
+        path = self.ckpts.save_tagged(self.model, tag) if tag else self.ckpts.save_latest(self.model)
         meta = self.ckpts.read_meta()
-        meta["elo"] = round(s.stats.elo, 1)
-        if not s.fixed:
-            meta["stage"] = s.cur.stage
+        meta["elo"] = round(self.stats.elo, 1)
+        if not self.fixed:
+            meta["stage"] = self.cur.stage
         self.ckpts.write_meta(meta)
+        return path
 
-    def _handle_event(self, ev) -> bool:
-        """Returns False to stop training."""
-        s = self.sess
+    def storage_line(self) -> str:
+        files = ", ".join(p.name for p in self.ckpts.list()) or "none"
+        s = self.settings["storage"]
+        return f"models/: {files} ({self.ckpts.total_bytes() / 1024:.0f} KB, cap {s['max_checkpoints']} files / {s['max_total_mb']} MB)"
+
+    # ---- commands (terminal, dashboard, chat) ---------------------------------------------------
+    def _node(self, msg: dict, timeout: float = 30.0):
+        """Request to Node that may legitimately fail (bad arena number...): print, don't crash."""
+        try:
+            return self.bridge.request(msg, timeout=timeout)
+        except BridgeError as exc:
+            if self.bridge.is_closed:
+                raise
+            print(f"\n[{msg['type']}] {exc}")
+            return None
+
+    def notify_hud(self) -> None:
+        sps = self.dash.sps if self.dash else None
+        self.bridge.notify({
+            "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
+            "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
+        })
+
+    def set_paused(self, value: bool) -> None:
+        if self.paused == value:
+            return
+        self.paused = value
+        self._node({"type": "pause", "value": value})  # Node releases every key while paused
+        print("\n[paused] training is on hold (type 'resume')" if value else "\n[resumed]")
+        self.notify_hud()
+
+    def status(self) -> str:
+        s = self.stats
+        wr = "--" if s.win_rate is None else f"{s.win_rate:.0%}"
+        lines = [
+            f"stage {self.stage} ({self.node_mode}) | {self.n} arena(s) x {self.team}v{self.team} = {self.n * self.team} learner bots",
+            f"steps {self.model.num_timesteps:,} | Elo {s.elo:.0f} | win {wr} over {s.episodes} rounds | kit {self.kit}",
+            f"mode {'DUEL (deterministic)' if self.deterministic else 'TRAIN (stochastic)'}{' | PAUSED' if self.paused else ''}"
+            f" | opponent pool {len(self.pool.history)}/{self.pool.history.maxlen} snapshots in RAM",
+            self.storage_line(),
+        ]
+        return "\n".join(lines)
+
+    def handle_command(self, cmd, arg, source="terminal"):
+        """Returns None to keep going, or a stop reason: 'duel', 'train', 'restart', 'quit'."""
+        if cmd == "save":
+            path = self.save(arg)
+            print(f"\n[save] {path.name} written. {self.storage_line()}")
+        elif cmd == "pause":
+            self.set_paused(True)
+        elif cmd == "resume":
+            self.set_paused(False)
+        elif cmd == "duel":
+            if not self.deterministic:
+                return "duel"
+            print("\n[duel] already in deterministic duel mode")
+        elif cmd == "train":
+            if self.deterministic:
+                return "train"
+            print("\n[train] already training")
+        elif cmd == "watch":
+            res = self._node({"type": "watch", "arena": int(arg)})
+            if res:
+                print(f"\n[watch] {res.get('message')}")
+        elif cmd == "kit":
+            res = self._node({"type": "kit", "preset": arg})
+            if res:
+                self.kit = res.get("kit", arg)
+                print(f"\n[kit] {self.kit} from the next round")
+        elif cmd == "team":
+            size = validate_team_size(arg)
+            if size == self.team:
+                print(f"\n[team] already {size}v{size}")
+            else:
+                print(f"\n[team] switching to {size}v{size}: saving and rebuilding the arenas...")
+                self.next_request = {**self.carry(), "team_size": size}
+                return "restart"
+        elif cmd == "status":
+            print("\n" + self.status())
+        elif cmd == "quit":
+            return "quit"
+        return None
+
+    def handle_event(self, ev):
+        """In-game `!bot` events (mode / resize). Returns a stop reason or None."""
         kind = ev.get("type")
         if kind == "resize":
-            self.next_request = {**s.carry(), "arenas": int(ev["n"])}
-            return False
+            self.next_request = {**self.carry(), "arenas": int(ev["n"])}
+            return "restart"
         if kind != "mode":
-            return True
+            return None
         mode = ev.get("mode")
         if mode == "mannequin":
             variant = ev.get("variant", "stand")
-            s.fixed = True
-            s.cur.enabled = False
-            s.apply_stage("mannequin", variant, MANNEQUIN_STAGE.get(variant, "jump_dummy"))
+            self.fixed = True
+            self.cur.enabled = False
+            self.apply_stage("mannequin", variant, MANNEQUIN_STAGE.get(variant, "jump_dummy"))
         elif mode == "train":
-            s.fixed = False
-            s.cur.enabled = True
-            if ev.get("stage") in s.cur.stages:
-                s.cur.index = s.cur.stages.index(ev["stage"])
-            node, variant = s.cur.node_mode()
-            s.apply_stage(node, variant, s.cur.stage)
+            self.fixed = False
+            self.cur.enabled = True
+            if ev.get("stage") in self.cur.stages:
+                self.cur.index = self.cur.stages.index(ev["stage"])
+            node, variant = self.cur.node_mode()
+            self.apply_stage(node, variant, self.cur.stage)
         else:
             self.next_request = ev
-            return False
-        return True
+            return "restart"
+        return None
+
+    def process(self):
+        """Handle every pending command/event. Returns the first stop reason or None."""
+        cmds, events = self.terminal.poll(self.bridge)
+        for ev in events:
+            reason = self.handle_event(ev)
+            if reason:
+                return reason
+        for cmd, arg, source in cmds:
+            try:
+                reason = self.handle_command(cmd, arg, source)
+            except ValueError as exc:
+                print(f"\n[{cmd}] {exc}")
+                continue
+            if reason:
+                return reason
+        return None
+
+    def wait_while_paused(self):
+        last = 0.0
+        while self.paused:
+            reason = self.process()
+            if reason:
+                return reason
+            if time.time() - last > 2.0:
+                last = time.time()
+                self.notify_hud()
+            time.sleep(0.1)
+        return None
+
+
+class TrainCallback(BaseCallback):
+    """Commands, pause, dashboard/HUD, curriculum, opponent pool refresh, reward reload, autosave."""
+
+    def __init__(self, sess: Session):
+        super().__init__()
+        self.sess = sess
+        st = sess.settings
+        self.every = st["storage"]["checkpoint_every_steps"]
+        self.opp_every = st["opponent_pool"]["update_steps"]
+        self._last_ckpt = self._last_opp = None
+        self._last_hud = 0.0
+        self.stop_reason = None
+
+    def _on_training_start(self) -> None:
+        if self._last_ckpt is None:
+            self._last_ckpt = self._last_opp = self.num_timesteps
+
+    def _stop(self, reason) -> bool:
+        self.stop_reason = reason
+        # Keep SB3's notion of "current observation" in sync with the env (the step already happened).
+        self.model._last_obs = self.locals["new_obs"]
+        self.model._last_episode_starts = self.locals["dones"]
+        return False
 
     def _on_step(self) -> bool:
         s = self.sess
-        for ev in s.bridge.drain_events():
-            if not self._handle_event(ev):
-                return False
-        if time.time() - self._last_hud >= 2.0:
+        reason = s.process() or s.wait_while_paused()
+        if reason:
+            return self._stop(reason)
+        if time.time() - self._last_hud >= 1.0:
             self._last_hud = time.time()
             if s.cur.should_promote(s.stats.win_rate, s.stats.episodes):
                 rate = s.stats.win_rate
@@ -136,25 +268,49 @@ class TrainCallback(BaseCallback):
                 print(f"\n[curriculum] win rate {rate:.0%} > {s.cur.cfg['promote_win_rate']:.0%} -> promoting to {new}")
                 node, variant = s.cur.node_mode(new)
                 s.apply_stage(node, variant, new)
-            s.bridge.notify(
-                {
-                    "type": "hud",
-                    "elo": round(s.stats.elo),
-                    "stage": s.stage,
-                    "win_rate": s.stats.win_rate,
-                    "arenas": s.n,
-                }
-            )
-        self.dashboard.tick(self.num_timesteps)
+            s.notify_hud()
+        s.dash.tick(self.num_timesteps)
         return True
 
     def _on_rollout_end(self) -> None:
-        if self.sess.node_mode == "selfplay" and self.num_timesteps - self._last_opp >= self.opp_every:
-            self.sess.sync_opponent()
+        s = self.sess
+        if s.venv.rewards.reload():
+            print("\n[rewards] config/rewards.json changed - new weights apply from this rollout")
+        if s.venv.selfplay and self.num_timesteps - self._last_opp >= self.opp_every:
+            s.refresh_opponent()
             self._last_opp = self.num_timesteps
         if self.num_timesteps - self._last_ckpt >= self.every:
-            self.save()
+            s.save()
             self._last_ckpt = self.num_timesteps
+
+
+def run_duel(sess: Session, model):
+    """Deterministic evaluation (no learning) until 'train', 'quit' or a restart is requested."""
+    sess.deterministic = True
+    sess.venv.mode = f"duel:{sess.stage}"
+    print("\n[duel] deterministic=True: the policy plays its best moves, nothing is learned (type 'train' to resume)")
+    sess.notify_hud()
+    obs = model._last_obs
+    dones = model._last_episode_starts
+    steps = model.num_timesteps
+    reason = None
+    while True:
+        reason = sess.process() or sess.wait_while_paused()
+        if reason in ("train", "quit", "restart"):
+            break
+        with torch.inference_mode():
+            actions, _ = model.predict(obs, deterministic=True)
+        obs, _, dones, _ = sess.top.step(actions)
+        steps += sess.top.num_envs
+        sess.dash.tick(steps)
+    model._last_obs = obs
+    model._last_episode_starts = dones
+    sess.deterministic = False
+    sess.venv.mode = sess.stage
+    if reason == "train":
+        print("\n[train] deterministic=False: learning resumed")
+    sess.notify_hud()
+    return reason
 
 
 def _make_model(env, settings, n_envs, device, ckpts, resume):
@@ -167,7 +323,7 @@ def _make_model(env, settings, n_envs, device, ckpts, resume):
             model = PPO.load(str(latest), env=env, device=device, custom_objects=overrides, print_system_info=False)
             print(f"Resumed from {latest.name} ({model.num_timesteps:,} steps)")
             return model, batch
-        except Exception as exc:  # e.g. observation layout changed
+        except Exception as exc:  # e.g. the observation layout changed
             print(f"Could not resume from {latest.name}: {exc}\nStarting a fresh model.")
     net = list(t["net_arch"])
     model = PPO(
@@ -190,10 +346,12 @@ def _make_model(env, settings, n_envs, device, ckpts, resume):
     return model, batch
 
 
-def run_training(bridge, settings, device, request, resume=True) -> dict:
-    """Train until a chat command asks for another mode; returns that next mode request."""
+def run_training(bridge, settings, device, request, resume=True, terminal=None) -> dict:
+    """Train until quit / a restart is requested; returns the next mode request."""
     t, s, cc = settings["training"], settings["storage"], settings["curriculum"]
+    terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     n = validate_arenas(request.get("arenas") or settings["parallel_arenas"])
+    team = validate_team_size(request.get("team_size") or settings["team_size"])
     ckpts = RollingCheckpoints(ROOT / s["model_dir"], "driftai", s["max_checkpoints"], s["max_total_mb"])
     meta = ckpts.read_meta()
 
@@ -207,44 +365,58 @@ def run_training(bridge, settings, device, request, resume=True) -> dict:
         node, variant = cur.node_mode()
         stage, fixed = cur.stage, False
 
+    n_bots = n * team
+    slots = server_max_players(ROOT / settings["local_server"]["dir"] / "server.properties")
+    if slots is not None and player_slots_needed(n, team) > slots:
+        print(f"WARNING: {n} arena(s) x {team}v{team} need {player_slots_needed(n, team)} player slots but the local "
+              f"server allows max-players={slots}. Use fewer arenas or re-run setup (max-players=250).")
     stats = TrainingStats(
-        n, win_window=cc["window"], elo_start=meta.get("elo", settings["elo"]["start"]), elo_k=settings["elo"]["k"]
+        n_bots, win_window=cc["window"], elo_start=meta.get("elo", settings["elo"]["start"]), elo_k=settings["elo"]["k"]
     )
-    # Bring the bot server to N arenas in the chosen stage before any env connects.
-    bridge.request({"type": "hello", "mode": node, "variant": variant, "n_arenas": n}, timeout=900)
-
-    venv, kind = make_vec_env(n, settings, stats)  # Dummy (N<=8) or Subproc (N>8)
+    venv = ArenaVecEnv(bridge, settings, n, team, stats)
     top = VecFrameStack(venv, n_stack=settings["env"]["frame_stack"])
-    sess = Session(bridge, settings, venv, top, stats, cur, n, node, variant, stage, fixed)
-    venv.mode = stage
-    model, batch = _make_model(top, settings, n, device, ckpts, resume)
+    sess = Session(bridge, settings, venv, top, stats, cur, n, team, node, variant, stage, fixed, ckpts, terminal)
+    if request.get("kit"):
+        sess.kit = request["kit"]
+    model, batch = _make_model(top, settings, n_bots, device, ckpts, resume or request.get("resume", False))
     sess.model = model
+    sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
+    venv.opponents = sess.pool
+    sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team
     print(
-        f"{n} parallel arena(s): {'DummyVecEnv' if kind == 'dummy' else 'SubprocVecEnv'}, "
-        f"4-tick frame stack, rollout {t['n_steps'] * n} steps, batch_size {batch}"
+        f"{n} arena(s) x {team}v{team} -> one [{n_bots}, {venv.obs_dim * settings['env']['frame_stack']}] tensor per "
+        f"{settings['episode']['step_ms']} ms tick on {device_label(device)}; rollout {t['n_steps'] * n_bots} steps, "
+        f"batch_size {batch}; reaction delay {settings.get('reaction_delay_ticks', 0)} tick(s)"
     )
-    sess.apply_stage(node, variant, stage)
+    print(dashboard_banner(settings))
+    print(HELP)
 
-    dash = Dashboard(device_label(device), n, stats, venv, t["dashboard_interval_s"])
-    dash.mode = stage
-    cb = TrainCallback(sess, dash, ckpts)
-    cb.model = model
-    interrupted = False
+    sess.dash = Dashboard(device_label(device), n, stats, venv, t["dashboard_interval_s"], team)
+    cb = TrainCallback(sess)
+    reason = "quit"
     try:
-        model.learn(total_timesteps=10**12, callback=cb, reset_num_timesteps=False, progress_bar=False)
+        while True:
+            cb.stop_reason = None
+            model.learn(total_timesteps=10**12, callback=cb, reset_num_timesteps=False, progress_bar=False)
+            reason = cb.stop_reason or "quit"
+            if reason == "duel":
+                reason = run_duel(sess, model)
+                if reason == "train":
+                    continue
+            break
     except KeyboardInterrupt:
-        interrupted = True
+        reason = "quit"
     finally:
-        dash.finish()
+        sess.dash.finish()
         try:
-            cb.save()
-            print(f"Saved checkpoint (keeping the newest {s['max_checkpoints']}, "
-                  f"{ckpts.total_bytes() / 1024:.0f} KB on disk)")
-        finally:
-            top.close()
-    if interrupted:
+            bridge.request({"type": "release_all_inputs"}, timeout=10)
+        except Exception:
+            pass
+        path = sess.save()
+        print(f"Saved {path.name}. {sess.storage_line()}")
+    if reason == "quit":
         return {"mode": "quit"}
-    return cb.next_request or {"mode": "idle"}
+    return sess.next_request or {"mode": "idle"}
 
 
 def main(argv=None) -> None:
@@ -252,14 +424,18 @@ def main(argv=None) -> None:
     p = argparse.ArgumentParser(description="Train the Minecraft PvP bot (PPO on Intel Arc iGPU)")
     p.add_argument("--arenas", type=int, default=None,
                    help=f"parallel arenas, any N >= 1 (default: parallel_arenas = {settings['parallel_arenas']})")
+    p.add_argument("--team-size", type=int, default=None,
+                   help=f"bots per team, 1-10 (default: team_size = {settings['team_size']})")
     p.add_argument("--mode", choices=["train", "mannequin", "selfplay"], default="train")
     p.add_argument("--variant", choices=["stand", "strafe", "jump"], default="stand")
     p.add_argument("--stage", choices=list(STAGE_NODE), default=None, help="curriculum stage to start from")
+    p.add_argument("--kit", choices=["sword", "axe", "utility"], default=None, help="kit preset")
     p.add_argument("--no-curriculum", action="store_true", help="stay on the chosen stage")
     p.add_argument("--no-resume", action="store_true", help="ignore existing checkpoints")
     args = p.parse_args(argv)
     try:
         arenas = validate_arenas(args.arenas or settings["parallel_arenas"])
+        team = validate_team_size(args.team_size or settings["team_size"])
     except ValueError as exc:
         p.error(str(exc))
 
@@ -269,18 +445,19 @@ def main(argv=None) -> None:
     from rl.play import run_inference
     from rl.runner import run
 
-    request = {"mode": args.mode, "arenas": arenas, "variant": args.variant}
+    request = {"mode": args.mode, "arenas": arenas, "team_size": team, "variant": args.variant}
     if args.mode == "selfplay":
         request.update(mode="train", stage="parallel_selfplay")
     if args.stage:
         request["stage"] = args.stage
+    if args.kit:
+        request["kit"] = args.kit
     if args.no_curriculum:
         request["curriculum"] = False
-    run(request, settings, device, train_fn=run_training, play_fn=run_inference, resume=not args.no_resume)
+    terminal = Terminal().start()
+    run(request, settings, device, train_fn=run_training, play_fn=run_inference,
+        resume=not args.no_resume, terminal=terminal)
 
 
-if __name__ == "__main__":  # required: SubprocVecEnv spawns workers that re-import this module
-    from multiprocessing import freeze_support
-
-    freeze_support()
+if __name__ == "__main__":
     main()

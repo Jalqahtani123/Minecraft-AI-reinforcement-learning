@@ -1,6 +1,8 @@
 """Mode C: pure real-match play. STRICT INFERENCE ONLY.
 
-The trained DriftAI policy picks actions deterministically. Nothing here trains, fills a
+1-10 DriftAI bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
+humans. The trained policy picks actions for all of them in one batched call per tick
+(deterministic by default; `train` in the terminal switches to stochastic sampling, `duel` back). Nothing here trains, fills a
 rollout buffer, keeps experience, or writes to disk (bytecode writing is disabled too).
 `!bot skill <1-10>` only post-processes actions (reaction delay + aim smoothing).
 """
@@ -25,15 +27,31 @@ from stable_baselines3 import PPO
 from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device
-from rl.play_target import PlayTarget, TargetError, choose_target, lan_target, server_target
+from rl.delay import FrameStacker, ObsDelay
+from rl.netinfo import dashboard_banner
+from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.skill import SkillController
+from rl.terminal import HELP, Terminal
 
 
-def run_inference(bridge, settings, device, request=None) -> dict:
+def _neutral(env_cfg):
+    neutral = [0] * len(env_cfg["action_dims"])
+    neutral[5] = env_cfg["yaw_bins_deg"].index(0)
+    neutral[6] = env_cfg["pitch_bins_deg"].index(0)
+    return neutral
+
+
+def run_inference(bridge, settings, device, request=None, terminal=None) -> dict:
+    """Drive k DriftAI bots (one team) with one batched policy call per 50 ms tick. Writes nothing."""
+    request = request or {}
+    terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     s, env_cfg = settings["storage"], settings["env"]
     ckpts = RollingCheckpoints(ROOT / s["model_dir"], "driftai", s["max_checkpoints"], s["max_total_mb"])
     ckpt = ckpts.latest()
-    ack = bridge.request({"type": "hello", "mode": "play"}, timeout=900)
+    hello = {"type": "hello", "mode": "play"}
+    if request.get("bots"):
+        hello["bots"] = int(request["bots"])
+    ack = bridge.request(hello, timeout=900)
     if ckpt is None:
         print("No trained model found in models/. Run scripts/train first. Pausing.")
         return {"mode": "idle"}
@@ -51,64 +69,118 @@ def run_inference(bridge, settings, device, request=None) -> dict:
         print(f"{ckpt.name} was trained with a different observation layout. Retrain with scripts/train.")
         return {"mode": "idle"}
     n_stack = flat // obs_dim
-    print(f"Loaded {ckpt.name} for inference only: deterministic=True, {n_stack}-tick history, "
-          "0 B of data collected.")
-
-    neutral = [0] * len(env_cfg["action_dims"])
-    neutral[5] = env_cfg["yaw_bins_deg"].index(0)
-    neutral[6] = env_cfg["pitch_bins_deg"].index(0)
-    skill = SkillController(
-        env_cfg["yaw_bins_deg"], env_cfg["pitch_bins_deg"], neutral,
-        ack.get("skill", settings["play"]["skill"]),
-    )
+    k = max(1, int(ack.get("bots") or request.get("bots") or 1))
+    delay_ticks = int(settings.get("reaction_delay_ticks", 0))
+    neutral = _neutral(env_cfg)
+    start_skill = ack.get("skill", settings["play"]["skill"])
+    skills = [SkillController(env_cfg["yaw_bins_deg"], env_cfg["pitch_bins_deg"], neutral, start_skill) for _ in range(k)]
+    stacker = FrameStacker(k, obs_dim, n_stack)
+    delay = ObsDelay(k, obs_dim, delay_ticks)
+    was_ready = np.zeros(k, dtype=bool)
+    actions = [list(neutral) for _ in range(k)]
+    deterministic = True
+    paused = False
     meta = ckpts.read_meta()  # read-only
-    stack = np.zeros(obs_dim * n_stack, dtype=np.float32)
-    action = list(neutral)
     gpu = device_label(device)
+    print(f"Loaded {ckpt.name} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
+          f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
+    print(dashboard_banner(settings))
+    print(HELP)
     last_print = last_hud = 0.0
 
+    def hud():
+        bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": "play", "skill": skills[0].skill,
+                       "deterministic": deterministic, "paused": paused})
+
     while True:
-        for ev in bridge.drain_events():
+        cmds, events = terminal.poll(bridge)
+        for ev in events:
             if ev.get("type") == "mode":
                 sys.stdout.write("\n")
                 return ev
             if ev.get("type") == "skill":
-                print(f"\nSkill set to {skill.set_skill(ev.get('value', 10))}/10")
-        res = bridge.request({"type": "step", "arena": 0, "red": action}, timeout=30)
-        ready = bool(res.get("ready"))
-        if ready:
-            stack = np.roll(stack, -obs_dim)
-            stack[-obs_dim:] = np.asarray(res["red"]["obs"], dtype=np.float32)
+                value = [sk.set_skill(ev.get("value", 10)) for sk in skills][0]
+                print(f"\nSkill set to {value}/10")
+        for cmd, arg, _src in cmds:
+            if cmd == "quit":
+                try:
+                    bridge.request({"type": "release_all_inputs"}, timeout=10)
+                except Exception:
+                    pass
+                print("\nAll inputs released. Play mode never writes to disk - nothing to save.")
+                return {"mode": "quit"}
+            if cmd in ("duel", "train"):
+                deterministic = cmd == "duel"
+                print(f"\n[{cmd}] deterministic={deterministic} (play mode never learns)")
+            elif cmd in ("pause", "resume"):
+                paused = cmd == "pause"
+                bridge.request({"type": "pause", "value": paused}, timeout=10)
+                print("\n[paused]" if paused else "\n[resumed]")
+            elif cmd == "kit":
+                bridge.request({"type": "kit", "preset": arg}, timeout=10)
+                print(f"\n[kit] {arg} (applies where the server lets the bots receive items)")
+            elif cmd == "save":
+                print("\n[save] play mode is inference-only and never writes to disk")
+            elif cmd == "team":
+                print("\n[team] restart play.bat to change the number of DriftAI bots")
+            elif cmd == "watch":
+                print("\n[watch] the dashboard follows the DriftAI bots in play mode")
+            elif cmd == "status":
+                print(f"\n{k} DriftAI bot(s) | {ckpt.name} | skill {skills[0].skill}/10 | deterministic={deterministic}"
+                      f"{' | PAUSED' if paused else ''} | Elo {meta.get('elo', '--')} | 0 B collected")
+            hud()
+
+        res = bridge.request({"type": "step_all", "red": [actions], "blue": None}, timeout=30)["results"]
+        bots = res[0]["red"] if res and res[0].get("red") else []
+        obs = np.zeros((k, obs_dim), dtype=np.float32)
+        ready = np.zeros(k, dtype=bool)
+        for i, b in enumerate(bots[:k]):
+            ready[i] = bool(b.get("ready"))
+            if ready[i]:
+                obs[i] = b["obs"]
+        fresh = np.nonzero(ready & ~was_ready)[0]
+        if fresh.size:
+            delay.reset_rows(fresh, obs[fresh])
+            stacker.reset_rows(fresh)
+        stacked = stacker.push(delay.push(obs))
+        was_ready = ready
+        if ready.any() and not paused:
             with torch.inference_mode():
-                act, _ = policy.predict(stack[None, :], deterministic=True)
-            action = skill.process(act[0])
-        else:
-            stack[:] = 0
-            skill.reset()
-            action = list(neutral)
+                act, _ = policy.predict(stacked, deterministic=deterministic)
+        for i in range(k):
+            if ready[i] and not paused:
+                actions[i] = skills[i].process(act[i])
+            else:
+                skills[i].reset()
+                actions[i] = list(neutral)
+
         now = time.time()
         if now - last_hud > 2.0:
             last_hud = now
-            bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": "play", "skill": skill.skill})
+            hud()
         if now - last_print > 1.0:
             last_print = now
-            target = "duelling" if ready else "waiting for an opponent"
+            fighting = int(ready.sum())
             sys.stdout.write(
-                f"\rGPU: {gpu} | Mode: play (inference-only) | Skill: {skill.skill}/10 | {target} "
-                "| Data collected: 0 B   "
+                f"\rGPU: {gpu} | Mode: play ({'duel' if deterministic else 'stochastic'}, inference-only) | Bots: {k} "
+                f"| Fighting: {fighting}/{k} | Skill: {skills[0].skill}/10 | Data collected: 0 B   "
             )
             sys.stdout.flush()
 
 
 def start_bot_server(target: PlayTarget):
-    """Start the Node side: ONE bot (DriftAI) joining `target`. Returns (process, last_error_lines)."""
+    """Start the Node side: k DriftAI bots joining `target`. Returns (process, last_error_lines)."""
     node = shutil.which("node")
     if not node:
         raise SystemExit("Node.js was not found on PATH. Run scripts/setup first.")
     cmd = [node, str(ROOT / "bot" / "index.js"), *target.node_args()]
     # stdout stays silent (nothing is logged to disk); the Microsoft device-code prompt needs it visible.
     out = None if target.microsoft else subprocess.DEVNULL
-    proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=out, stderr=subprocess.PIPE, text=True)
+    # Own process group: Ctrl+C reaches only this Python process, which releases every input first
+    # and then stops the bot server itself.
+    group = (dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt"
+             else dict(start_new_session=True))
+    proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=out, stderr=subprocess.PIPE, text=True, **group)
     tail: collections.deque = collections.deque(maxlen=3)
 
     def pump():
@@ -119,9 +191,11 @@ def start_bot_server(target: PlayTarget):
     return proc, tail
 
 
-def watch_bot_server(proc, tail) -> None:
+def watch_bot_server(proc, tail, terminal=None) -> None:
     def watchdog():
         proc.wait()
+        if terminal is not None and terminal.stop_requested.is_set():
+            return  # we are shutting down on purpose
         print("\nThe bot server stopped" + (f": {tail[-1]}" if tail else "") + ". Is the world open to LAN / the server reachable?")
         os._exit(1)
 
@@ -129,10 +203,11 @@ def watch_bot_server(proc, tail) -> None:
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="DriftAI real-match mode (inference only, one bot)")
+    p = argparse.ArgumentParser(description="DriftAI real-match mode (inference only, 1-10 bots)")
     p.add_argument("--lan", metavar="PORT", help="Singleplayer world open to LAN: connect to 127.0.0.1:PORT")
     p.add_argument("--server", metavar="HOST:PORT", help="Multiplayer server address")
     p.add_argument("--microsoft", action="store_true", help="log in with a Microsoft account (online-mode servers)")
+    p.add_argument("--bots", metavar="N", help="DriftAI bots on one team: 1 (1v1) .. 10 (10v10); asks when omitted")
     return p.parse_args(argv)
 
 
@@ -140,11 +215,13 @@ def resolve_target(args) -> PlayTarget:
     if args.lan and args.server:
         raise TargetError("use either --lan or --server, not both")
     if args.lan:
-        return lan_target(args.lan)
-    if args.server:
-        return server_target(args.server, args.microsoft)
-    target = choose_target()
-    return PlayTarget(target.host, target.port, target.microsoft or args.microsoft)
+        target = lan_target(args.lan)
+    elif args.server:
+        target = server_target(args.server, args.microsoft)
+    else:
+        target = choose_target()
+    bots = parse_team_size(args.bots) if args.bots else choose_team_size()
+    return PlayTarget(target.host, target.port, target.microsoft or args.microsoft, bots)
 
 
 def main(argv=None) -> None:
@@ -155,15 +232,19 @@ def main(argv=None) -> None:
         raise SystemExit(f"error: {exc}")
     device = get_device()  # prints "Active Compute Device: Intel Arc iGPU (xpu)"
     torch.set_default_dtype(torch.float32)
-    print(f"Connecting ONE bot (DriftAI) to {target.label()} - inference only, nothing is stored.")
+    print(f"Connecting {target.bots} DriftAI bot(s) ({target.bots}v{target.bots}) to {target.label()} "
+          "- inference only, nothing is stored.")
 
     proc, tail = start_bot_server(target)
-    watch_bot_server(proc, tail)
+    terminal = Terminal(saves=False).start()
+    watch_bot_server(proc, tail, terminal)
     from rl.runner import run
 
     try:
-        run({"mode": "play"}, load_settings(), device, train_fn=None, play_fn=run_inference)
+        run({"mode": "play", "bots": target.bots}, load_settings(), device, train_fn=None, play_fn=run_inference,
+            terminal=terminal)
     finally:
+        terminal.stop_requested.set()
         proc.terminate()
 
 

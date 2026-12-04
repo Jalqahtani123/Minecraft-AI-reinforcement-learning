@@ -3,7 +3,7 @@
 # Starts local_server/paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui) in the background, waits for
 # 127.0.0.1:25565, runs the bot server + trainer (torch.xpu) and stops the local server on exit.
 # Usage: scripts/train.sh [--arenas N] [--no-server] [other rl.train flags, e.g. --stage scripted_pvp_bot]
-# Watch the single spectator window at http://localhost:3000
+# Dashboard: http://localhost:3001 (phone: http://<LAN-IP>:3001). Type commands (save, pause, duel, team 2...) or Ctrl+C to save and quit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

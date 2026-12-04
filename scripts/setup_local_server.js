@@ -28,7 +28,7 @@ function serverProperties(settings) {
     'server-ip=127.0.0.1', // loopback only: nothing outside this laptop can join
     `server-port=${port}`,
     'online-mode=false',
-    'max-players=60',
+    'max-players=250',
     'level-type=minecraft:flat',
     'view-distance=2',
     'simulation-distance=4',

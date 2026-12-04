@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#090d16">
+  <title>DriftAI - Arena Viewer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 3D wireframe scene (behind everything) -->
+  <div id="scene"></div>
+  <div id="labels"></div>
+  <div id="flashes"></div>
+
+  <!-- top HUD -->
+  <header id="hud">
+    <div class="brand">DRIFT<span>AI</span></div>
+    <div class="stat"><label>Elo</label><b id="elo">--</b></div>
+    <div class="stat"><label>Stage</label><b id="stage">--</b></div>
+    <div class="stat"><label>Win</label><b id="win">--</b></div>
+    <div class="stat"><label>Steps/s</label><b id="sps">--</b></div>
+    <div class="stat"><label>Mode</label><b id="mode">--</b></div>
+    <div class="stat"><label>Team</label><b id="team">--</b></div>
+    <div class="stat"><label>Kit</label><b id="kit">--</b></div>
+    <div id="conn" class="pill off">offline</div>
+  </header>
+
+  <nav id="arenas" aria-label="Arena selector"></nav>
+
+  <section id="teams">
+    <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
+    <div class="team b"><h4>TEAM B</h4><div id="team-b"></div></div>
+  </section>
+
+  <!-- camera presets + layer toggles -->
+  <div id="toolbar">
+    <div class="group">
+      <button data-cam="follow" class="on">Follow</button>
+      <button data-cam="side">Side</button>
+      <button data-cam="top">Top</button>
+    </div>
+    <div class="group toggles">
+      <label><input type="checkbox" data-layer="cage" checked>Cage</label>
+      <label><input type="checkbox" data-layer="grid" checked>Grid</label>
+      <label><input type="checkbox" data-layer="hitboxes" checked>Hitboxes</label>
+      <label><input type="checkbox" data-layer="heads" checked>Heads</label>
+      <label><input type="checkbox" data-layer="reach" checked>Reach</label>
+      <label><input type="checkbox" data-layer="rays" checked>Rays</label>
+      <label><input type="checkbox" data-layer="velocity" checked>Velocity</label>
+      <label><input type="checkbox" data-layer="labels" checked>Labels</label>
+    </div>
+  </div>
+
+  <!-- Rewards & Controls drawer -->
+  <aside id="drawer" class="closed">
+    <button id="drawer-toggle" aria-expanded="false">Rewards &amp; Controls</button>
+    <div class="drawer-body">
+      <h3>Controls</h3>
+      <div class="buttons">
+        <button data-cmd="save">Save Checkpoint</button>
+        <button id="btn-pause" data-cmd="pause">Pause</button>
+        <button id="btn-duel" data-cmd="duel">Duel Mode</button>
+      </div>
+      <h5>Kit Preset</h5>
+      <div class="buttons" id="kits">
+        <button data-cmd="kit" data-arg="sword">Sword</button>
+        <button data-cmd="kit" data-arg="axe">Axe+Shield</button>
+        <button data-cmd="kit" data-arg="utility">Full Utility</button>
+      </div>
+      <h5>Team Size</h5>
+      <div class="buttons" id="sizes">
+        <button data-cmd="team" data-arg="1">1v1</button>
+        <button data-cmd="team" data-arg="2">2v2</button>
+        <button data-cmd="team" data-arg="3">3v3</button>
+        <button data-cmd="team" data-arg="5">5v5</button>
+      </div>
+      <div id="cmd-status" class="status"></div>
+
+      <h3>Live Reward Editor <small>saved to config/rewards.json, used from the next rollout</small></h3>
+      <form id="rewards" autocomplete="off"></form>
+      <div class="buttons">
+        <button type="button" id="rewards-reset">Reset to defaults</button>
+      </div>
+      <div id="rewards-status" class="status"></div>
+    </div>
+  </aside>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

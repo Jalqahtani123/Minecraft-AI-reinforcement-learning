@@ -8,20 +8,62 @@ class TargetError(ValueError):
     pass
 
 
+def _ask(prompt: str, input_fn) -> str:
+    return input_fn(prompt).strip()
+
+
 @dataclass(frozen=True)
 class PlayTarget:
     host: str
     port: int
     microsoft: bool = False
+    bots: int = 1
 
     def node_args(self) -> list[str]:
-        args = ["--mode", "play", "--external", "--host", self.host, "--port", str(self.port)]
+        args = ["--mode", "play", "--external", "--host", self.host, "--port", str(self.port), "--bots", str(self.bots)]
         if self.microsoft:
             args.append("--microsoft")
         return args
 
     def label(self) -> str:
         return f"{self.host}:{self.port}" + (" (Microsoft login)" if self.microsoft else "")
+
+
+MAX_TEAM = 10
+TEAM_MENU = {"1": 1, "2": 2, "3": 3}
+
+
+def parse_team_size(text) -> int:
+    text = str(text).strip().lower()
+    if "v" in text:  # "4v4"
+        left, _, right = text.partition("v")
+        if left != right:
+            raise TargetError("use an even match like 4v4")
+        text = left
+    if not text.isdigit() or not 1 <= int(text) <= MAX_TEAM:
+        raise TargetError(f"team size must be 1-{MAX_TEAM}")
+    return int(text)
+
+
+def choose_team_size(input_fn=input, print_fn=print) -> int:
+    """How many DriftAI bots join: 1v1 / 2v2 / 3v3 / custom NvN. Humans fill the other side
+    (or join the bots' side: allies are read from the server's scoreboard teams)."""
+    print_fn("Match format (DriftAI bots on one team, humans on the server fight them or alongside them):")
+    print_fn("  [1] 1v1   (1 DriftAI bot)")
+    print_fn("  [2] 2v2   (2 DriftAI bots)")
+    print_fn("  [3] 3v3   (3 DriftAI bots)")
+    print_fn("  [4] Custom NvN")
+    while True:
+        choice = _ask("Choose 1-4 [1]: ", input_fn) or "1"
+        if choice in TEAM_MENU:
+            return TEAM_MENU[choice]
+        if choice == "4":
+            while True:
+                try:
+                    return parse_team_size(_ask(f"Bots per team N (1-{MAX_TEAM}): ", input_fn))
+                except TargetError as exc:
+                    print_fn(exc)
+        print_fn("Please type 1, 2, 3 or 4.")
 
 
 def parse_port(text: str) -> int:
@@ -60,10 +102,6 @@ def lan_target(port_text: str) -> PlayTarget:
 def server_target(address: str, microsoft: bool = False) -> PlayTarget:
     host, port = parse_host_port(address)
     return PlayTarget(host, port, microsoft)
-
-
-def _ask(prompt: str, input_fn) -> str:
-    return input_fn(prompt).strip()
 
 
 def choose_target(input_fn=input, print_fn=print) -> PlayTarget:

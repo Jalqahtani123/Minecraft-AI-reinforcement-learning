@@ -23,7 +23,7 @@ assert.deepStrictEqual(
     'generate-structures': props['generate-structures'],
   },
   {
-    'server-port': '25565', 'online-mode': 'false', 'max-players': '60', 'level-type': 'minecraft:flat',
+    'server-port': '25565', 'online-mode': 'false', 'max-players': '250', 'level-type': 'minecraft:flat',
     'view-distance': '2', 'simulation-distance': '4', 'spawn-protection': '0', 'generate-structures': 'false',
   },
 );

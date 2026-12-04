@@ -1,7 +1,7 @@
 import unittest
 
-from rl.play_target import (PlayTarget, TargetError, choose_target, lan_target, parse_host_port,
-                            parse_port, server_target)
+from rl.play_target import (PlayTarget, TargetError, choose_target, choose_team_size, lan_target,
+                            parse_host_port, parse_port, parse_team_size, server_target)
 
 
 def scripted(*answers):
@@ -52,6 +52,29 @@ class MenuTests(unittest.TestCase):
     def test_multiplayer_default_offline(self):
         t, _ = self.run_menu("2", "10.0.0.5", "")
         self.assertEqual(t, PlayTarget("10.0.0.5", 25565, False))
+
+
+class TeamSizeTests(unittest.TestCase):
+    def test_menu(self):
+        quiet = lambda *a: None
+        self.assertEqual(choose_team_size(scripted("1"), quiet), 1)
+        self.assertEqual(choose_team_size(scripted(""), quiet), 1)  # Enter = 1v1
+        self.assertEqual(choose_team_size(scripted("2"), quiet), 2)
+        self.assertEqual(choose_team_size(scripted("3"), quiet), 3)
+        self.assertEqual(choose_team_size(scripted("9", "4", "0", "11", "5v5"), quiet), 5)
+        self.assertEqual(choose_team_size(scripted("4", "7"), quiet), 7)
+
+    def test_parse(self):
+        self.assertEqual(parse_team_size("4v4"), 4)
+        self.assertEqual(parse_team_size(" 10 "), 10)
+        for bad in ("0", "11", "2v3", "x", ""):
+            with self.assertRaises(TargetError):
+                parse_team_size(bad)
+
+    def test_bots_reach_node(self):
+        args = PlayTarget("127.0.0.1", 55916, False, 3).node_args()
+        self.assertEqual(args[args.index("--bots") + 1], "3")
+        self.assertEqual(PlayTarget("h", 1).bots, 1)
 
 
 if __name__ == "__main__":

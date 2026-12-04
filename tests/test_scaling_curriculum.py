@@ -1,14 +1,14 @@
 import unittest
 
-from rl.curriculum import STAGE_NODE, Curriculum
 from rl.config import load_settings
-from rl.scaling import pick_batch_size, validate_arenas, vec_env_kind
+from rl.curriculum import STAGE_NODE, Curriculum
+from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
 from rl.skill import SkillController, aim_alpha, clamp_skill, delay_steps
 
 
 class ScalingTests(unittest.TestCase):
     def test_any_n_gives_valid_batch(self):
-        for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 16, 20, 24, 40, 64):
+        for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 16, 20, 24, 40, 64, 100):
             buffer = 512 * n
             b = pick_batch_size(512, n, 1024)
             self.assertGreaterEqual(b, 1)
@@ -19,17 +19,31 @@ class ScalingTests(unittest.TestCase):
         self.assertEqual(pick_batch_size(512, 1, 1024), 512)
         self.assertEqual(pick_batch_size(512, 20, 1024), 1024)
 
-    def test_vec_kind_switch(self):
-        self.assertEqual(vec_env_kind(1), "dummy")
-        self.assertEqual(vec_env_kind(8), "dummy")
-        self.assertEqual(vec_env_kind(9), "subproc")
-        self.assertEqual(vec_env_kind(40), "subproc")
-
     def test_validate(self):
         self.assertEqual(validate_arenas("4"), 4)
         for bad in (0, -3, "x", None):
             with self.assertRaises(ValueError):
                 validate_arenas(bad)
+
+    def test_team_size(self):
+        for n in (1, 2, 3, 5, 10):
+            self.assertEqual(validate_team_size(str(n)), n)
+        for bad in (0, 11, "x", None):
+            with self.assertRaises(ValueError):
+                validate_team_size(bad)
+        self.assertEqual(load_settings()["team_size"], 1)
+
+    def test_player_slots(self):
+        import tempfile
+        from pathlib import Path
+
+        self.assertEqual(player_slots_needed(20, 1), 41)
+        self.assertEqual(player_slots_needed(20, 5), 201)
+        with tempfile.TemporaryDirectory() as tmp:
+            props = Path(tmp) / "server.properties"
+            self.assertIsNone(server_max_players(props))
+            props.write_text("motd=x\nmax-players=250\n")
+            self.assertEqual(server_max_players(props), 250)
 
 
 class CurriculumTests(unittest.TestCase):
@@ -76,7 +90,7 @@ class SkillTests(unittest.TestCase):
     def test_low_skill_delays_and_smooths(self):
         ctl = SkillController(self.yaw, self.pitch, self.neutral, 1)
         self.assertEqual(ctl.delay, 3)
-        a = [1, 0, 0, 0, 1, 6, 4, 0, 0]
+        a = [1, 0, 0, 0, 1, 8, 4, 0, 0]
         outs = [ctl.process(a) for _ in range(5)]
         self.assertEqual(outs[0], self.neutral)  # reaction delay: neutral until the queue fills
         self.assertEqual(outs[2], self.neutral)

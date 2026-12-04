@@ -1,4 +1,9 @@
-"""Editable reward / punishment system driven by config/rewards.json (hot-reloaded)."""
+"""Editable reward / punishment system driven by config/rewards.json.
+
+The dashboard's live reward editor writes the file atomically; the trainer reloads it between
+rollouts (and the env re-checks the file's mtime every few hundred ticks). Keys match
+bot/rewards.js. No mace rewards exist.
+"""
 from __future__ import annotations
 
 import json
@@ -7,23 +12,54 @@ from pathlib import Path
 from rl.config import CONFIG_DIR
 
 DEFAULTS = {
-    "melee_hit": 3.0,
-    "critical_bonus": 2.0,
-    "win_duel": 25.0,
-    "optimal_spacing_per_tick": 0.1,
-    "spacing_min": 2.4,
-    "spacing_max": 3.2,
-    "damage_taken": -2.5,
-    "lose_duel": -25.0,
-    "missed_swing": -0.2,
-    "facing_away_per_tick": -0.1,
+    "hit_landed": 1.0,
+    "sprint_crit_bonus": 1.5,
+    "w_tap_combo_bonus": 0.7,
+    "jump_reset_bonus": 0.6,
+    "hit_select_bonus": 0.5,
+    "strafe_switch_bonus": 0.05,
+    "shield_disable_bonus": 1.4,
+    "shield_block_bonus": 0.3,
+    "wind_charge_play_bonus": 0.8,
+    "pearl_play_bonus": 0.5,
+    "cobweb_trap_bonus": 0.6,
+    "bow_hit_bonus": 0.6,
+    "smart_heal_bonus": 1.0,
+    "wasted_heal_penalty": -0.5,
+    "outnumbered_retreat_bonus": 0.4,
+    "kill_win": 10.0,
+    "death_loss": -10.0,
+    "damage_taken": -0.8,
+    "ring_out_penalty": -5.0,
+    "missed_swing": -0.1,
+    "optimal_spacing_per_tick": 0.02,
+    "facing_away_per_tick": -0.02,
+    "spacing_min": 2.5,
+    "spacing_max": 3.0,
     "facing_away_angle_deg": 45.0,
-    # 1.21.11 PvP kit
-    "mace_smash_bonus": 4.0,
-    "shield_block": 0.5,
-    "shield_break": 2.0,
-    "golden_apple_low_hp": 2.0,
-    "golden_apple_wasted": -0.5,
+}
+
+# event flag (bot/arena.js) -> reward weight
+EVENT_REWARD = {
+    "hit": "hit_landed",
+    "sprint_crit": "sprint_crit_bonus",
+    "w_tap_combo": "w_tap_combo_bonus",
+    "jump_reset": "jump_reset_bonus",
+    "hit_select": "hit_select_bonus",
+    "strafe_switch": "strafe_switch_bonus",
+    "shield_disable": "shield_disable_bonus",
+    "shield_block": "shield_block_bonus",
+    "wind_play": "wind_charge_play_bonus",
+    "pearl_play": "pearl_play_bonus",
+    "cobweb_trap": "cobweb_trap_bonus",
+    "bow_hit": "bow_hit_bonus",
+    "smart_heal": "smart_heal_bonus",
+    "wasted_heal": "wasted_heal_penalty",
+    "outnumbered_retreat": "outnumbered_retreat_bonus",
+    "win": "kill_win",
+    "death": "death_loss",
+    "ring_out": "ring_out_penalty",
+    "miss": "missed_swing",
 }
 
 
@@ -54,36 +90,19 @@ class RewardCalculator:
         return True
 
     def compute(self, ev: dict) -> float:
-        """Reward for one agent for one step, from the events reported by the bot server."""
+        """Reward for one bot for one tick, from the events reported by the bot server."""
         v = self.values
         r = 0.0
-        if ev.get("hit"):
-            r += v["melee_hit"]
-            if ev.get("crit"):
-                r += v["critical_bonus"]
-        if ev.get("smash"):
-            r += v["mace_smash_bonus"]
-        if ev.get("shield_block"):
-            r += v["shield_block"]
-        if ev.get("shield_break"):
-            r += v["shield_break"]
-        if ev.get("apple_low_hp"):
-            r += v["golden_apple_low_hp"]
-        if ev.get("apple_wasted"):
-            r += v["golden_apple_wasted"]
-        if ev.get("kill"):
-            r += v["win_duel"]
+        for flag, key in EVENT_REWARD.items():
+            if ev.get(flag):
+                r += v[key]
         if ev.get("damage_taken", 0) > 0:
             r += v["damage_taken"]
-        if ev.get("death"):
-            r += v["lose_duel"]
-        if ev.get("miss"):
-            r += v["missed_swing"]
         angle = ev.get("angle_deg")
         dist = ev.get("dist")
-        if angle is not None:
+        if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 r += v["facing_away_per_tick"]
-            elif dist is not None and v["spacing_min"] <= dist <= v["spacing_max"]:
+            elif v["spacing_min"] <= dist <= v["spacing_max"]:
                 r += v["optimal_spacing_per_tick"]
         return r

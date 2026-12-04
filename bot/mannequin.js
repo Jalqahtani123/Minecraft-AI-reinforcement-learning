@@ -1,6 +1,8 @@
 'use strict';
 
-// Scripted practice target for Mode A. Never attacks; just stands, strafes or jumps.
+// Scripted practice target for the first curriculum stages. Never attacks; stands, strafes or jumps.
+
+const { neutralControls } = require('./obs');
 
 const VARIANTS = ['stand', 'strafe', 'jump'];
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -20,23 +22,13 @@ class Mannequin {
     this.hold = randInt(5, 12);
   }
 
-  /** Controls for the next step, same shape as obs.decodeAction output. */
+  /** Controls for the next tick, same shape as obs.decodeAction output. */
   next() {
-    const c = {
-      forward: false,
-      back: false,
-      left: false,
-      right: false,
-      jump: false,
-      sprint: false,
-      attack: false,
-      dyaw: 0,
-      dpitch: 0,
-    };
+    const c = neutralControls();
     if (this.variant === 'strafe') {
       if (--this.hold <= 0) {
         this.dir = this.dir === 'left' ? 'right' : 'left';
-        this.hold = randInt(5, 12);
+        this.hold = randInt(8, 24);
       }
       c[this.dir] = true;
     } else if (this.variant === 'jump') {
