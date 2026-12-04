@@ -1,0 +1,57 @@
+{
+  "server": {
+    "host": "192.168.100.236",
+    "port": 25575,
+    "version": null,
+    "referee_name": "Referee",
+    "play_name": "DriftAI",
+    "join_stagger_ms": 250,
+    "command_interval_ms": 20
+  },
+  "bridge": { "host": "127.0.0.1", "port": 8765 },
+  "viewer": {
+    "enabled": true,
+    "port": 3000,
+    "firstPerson": false,
+    "viewDistance": 4,
+    "default_arena": 1
+  },
+  "arenas": {
+    "count": 20,
+    "spacing": 500,
+    "origin": { "x": 0, "y": 100, "z": 0 },
+    "radius": 12,
+    "spawn_distance": 5,
+    "build_on_start": true
+  },
+  "episode": { "step_ms": 100, "max_steps": 600, "reset_wait_ms": 1500, "settle_ms": 250 },
+  "combat": { "reach": 3.0, "aim_yaw_deg": 15, "aim_pitch_deg": 25, "cooldown_ticks": 12 },
+  "env": {
+    "obs_dim": 11,
+    "action_dims": [3, 3, 2, 2, 2, 7, 5],
+    "yaw_bins_deg": [-30, -12, -4, 0, 4, 12, 30],
+    "pitch_bins_deg": [-10, -3, 0, 3, 10]
+  },
+  "controllers": [],
+  "training": {
+    "n_envs": 20,
+    "n_steps": 512,
+    "batch_size": 1024,
+    "n_epochs": 4,
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.01,
+    "net_arch": [128, 128],
+    "seed": 0,
+    "opponent_update_steps": 51200,
+    "dashboard_interval_s": 1.0
+  },
+  "storage": {
+    "model_dir": "models",
+    "max_checkpoints": 2,
+    "max_total_mb": 10,
+    "checkpoint_every_steps": 102400
+  }
+}

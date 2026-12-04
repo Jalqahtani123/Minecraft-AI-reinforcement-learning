@@ -1,0 +1,13 @@
+{
+  "melee_hit": 3.0,
+  "critical_bonus": 2.0,
+  "win_duel": 25.0,
+  "optimal_spacing_per_tick": 0.1,
+  "spacing_min": 2.4,
+  "spacing_max": 3.2,
+  "damage_taken": -2.5,
+  "lose_duel": -25.0,
+  "missed_swing": -0.2,
+  "facing_away_per_tick": -0.1,
+  "facing_away_angle_deg": 45.0
+}
