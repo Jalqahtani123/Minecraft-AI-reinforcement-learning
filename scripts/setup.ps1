@@ -32,9 +32,19 @@ Run $py @("-m", "pip", "install", "-r", "rl/requirements.txt")
 Write-Host "Installing Node.js bot dependencies (mineflayer, prismarine-viewer, ws)..." -ForegroundColor Cyan
 Run "npm" @("install", "--no-audit", "--no-fund")
 
-New-Item -ItemType Directory -Force -Path "models", "logs" | Out-Null
+New-Item -ItemType Directory -Force -Path "models", "logs", "local_server" | Out-Null
+
+Write-Host "Setting up the local PaperMC 1.21.11 training server (local_server/)..." -ForegroundColor Cyan
+if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
+    Write-Warning "Java was not found on PATH. Install Java 21 or newer (https://adoptium.net) - the local server needs it."
+} else {
+    & java -version
+}
+# Downloads the latest Paper build to local_server/paper.jar, writes eula.txt, server.properties,
+# bukkit.yml (connection-throttle: -1) and ops.json (Referee pre-opped at level 4).
+Run "node" @("scripts/setup_local_server.js")
 
 Write-Host "Checking for the Intel Arc iGPU..." -ForegroundColor Cyan
 & $py -c "import torch; print('torch', torch.__version__); ok = hasattr(torch, 'xpu') and torch.xpu.is_available(); print('XPU available:', ok); print('Active Compute Device: Intel Arc iGPU (xpu)' if ok else 'XPU NOT available - update your Intel graphics driver')"
 
-Write-Host "Setup complete. Next: scripts\train_mannequin.bat  or  scripts\train_20x.bat" -ForegroundColor Green
+Write-Host "Setup complete. Next: scripts\train.bat (starts the local server for you)" -ForegroundColor Green

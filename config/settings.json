@@ -1,13 +1,21 @@
 {
   "parallel_arenas": 20,
   "server": {
-    "host": "192.168.100.236",
-    "port": 25575,
+    "host": "127.0.0.1",
+    "port": 25565,
     "version": null,
+    "auth": "offline",
     "referee_name": "Referee",
     "play_name": "DriftAI",
     "join_stagger_ms": 250,
     "command_interval_ms": 20
+  },
+  "local_server": {
+    "dir": "local_server",
+    "jar": "paper.jar",
+    "minecraft_version": "1.21.11",
+    "java_args": ["-Xms2G", "-Xmx3G"],
+    "ready_timeout_s": 240
   },
   "bridge": { "host": "127.0.0.1", "port": 8765 },
   "viewer": {

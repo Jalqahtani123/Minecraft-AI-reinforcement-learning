@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Mode C: DriftAI real-match mode. Inference only - collects zero data (bot log goes to /dev/null).
+# DriftAI real-match mode: ONE bot, inference only (no training, no buffers, no disk writes).
+# Asks: [1] Singleplayer world (Open to LAN) or [2] Multiplayer server.
+# Flags skip the menu:  scripts/play.sh --lan 55916  |  scripts/play.sh --server host:port [--microsoft]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-node bot/index.js --mode play > /dev/null 2>&1 &
-BOT_PID=$!
-trap 'kill $BOT_PID 2>/dev/null || true' EXIT
-.venv/bin/python -m rl.play
+exec .venv/bin/python -m rl.play "$@"

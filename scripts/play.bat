@@ -1,11 +1,12 @@
 @echo off
-rem Mode C: DriftAI real-match mode. Inference only - collects zero data.
+rem DriftAI real-match mode: ONE bot, inference only (no training, no buffers, no disk writes).
+rem Asks: [1] Singleplayer world (Open to LAN) or [2] Multiplayer server.
+rem Flags skip the menu:  play.bat --lan 55916   |   play.bat --server host:port [--microsoft]
 setlocal
 cd /d "%~dp0.."
 if not exist ".venv\Scripts\python.exe" (
     echo Run scripts\setup.bat first.
     exit /b 1
 )
-start "MC RL Bot Server" cmd /k node bot\index.js --mode play
-".venv\Scripts\python.exe" -m rl.play
+".venv\Scripts\python.exe" -m rl.play %*
 endlocal

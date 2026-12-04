@@ -1,4 +1,4 @@
-# Minecraft PvP RL Bot — N parallel arenas on an Intel Arc iGPU
+# Minecraft PvP RL Bot — 100 % local training on an Intel Arc laptop
 
 Rocket-League-style (RLGym) reinforcement learning for Minecraft 1v1 PvP:
 
@@ -8,10 +8,13 @@ Rocket-League-style (RLGym) reinforcement learning for Minecraft 1v1 PvP:
   4-tick frame stacking (`VecFrameStack(n_stack=4)` = 200 ms of velocity/knockback history).
 * **Auto-curriculum:** `standing_dummy → strafing_dummy → scripted_pvp_bot → parallel_selfplay`, promoted when the rolling win rate exceeds 75 %.
 * **1.21.11 PvP kit:** offhand shield blocking, axe shield-breaks (target shield cooldown is observed), mace + wind-charge aerial smashes, golden-apple healing.
+* **Fully local:** setup downloads the latest PaperMC 1.21.11 into `local_server/`; `train.bat` starts it, trains, and stops
+  it again. No external server, no manual `op`, nothing leaves the laptop (the server only listens on `127.0.0.1`).
+* **Play anywhere:** `play.bat` puts one trained bot (`DriftAI`) into your Singleplayer LAN world or a Multiplayer server.
 * **One** third-person spectator window (`prismarine-viewer`, `http://localhost:3000`) with a Rocket-League-style HUD overlay. Every other arena is 100 % headless.
 
 ```
- Minecraft server (192.168.100.236:25575)
+ local_server/paper.jar  (127.0.0.1:25565, started/stopped by scripts/launcher.js)
         ▲  packets
  Node.js  bot/  ── Referee (op) · N × (Red_NN, Blue_NN) · DriftAI · ONE viewer + HUD on :3000
         ▲  ws://127.0.0.1:8765   (1 control socket + 1 socket per arena env)
@@ -21,26 +24,10 @@ Rocket-League-style (RLGym) reinforcement learning for Minecraft 1v1 PvP:
 ## Requirements
 
 * Windows 11 with current Intel Arc graphics drivers (Linux/WSL also works via the `.sh` helpers)
-* Python 3.10–3.12 and Node.js 18+
-* A Java Minecraft server you control (the bots are offline-mode accounts)
+* Python 3.10–3.12, Node.js 18+ and **Java 21+** ([Adoptium](https://adoptium.net)) for the local Paper server
+* About 3 GB of free RAM for the server (`-Xms2G -Xmx3G`) plus the trainer
 
-## 1. Prepare the server
-
-In `server.properties`:
-
-```properties
-online-mode=false            # REQUIRED: bot accounts are offline-mode
-enforce-secure-profile=false
-max-players=100              # 2 fighters per arena + Referee + DriftAI + you (40 arenas = 80+)
-spawn-protection=0
-player-idle-timeout=0
-```
-
-* Paper/Spigot: set `settings.connection-throttle: -1` in `bukkit.yml`, otherwise joins from one IP are throttled.
-* Run `op Referee` in the server console. The Referee builds arenas, teleports/heals fighters, hands out the PvP kit and listens for `!bot` chat; ops are exempt from the chat-spam kick it would otherwise hit.
-* The kit needs 1.21+ items (`mace`, `wind_charge`). `server.version: null` in `config/settings.json` auto-detects; set it if your mineflayer build needs a pin.
-
-## 2. Install
+## 1. Install (also sets up the local server)
 
 ```bat
 scripts\setup.bat
@@ -50,20 +37,48 @@ Creates `.venv`, installs native PyTorch with Intel XPU support
 (`pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu`), then `gymnasium`,
 `stable-baselines3`, `websockets` (`rl/requirements.txt`) and the Node dependencies. Linux/WSL: `scripts/setup.sh`.
 
-## 3. Launch
+The same script runs `scripts/setup_local_server.js`, which builds **`local_server/`**:
+
+| File | Content |
+|------|---------|
+| `paper.jar` | latest PaperMC build for 1.21.11 (Fill API, SHA-256 verified; re-run setup to update) |
+| `eula.txt` | `eula=true` |
+| `server.properties` | `server-port=25565`, `online-mode=false`, `max-players=60`, `level-type=minecraft:flat`, `view-distance=2`, `simulation-distance=4`, `spawn-protection=0`, `generate-structures=false` (+ loopback-only `server-ip`, no mobs, no idle kick) |
+| `bukkit.yml` | `connection-throttle: -1` (bots join from one IP) |
+| `ops.json` | `Referee` pre-opped at level 4, so no manual `op Referee` |
+
+Everything in `local_server/` except `.gitkeep` is git-ignored. The kit needs 1.21+ items (`mace`, `wind_charge`);
+`server.version: null` in `config/settings.json` lets mineflayer auto-detect, set it if your build needs a pin.
+
+## 2. Train (one click)
+
+```bat
+scripts\train.bat
+```
+
+Asks `Enter number of parallel arenas [default 20]: `, then `scripts/launcher.js`:
+
+1. starts `java -Xms2G -Xmx3G -jar paper.jar --nogui` in the background (log: `logs/local_server.log`),
+2. waits until `127.0.0.1:25565` accepts connections (the first start generates the world, about 20–60 s),
+3. starts the bot server (`Referee`, N arenas, spectator window) and runs the trainer on `device="xpu"`,
+4. on exit (training finished, `Ctrl+C`, or an error) stops the bot server and sends `stop` to Paper so the world saves cleanly.
+
+If something already listens on port 25565 it is reused and left running. `--no-server` skips the local server
+(point `server.host`/`server.port` in `config/settings.json` at your own).
+
+## 3. All launch options
 
 | Mode | Windows | Linux/WSL | In-game chat |
 |------|---------|-----------|--------------|
-| **Train (curriculum, N arenas)** | `scripts\train.bat [--arenas N]` | `scripts/train.sh [--arenas N]` | `!bot train [stage]` |
+| **Train (curriculum, N arenas, local server)** | `scripts\train.bat [--arenas N]` | `scripts/train.sh [--arenas N]` | `!bot train [stage]` |
 | Shortcut for 20 arenas | `scripts\train_20x.bat` | `scripts/train_20x.sh` | |
 | **A — Mannequin target training** | `scripts\train_mannequin.bat [stand\|strafe\|jump]` | `scripts/train_mannequin.sh` | `!bot mannequin [stand\|strafe\|jump]` |
-| **C — Pure real match (`DriftAI`)** | `scripts\play.bat` | `scripts/play.sh` | `!bot play` |
-| Difficulty slider (play mode) | | | `!bot skill <1-10>` |
+| **C — Real match (`DriftAI`, one bot)** | `scripts\play.bat` | `scripts/play.sh` | `!bot skill <1-10>`, `!bot stop` |
 | Pause cleanly | `Ctrl+C` | `Ctrl+C` | `!bot stop` |
 | Switch viewed arena | | | `!bot watch <1..N>` (or click the HUD buttons) |
 | Change arena count live | | | `!bot arenas <N>` |
 
-`train.bat` / `train.sh` without `--arenas` ask `Enter number of parallel arenas [default 20]: ` (Enter keeps the
+`train.bat` / `train.sh` / `train_mannequin.bat` without `--arenas` ask `Enter number of parallel arenas [default 20]: ` (Enter keeps the
 `parallel_arenas` default from `config/settings.json`). Extra flags pass through to `python -m rl.train`
 (`--stage scripted_pvp_bot`, `--no-curriculum`, `--no-resume`, `--mode selfplay`).
 
@@ -74,7 +89,8 @@ Creates `.venv`, installs native PyTorch with Intel XPU support
 | `1` | debugging, watching one fight |
 | `4–8` | light testing and laptops (in-process `DummyVecEnv`) |
 | `16–24` | fast training (`SubprocVecEnv` worker processes) |
-| `32+` | max speed — needs a strong server (2 bots per arena, e.g. 40 arenas = 80 bots) and plenty of RAM |
+| `29` | the most the default local server allows (`max-players=60` = 2 bots per arena + Referee; 3 GB heap is also tight) |
+| `32+` | needs `max-players` raised in `scripts/setup_local_server.js`, more `-Xmx` in `config/settings.json → local_server.java_args`, and plenty of RAM |
 
 Any `N ≥ 1` works: PPO's `batch_size` is automatically reduced to the largest divisor of `n_steps × N` that is ≤ the
 configured target (1024), so there are never shape errors. `N ≤ 8` uses `DummyVecEnv` (pipelined so all arenas still
@@ -121,12 +137,28 @@ shield-disable cooldown, held weapon, wind-charge readiness, apples, fall distan
 fall distance > 1.5 blocks; wind charges are thrown at your feet to launch you; axes disable a blocking target's shield
 for 5 s. Blocking detection on *human* opponents is best-effort (entity metadata).
 
-### Mode C — real match, difficulty slider
+### Mode C — play against DriftAI (`scripts\play.bat`)
 
-`DriftAI` joins the world and duels the nearest human. Strict inference only: `deterministic=True`, learning is never
-called, the rollout buffer is dropped, nothing is stored and nothing is written to disk. `!bot skill <1-10>` only
-post-processes actions in memory (reaction delay of up to 300 ms and aim smoothing); 10 = full strength, the saved model
-is never altered.
+```
+Where should DriftAI play?
+  [1] Singleplayer World (Open to LAN)
+  [2] Multiplayer Server
+```
+
+* **[1] Singleplayer:** in your world press `Esc → Open to LAN → Start LAN World`, read the port from the chat message
+  (e.g. `55916`) and type it. `DriftAI` connects to `127.0.0.1:<port>` (LAN worlds accept offline accounts).
+* **[2] Multiplayer:** type `host:port` (port defaults to 25565). You are then asked whether to log in with a Microsoft
+  account (the `--microsoft` flag, for `online-mode=true` servers): a device-code prompt appears in the terminal.
+  The login token cache is managed by the auth library, nothing of the model or its play is stored.
+* Skip the menu with flags: `play.bat --lan 55916`, `play.bat --server mc.example.com:25565 [--microsoft]`.
+
+Exactly **one** bot joins. Strict inference only: `deterministic=True`, learning is never called, the rollout buffer is
+dropped, nothing is stored and nothing is written to disk. There is no `Referee` on someone else's server, so no arenas,
+teleports or kit commands: DriftAI uses the swords/axes/mace/wind charges/golden apples it finds in its hotbar (give
+it some, e.g. `/give DriftAI iron_sword` with cheats on), and duels the nearest other player. Type `!bot skill <1-10>`,
+`!bot stop`, `!bot status` in chat to adjust it: the slider only post-processes actions in memory (reaction delay up to
+300 ms and aim smoothing; 10 = full strength) and never alters the saved model. Train first, otherwise `play` reports
+that no model exists in `models/`.
 
 ## Editing rewards — `config/rewards.json`
 
@@ -156,7 +188,8 @@ Hot-reloaded (no restart).
 bot/        Node.js: referee, manager (N arenas), agents, kit, viewer + HUD, chat commands, ws bridge
 rl/         Python: device, ArenaEnv + vec envs, curriculum, rewards, PPO training, inference, skill slider
 config/     settings.json (arenas, curriculum, caps) and rewards.json
-scripts/    setup / train / train_20x / train_mannequin / play (.bat .sh) + setup.ps1
+scripts/    setup / train / train_20x / train_mannequin / play (.bat .sh), setup.ps1, launcher.js, setup_local_server.js
+local_server/  generated Paper server (git-ignored)
 tests/      offline unit tests (npm test)
 ```
 
@@ -169,11 +202,15 @@ kit commands, HUD flashes). It never starts Minecraft, a server or a GPU job.
 ## Troubleshooting
 
 * **`XPU NOT available`** – update the Intel Arc graphics driver, use a supported Python (3.10–3.12), re-run setup.
-* **Bots kicked for spamming / nothing gets built** – the `Referee` is not op.
-* **Joins time out** – set `connection-throttle: -1` and raise `max-players`.
+* **`java` not found / server exits early** – install Java 21+; see `logs/local_server.log`.
+* **Port 25565 busy** – another server is running; it is reused. Stop it or change `server.port` and re-run setup.
+* **Bots kicked for spamming / nothing gets built** – `local_server/ops.json` lost the `Referee`; re-run `scripts/setup`.
+* **Joins time out** – re-run setup (restores `connection-throttle: -1`, `max-players=60`: 2 fighters per arena + Referee, so up to 29 arenas).
+* **`play`: "The bot server stopped"** – the LAN port is stale (re-open the world to LAN) or the server is unreachable.
 * **Blank spectator page** – the watched bot must be connected; try `!bot watch 1`. If no viewer can attach, a HUD-only page is served on port 3001.
 * **Old checkpoint ignored** – the observation/action layout changed (frame stack, kit); training starts a fresh model and the old files are pruned by the cap.
 
-> Status: syntax, offline unit tests and a mock-server run of the Python trainer (N=1, 3, 10; curriculum, resize, inference
-> play) have been verified. The code has not been run against a live Minecraft server or Intel hardware yet, so expect to
-> tune `episode.step_ms`, aim tolerances and arena settings on first run.
+> Status: syntax, offline unit tests, a real PaperMC 1.21.11 server (download, launch, readiness wait, clean stop, Referee
+> op, arena build, bots joining) and DriftAI inference play over `--lan` have been verified on Linux/CPU. The Windows
+> `.bat` scripts and Intel Arc (`xpu`) have not been run on real hardware yet, so expect to tune `episode.step_ms`, aim
+> tolerances and arena settings on first run.

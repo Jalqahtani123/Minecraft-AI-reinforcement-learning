@@ -20,9 +20,9 @@ class Referee {
   }
 
   async connect() {
-    const { host, port, version, referee_name: name } = this.cfg.server;
+    const { host, port, version, auth, referee_name: name } = this.cfg.server;
     await new Promise((resolve, reject) => {
-      const opts = { host, port, username: name, auth: 'offline', hideErrors: true };
+      const opts = { host, port, username: name, auth: auth || 'offline', hideErrors: true };
       if (version) opts.version = version;
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
@@ -118,4 +118,36 @@ class Referee {
   }
 }
 
-module.exports = { Referee };
+/**
+ * Stand-in used on external servers (singleplayer LAN world / multiplayer): there is no op'd referee,
+ * so no arenas, kits or teleports. `say` is routed to a sink (the DriftAI chat) when one is set.
+ */
+class NullReferee {
+  constructor() {
+    this.bot = null;
+    this.chatHandler = null;
+    this.sink = null;
+  }
+
+  async connect() {}
+
+  onChat(handler) {
+    this.chatHandler = handler;
+  }
+
+  run() {}
+
+  say(text) {
+    if (this.sink) this.sink(`[AI] ${text}`.slice(0, 250));
+  }
+
+  idle() {
+    return Promise.resolve();
+  }
+
+  async setupWorld() {}
+
+  async buildArena() {}
+}
+
+module.exports = { Referee, NullReferee };

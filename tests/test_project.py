@@ -28,8 +28,8 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("n_envs", self.s["training"])
         self.assertNotIn("count", self.s["arenas"])
         self.assertEqual(self.s["arenas"]["spacing"], 500)
-        self.assertEqual(self.s["server"]["host"], "192.168.100.236")
-        self.assertEqual(self.s["server"]["port"], 25575)
+        self.assertEqual(self.s["server"]["host"], "127.0.0.1")  # 100% local training
+        self.assertEqual(self.s["server"]["port"], 25565)
         self.assertEqual(self.s["bridge"]["port"], 8765)
         self.assertEqual(self.s["server"]["play_name"], "DriftAI")
 

@@ -10,12 +10,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Mode C: one DriftAI bot joins the real world and fights the nearest human player. */
 class PlaySession {
   /** `isBotName(username)` lets the session ignore the referee and arena bots. */
-  constructor(cfg, referee, isBotName) {
+  constructor(cfg, referee, isBotName, opts = {}) {
     this.cfg = cfg;
     this.referee = referee;
     this.isBotName = isBotName;
     this.agent = new Agent(cfg.server.play_name, cfg);
     this.dtTicks = cfg.episode.step_ms / 50;
+    this.external = !!opts.external;
+    this.onChat = opts.onChat || null;
+    this.lastScan = 0;
     this.active = false;
   }
 
@@ -23,10 +26,27 @@ class PlaySession {
     if (this.active) return;
     const name = this.agent.username;
     await this.agent.connect();
-    this.referee.run(`gamemode survival ${name}`);
-    kitCommands(name).forEach((c) => this.referee.run(c));
-    await this.referee.idle();
-    await sleep(400);
+    if (this.external) {
+      // Real server: play with whatever is in the hotbar; DriftAI listens to chat for !bot skill/stop/status.
+      await sleep(1500);
+      this.agent.scanHotbar();
+      const bot = this.agent.bot;
+      this.referee.sink = (text) => {
+        try {
+          bot.chat(text);
+        } catch (_) {
+          /* not connected */
+        }
+      };
+      bot.on('chat', (user, msg) => {
+        if (user !== bot.username && this.onChat) this.onChat(user, msg);
+      });
+    } else {
+      this.referee.run(`gamemode survival ${name}`);
+      kitCommands(name).forEach((c) => this.referee.run(c));
+      await this.referee.idle();
+      await sleep(400);
+    }
     this.agent.resetEpisode();
     this.agent.prepare();
     this.active = true;
@@ -35,6 +55,7 @@ class PlaySession {
 
   async stop() {
     this.active = false;
+    this.referee.sink = null;
     this.agent.disconnect();
   }
 
@@ -72,6 +93,10 @@ class PlaySession {
   collect() {
     const dim = this.cfg.env.obs_dim;
     const target = this.findTarget();
+    if (this.external && Date.now() - this.lastScan > 2000) {
+      this.lastScan = Date.now();
+      this.agent.scanHotbar();
+    }
     this.agent.drain();
     const o = target && this.agent.alive ? this.agent.observe(target, this.dtTicks, target.username) : null;
     return {

@@ -2,7 +2,7 @@
 
 const { Arena } = require('./arena');
 const { PlaySession } = require('./play');
-const { Referee } = require('./referee');
+const { Referee, NullReferee } = require('./referee');
 const { ViewerManager } = require('./viewer');
 const { Hud } = require('./hud');
 const { VARIANTS } = require('./mannequin');
@@ -21,7 +21,8 @@ const HELP =
 class Manager {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
-    this.referee = new Referee(cfg);
+    this.external = !!opts.external; // LAN / multiplayer server: no referee, play mode only
+    this.referee = this.external ? new NullReferee() : new Referee(cfg);
     this.hud = new Hud(cfg, this);
     this.viewer = new ViewerManager(cfg, this.hud);
     this.arenas = [];
@@ -77,7 +78,14 @@ class Manager {
 
   /** `hello` from the Python trainer: arena count + mode in one go. */
   configure({ mode, variant, n_arenas: n }) {
-    return this.setMode(mode, variant, 'python', n);
+    const p = this.setMode(mode, variant, 'python', n);
+    if (!this.external) return p;
+    // Nothing to retry against a server we do not control: report the join error and exit.
+    return p.catch((err) => {
+      log.error(`could not join the server: ${err.message}`);
+      setTimeout(() => process.exit(2), 300);
+      throw err;
+    });
   }
 
   setMode(mode, variant, source = 'python', n = undefined) {
@@ -115,7 +123,12 @@ class Manager {
         break;
       case 'play':
         await this.shutdownArenas();
-        if (!this.play) this.play = new PlaySession(this.cfg, this.referee, (u) => this.isBotName(u));
+        if (!this.play) {
+          this.play = new PlaySession(this.cfg, this.referee, (u) => this.isBotName(u), {
+            external: this.external,
+            onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
+          });
+        }
         await this.play.start();
         if (!this.viewer.bot) this.hud.standalone();
         break;

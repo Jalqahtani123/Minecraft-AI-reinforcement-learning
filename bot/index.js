@@ -2,6 +2,7 @@
 
 // Entry point:
 //   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play] [--variant stand|strafe|jump]
+//   node bot/index.js --mode play --external --host <host> --port <port> [--microsoft]   (LAN / multiplayer, DriftAI only)
 
 const { load } = require('./config');
 const { Manager, MODES } = require('./manager');
@@ -13,14 +14,24 @@ function arg(name, fallback) {
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
+const flag = (name) => process.argv.includes(`--${name}`);
+
 async function main() {
   const cfg = load();
+  const external = flag('external');
+  if (external) {
+    if (arg('mode', 'idle') !== 'play') throw new Error('--external only supports --mode play');
+    cfg.server.host = arg('host', cfg.server.host);
+    cfg.server.port = Number(arg('port', cfg.server.port));
+    if (!Number.isInteger(cfg.server.port) || cfg.server.port < 1 || cfg.server.port > 65535) throw new Error('invalid --port');
+    if (flag('microsoft')) cfg.server.auth = 'microsoft';
+  }
   const mode = arg('mode', 'idle');
   const variant = arg('variant', 'stand');
   if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
 
   const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
-  const manager = new Manager(cfg, { arenas });
+  const manager = new Manager(cfg, { arenas, external });
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);
   bridge.start();
@@ -28,6 +39,7 @@ async function main() {
 
   const shutdown = async () => {
     log.info('shutting down...');
+    setTimeout(() => process.exit(0), 5000).unref(); // never hang a launcher on a stuck connection
     bridge.close();
     await manager.shutdown();
     process.exit(0);
@@ -36,7 +48,7 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   if (mode !== 'idle') await manager.setMode(mode, variant, 'startup');
-  log.info(`ready (${manager.count} arenas). In-game: ${'!bot mannequin | train | play | skill | stop | watch | arenas'}`);
+  log.info(`ready (${mode === 'play' ? 'play mode, no arenas' : `${manager.count} arenas`}). In-game: ${'!bot mannequin | train | play | skill | stop | watch | arenas'}`);
 }
 
 process.on('unhandledRejection', (err) => log.error('unhandled rejection:', err && err.message));

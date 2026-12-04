@@ -1,6 +1,9 @@
 @echo off
-rem Auto-curriculum training on any number of parallel arenas.
-rem Usage: train.bat [--arenas N] [other rl.train flags, e.g. --stage scripted_pvp_bot]
+rem Auto-curriculum training on any number of parallel arenas, 100% on this laptop.
+rem Starts local_server\paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui) in the background,
+rem waits for 127.0.0.1:25565, runs the bot server + trainer on the Intel Arc GPU (xpu) and stops the
+rem local server cleanly when training exits.
+rem Usage: train.bat [--arenas N] [--no-server] [other rl.train flags, e.g. --stage scripted_pvp_bot]
 rem Watch the single spectator window at http://localhost:3000
 setlocal enabledelayedexpansion
 cd /d "%~dp0.."
@@ -11,11 +14,17 @@ if not exist ".venv\Scripts\python.exe" (
 
 set ARENAS=
 set EXTRA=
+set LAUNCH=--local-server
 :parse
 if "%~1"=="" goto parsed
 if /I "%~1"=="--arenas" (
     set ARENAS=%~2
     shift
+    shift
+    goto parse
+)
+if /I "%~1"=="--no-server" (
+    set LAUNCH=
     shift
     goto parse
 )
@@ -34,6 +43,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
-start "MC RL Bot Server" cmd /k node bot\index.js --arenas !ARENAS! --mode mannequin
-".venv\Scripts\python.exe" -m rl.train --arenas !ARENAS! !EXTRA!
-endlocal
+if not "!LAUNCH!"=="" if not exist "local_server\paper.jar" (
+    echo local_server\paper.jar is missing. Run scripts\setup.bat first.
+    exit /b 1
+)
+
+node scripts\launcher.js !LAUNCH! --bot "--arenas !ARENAS! --mode mannequin" --bot-log logs\bot.log -- "%CD%\.venv\Scripts\python.exe" -m rl.train --arenas !ARENAS! !EXTRA!
+set CODE=%ERRORLEVEL%
+endlocal & exit /b %CODE%

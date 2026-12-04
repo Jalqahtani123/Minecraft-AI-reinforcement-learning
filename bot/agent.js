@@ -34,6 +34,7 @@ class Agent extends EventEmitter {
     this.alive = false;
     this.wantConnected = false;
     this.reconnecting = false;
+    this.slots = { ...HOTBAR }; // item -> hotbar slot (rescanned on external servers)
     registry.set(username, this);
     this.resetEpisode();
   }
@@ -72,7 +73,7 @@ class Agent extends EventEmitter {
       if (!this.bot || !this.bot.entity) return;
       if (this.blocking) this.bot.deactivateItem();
       this.blocking = false;
-      this.bot.setQuickBarSlot(HOTBAR.sword);
+      this._equip('sword');
     } catch (_) {
       /* inventory not synced yet */
     }
@@ -80,10 +81,14 @@ class Agent extends EventEmitter {
 
   connect() {
     this.wantConnected = true;
-    const { host, port, version } = this.cfg.server;
+    const { host, port, version, auth } = this.cfg.server;
     return new Promise((resolve, reject) => {
-      const opts = { host, port, username: this.username, auth: 'offline', hideErrors: true };
+      const opts = { host, port, username: this.username, auth: auth || 'offline', hideErrors: true };
       if (version) opts.version = version;
+      if (opts.auth === 'microsoft') {
+        opts.onMsaCode = (r) =>
+          console.log(`\nMicrosoft login: open ${r.verification_uri} and enter code ${r.user_code}\n`);
+      }
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
       const timer = setTimeout(
@@ -215,9 +220,34 @@ class Agent extends EventEmitter {
   }
 
   // ---- kit actions ------------------------------------------------------------------
+  /** Select the hotbar slot holding `name`; false when the kit item is not in the hotbar. */
+  _equip(name) {
+    const slot = this.slots[name];
+    if (slot === null || slot === undefined) return false;
+    if (this.bot.quickBarSlot !== slot) this.bot.setQuickBarSlot(slot);
+    return true;
+  }
+
+  /** External servers (LAN / multiplayer): find kit items in the hotbar instead of using the fixed layout. */
+  scanHotbar() {
+    const found = { sword: null, axe: null, mace: null, charge: null, apple: null };
+    const kinds = [
+      ['sword', /_sword$/], ['axe', /_axe$/], ['mace', /^mace$/],
+      ['charge', /^wind_charge$/], ['apple', /^(enchanted_)?golden_apple$/],
+    ];
+    for (let i = 0; i < 9; i++) {
+      const it = this.bot.inventory.slots[36 + i];
+      if (!it) continue;
+      for (const [key, re] of kinds) {
+        if (found[key] === null && re.test(it.name)) found[key] = i;
+      }
+    }
+    this.slots = found;
+    return found;
+  }
+
   _selectWeapon(name) {
-    this.weapon = name;
-    this.bot.setQuickBarSlot(HOTBAR[name]);
+    if (this._equip(name)) this.weapon = name;
   }
 
   _setBlock(want) {
@@ -244,17 +274,16 @@ class Agent extends EventEmitter {
     }
     const now = Date.now();
     if (code === 4) {
-      if (now < this.chargeReadyAt || this.countItem('wind_charge') < 1) return false;
-      this.bot.setQuickBarSlot(HOTBAR.charge);
+      if (now < this.chargeReadyAt || this.countItem('wind_charge') < 1 || !this._equip('charge')) return false;
       this.forcedPitch = -1.5; // look straight down: the burst launches us upward
       this.bot.activateItem();
       this.chargeReadyAt = now + this.cfg.combat.wind_charge_cooldown_ms;
       return true;
     }
     if (code === 5) {
-      if (this.eating || this.countItem('golden_apple') < 1) return false;
+      if (this.eating || this.countItem('golden_apple') < 1 || this.slots.apple == null) return false;
       this._setBlock(false);
-      this.bot.setQuickBarSlot(HOTBAR.apple);
+      this._equip('apple');
       this.bot.activateItem();
       this.eating = true;
       this.eatingUntil = now + this.cfg.combat.eat_ms;
@@ -288,9 +317,7 @@ class Agent extends EventEmitter {
         if (d.item) consumable = this._useItem(d.item);
         this._setBlock(!!d.block);
       }
-      if (!consumable && !this.eating && bot.quickBarSlot !== HOTBAR[this.weapon]) {
-        bot.setQuickBarSlot(HOTBAR[this.weapon]); // back to the weapon after a throw / apple
-      }
+      if (!consumable && !this.eating) this._equip(this.weapon); // back to the weapon after a throw / apple
 
       bot.setControlState('forward', !!d.forward);
       bot.setControlState('back', !!d.back);
@@ -378,7 +405,7 @@ class Agent extends EventEmitter {
         selfShieldCd: this.shieldCd(),
         tgtBlock: this.targetBlocking(target),
         tgtShieldCd: this.targetShieldCd(target),
-        weaponSlot: HOTBAR[this.weapon],
+        weaponSlot: this.slots[this.weapon] || 0,
         chargeReady: Date.now() >= this.chargeReadyAt && this.countItem('wind_charge') > 0,
         hasApple: this.countItem('golden_apple') > 0,
         fall: this.fallDist,
