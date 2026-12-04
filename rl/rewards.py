@@ -32,6 +32,7 @@ DEFAULTS = {
     "damage_taken": -0.8,
     "ring_out_penalty": -5.0,
     "missed_swing": -0.1,
+    "early_swing_penalty": -0.3,
     "optimal_spacing_per_tick": 0.02,
     "facing_away_per_tick": -0.02,
     "spacing_min": 2.5,
@@ -60,6 +61,7 @@ EVENT_REWARD = {
     "death": "death_loss",
     "ring_out": "ring_out_penalty",
     "miss": "missed_swing",
+    "early_swing": "early_swing_penalty",
 }
 
 

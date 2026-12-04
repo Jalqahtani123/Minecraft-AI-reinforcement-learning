@@ -12,6 +12,7 @@ import time
 
 from rl.bridge import Bridge, BridgeError
 from rl.config import bridge_url
+from rl.device import device_label
 from rl.terminal import Terminal
 
 TRAIN_MODES = ("train", "mannequin")
@@ -19,7 +20,7 @@ PLAY_MODES = ("play", "screen")
 
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
-    print("Idle. Pick TRAIN MY BOT / FIGHT THE BOT / CONTROL MY SCREEN on the dashboard "
+    print("Idle. Pick 1. Start Learning Cycle / 2. Fight Bot / 3. Control My Screen on the dashboard "
           "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
         cmds, events = terminal.poll(bridge)
@@ -41,6 +42,7 @@ def run(initial: dict, settings: dict, device: str, train_fn=None, play_fn=None,
         while mode["mode"] != "quit" and not (terminal.stop_requested.is_set() and mode["mode"] == "idle"):
             try:
                 bridge.connect()
+                bridge.notify({"type": "hud", "gpu": device_label(device)})  # dashboard GPU badge
                 while mode["mode"] != "quit":
                     m = mode["mode"]
                     if m in TRAIN_MODES and train_fn:

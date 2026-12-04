@@ -3,9 +3,14 @@
 
 const RULES = [
   {
+    test: /microsoft login: open/i,
+    title: 'Sign the bot in with Microsoft',
+    help: 'Open the link shown above in a browser, type the code, and sign in with the Minecraft account the bot should use. You only do this once: the login is remembered on this PC.',
+  },
+  {
     test: /online.?mode|invalid session|not authenticated|failed to verify username|premium|authenticat|microsoft (account|login)|session ?server/i,
     title: 'This server needs real Microsoft accounts',
-    help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. On your own server set online-mode=false in server.properties (the bundled local server already does), open a Singleplayer world to LAN instead, or log the bots in with play.bat --server HOST:PORT --microsoft.',
+    help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. Vanilla Open-to-LAN worlds check accounts too. Tick "Microsoft login" in the Fight Bot card (1 bot per Minecraft account), set online-mode=false on a server you own, or use the bundled local server (offline, no account needed).',
   },
   {
     test: /server is full|full server|too many players|max.?players/i,
@@ -65,7 +70,7 @@ const RULES = [
   {
     test: /windows only/i,
     title: 'Screen control needs Windows',
-    help: 'CONTROL MY SCREEN sends real keyboard and mouse input and only works on a Windows PC. Use FIGHT THE BOT instead.',
+    help: 'Control My Screen sends real keyboard and mouse input and only works on a Windows PC. Use Fight Bot instead.',
   },
   {
     test: /only be started from this pc|moves the mouse and keyboard/i,
@@ -90,7 +95,7 @@ const RULES = [
   {
     test: /no trained model/i,
     title: 'No trained brain yet',
-    help: 'Click TRAIN MY BOT first (models/starter_pro.zip is normally included; it may have been deleted).',
+    help: 'Click Start Learning Cycle first (models/starter_pro.zip is normally included; it may have been deleted).',
   },
   {
     test: /could not reach the minecraft server/i,

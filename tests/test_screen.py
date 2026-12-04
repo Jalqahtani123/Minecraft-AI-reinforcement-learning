@@ -1,4 +1,4 @@
-"""CONTROL MY SCREEN (rl/screen.py) with a fake keyboard/mouse, the starter brain (rl/starter.py) and
+"""Control My Screen (rl/screen_control.py) with a fake keyboard/mouse, the starter brain (rl/starter.py) and
 the screen-mode inference loop against a fake Node bridge. No Minecraft, no real input, CPU only."""
 import contextlib
 import copy
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from rl.config import ROOT, load_settings
-from rl.screen import OBS_INDEX, SCAN, ScreenController, ScreenError, counts_per_degree, make_screen_controller
+from rl.screen_control import OBS_INDEX, SCAN, ScreenController, ScreenError, counts_per_degree, make_screen_controller
 
 try:
     import gymnasium as gym
@@ -97,6 +97,8 @@ class ScreenControllerTests(unittest.TestCase):
         self.assertEqual(self.c.status(), "in control")
         self.c.apply(action(fwd=2, sprint=1, side=1))
         self.assertEqual(self.inp.held(), {SCAN["back"], SCAN["left"]}, "no sprint while walking backwards")
+        self.assertEqual(self.c.keys(), {"w": False, "a": True, "s": True, "d": False, "sprint": False, "jump": False,
+                                         "lmb": False, "rmb": False}, "dashboard keystroke indicators")
 
     def test_mouse_direction_and_smoothing(self):
         self.clock.t += 6
@@ -265,6 +267,9 @@ class StarterAndScreenFlowTests(unittest.TestCase):
             self.assertIn({"type": "notice", "level": "info",
                            "text": "Screen control stopped with F8 - all keys and mouse buttons were released."}, node.sent)
             self.assertTrue(any(m["type"] == "hud" and m.get("stage") == "screen" for m in node.sent))
+            self.assertTrue(any(m["type"] == "hud" and m.get("gpu") == "CPU" for m in node.sent), "GPU badge")
+            self.assertTrue(any(m["type"] == "hud" and set(m.get("keys", {})) == {"w", "a", "s", "d", "sprint", "jump", "lmb", "rmb"}
+                                for m in node.sent), "live keystrokes")
             self.assertIn("F8", out.getvalue())
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["starter_pro.zip"], "screen mode writes nothing")
 

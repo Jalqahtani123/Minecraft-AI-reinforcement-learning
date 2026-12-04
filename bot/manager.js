@@ -211,7 +211,7 @@ class Manager {
             bots: this.playBots,
             kit: this.kit,
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
-            onProblem: (text) => this.report(text),
+            onProblem: (text, level) => this.report(text, level),
           });
           this.play.targetKey = key;
         }
@@ -232,7 +232,7 @@ class Manager {
           player: this.screenPlayer,
           external: this.external || away,
           observerName: (this.cfg.screen && this.cfg.screen.observer_name) || 'DriftEyes',
-          onProblem: (text) => this.report(text),
+          onProblem: (text, level) => this.report(text, level),
         });
         this.screen.targetKey = this._targetKey();
         try {

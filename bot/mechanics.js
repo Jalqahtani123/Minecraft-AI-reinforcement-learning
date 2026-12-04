@@ -107,4 +107,17 @@ class Mechanics {
   }
 }
 
-module.exports = { Mechanics, MECHANICS_DEFAULTS: DEFAULTS };
+/**
+ * Vanilla critical hit: falling (vy below crit_fall_vy, default -0.08 blocks/tick), off the ground,
+ * with some fall distance. Vanilla also needs sprint off at the moment of the hit (agent.js handles it).
+ */
+function isCrit(state, critFallVy = -0.08) {
+  return !state.onGround && state.vy < critFallVy && state.fallDist > 0;
+}
+
+/** 1.9+ cooldown discipline: a swing before the weapon is >= min_attack_cooldown (0.88) charged is spam. */
+function isEarlySwing(cooldownProgress, minCooldown = 0.88) {
+  return cooldownProgress < minCooldown;
+}
+
+module.exports = { Mechanics, MECHANICS_DEFAULTS: DEFAULTS, isCrit, isEarlySwing };

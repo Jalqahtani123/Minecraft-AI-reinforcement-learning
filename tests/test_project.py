@@ -244,10 +244,55 @@ class BeginnerLayerTests(unittest.TestCase):
         self.assertIn("run_training", hub)
         self.assertIn("run_inference", hub)
         self.assertIn('"screen"', read("rl/runner.py"))
-        screen = read("rl/screen.py")
+        screen = read("rl/screen_control.py")
         self.assertIn("VK_F8 = 0x77", screen)
         self.assertIn("SendInput", screen)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublicReleaseTests(unittest.TestCase):
+    """The repository is ready to publish: license, disclaimer, README sections, no Mace, xpu + disk cap kept."""
+
+    def test_license(self):
+        lic = read("LICENSE")
+        self.assertTrue(lic.startswith("MIT License"))
+        self.assertIn("Copyright (c) 2026 Jassem (DRIFTPVP)", lic)
+        for text in ("not affiliated", "Mojang Studios", "Microsoft Corporation", "anti-cheat",
+                     "zero responsibility", "account bans", "server suspensions", "IP", "100%"):
+            self.assertIn(text, lic)
+        self.assertEqual(json.loads(read("package.json"))["license"], "MIT")
+
+    def test_readme_sections(self):
+        readme = read("README.md")
+        for heading in ("## 1. Quick Start and setup", "## 2. The learning cycle and the dashboard",
+                        "## 3. Playing in Singleplayer / Survival (Open to LAN)", "## 4. Playing on a multiplayer server",
+                        "## 5. How to edit the code", "## 6. License, non-affiliation and disclaimer"):
+            self.assertIn(heading, readme)
+        for text in ("3.10 – 3.14", "Node.js", "Java 21", "START.bat", "Open to LAN", "127.0.0.1:55916", "/team add TeamA",
+                     "/team add TeamB", "Grim", "Vulcan", "AntiBot", "config/rewards.json", "config/settings.json",
+                     "bot/agent.js", "rl/env.py", "Jassem", "DRIFTPVP"):
+            self.assertIn(text, readme)
+        stages = json.loads(read("config/settings.json"))["curriculum"]["stages"]
+        self.assertEqual(len(stages), 6)
+        for st in stages:
+            self.assertIn(f"`{st}`", readme)
+
+    def test_no_mace_anywhere(self):
+        files = [p for d in ("bot", "rl", "config") for p in (ROOT / d).rglob("*") if p.suffix in (".js", ".py", ".json")]
+        files += [ROOT / "viewer" / f for f in ("index.html", "app.js", "errors.js")]
+        for f in files:
+            for line in f.read_text(encoding="utf-8").lower().splitlines():
+                if "mace" in line:
+                    self.assertRegex(line, r"no mace|mace.*(not|never)|/mace/", f"{f.name}: {line.strip()}")
+
+    def test_xpu_float32_and_disk_cap_kept(self):
+        s = json.loads(read("config/settings.json"))
+        self.assertEqual((s["storage"]["max_checkpoints"], s["storage"]["max_total_mb"]), (2, 10))
+        self.assertEqual(s["opponent_pool"]["size"], 2)
+        self.assertIn("torch.set_default_dtype(torch.float32)", read("rl/train.py"))
+        self.assertIn('"xpu"', read("rl/device.py"))
+        self.assertEqual((s["combat"]["min_attack_cooldown"], s["combat"]["crit_fall_vy"]), (0.88, -0.08))
+        self.assertEqual((s["reaction_delay_ticks"], s["humanize_aim"]), (1, True))

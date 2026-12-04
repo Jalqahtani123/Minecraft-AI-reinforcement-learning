@@ -124,13 +124,18 @@ async function main() {
   assert.deepStrictEqual(parseServer('play.example.net'), { host: 'play.example.net', port: 25565 });
   assert.deepStrictEqual(parseServer(' 192.168.1.20:55916 '), { host: '192.168.1.20', port: 55916 });
   for (const bad of ['host:0', 'host:70000', 'host:abc', 'a b', 'x;rm', '[::1]:25565']) assert.throws(() => parseServer(bad), bad);
-  assert.deepStrictEqual(buildStartRequest({ mode: 'train', arenas: 4 }), { type: 'mode', mode: 'train', stage: 'parallel_selfplay', source: 'dashboard', arenas: 4 });
+  assert.deepStrictEqual(buildStartRequest({ mode: 'train', arenas: 4 }), { type: 'mode', mode: 'train', source: 'dashboard', arenas: 4 });
   assert.strictEqual(buildStartRequest({ mode: 'fight', team: '10v10', kit: 'utility' }).bots, 10);
   assert.throws(() => buildStartRequest({ mode: 'fight', team: 11 }), /1-10|team/i);
   assert.throws(() => buildStartRequest({ mode: 'fight', kit: 'mace' }), /kit/);
   assert.throws(() => buildStartRequest({ mode: 'screen', player: 'a' }), /player name/);
   assert.throws(() => buildStartRequest({ mode: 'screen', player: 'Steve; op me' }), /player name/);
   assert.throws(() => buildStartRequest({ mode: 'dance' }), /train, fight or screen/);
+  const msa = buildStartRequest({ mode: 'fight', server: '127.0.0.1:51234', team: 1, kit: 'sword', microsoft: true });
+  assert.strictEqual(msa.microsoft, true);
+  assert.strictEqual(msa.port, 51234);
+  assert.strictEqual(buildStartRequest({ mode: 'fight', team: 1 }).microsoft, undefined, 'offline unless ticked');
+  assert.throws(() => buildStartRequest({ mode: 'fight', team: 2, microsoft: true }), /1 bot/);
 
   // ---- Plain-English Error Translator --------------------------------------------------------------
   const { translateError } = await import(pathToFileURL(path.join(__dirname, '..', 'viewer', 'errors.js')).href);

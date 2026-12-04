@@ -27,10 +27,12 @@
   <!-- top HUD -->
   <header id="hud">
     <div class="brand">DRIFT<span>AI</span></div>
-    <div class="stat"><label>Elo</label><b id="elo">--</b></div>
-    <div class="stat"><label>Stage</label><b id="stage">--</b></div>
+    <!-- big status badges -->
+    <div class="badge gpu" title="Where the neural network runs"><label>GPU</label><b id="gpu">--</b></div>
+    <div class="badge" title="Learning-cycle stage (1-6)"><label>Stage</label><b id="stage">--</b></div>
+    <div class="badge" title="Skill rating: higher = stronger"><label>Elo</label><b id="elo">--</b></div>
+    <div class="badge" title="Training speed: game steps learned per second"><label>Steps/sec</label><b id="sps">--</b></div>
     <div class="stat"><label>Win</label><b id="win">--</b></div>
-    <div class="stat"><label>Steps/s</label><b id="sps">--</b></div>
     <div class="stat"><label>Mode</label><b id="mode">--</b></div>
     <div class="stat"><label>Team</label><b id="team">--</b></div>
     <div class="stat"><label>Kit</label><b id="kit">--</b></div>
@@ -68,20 +70,20 @@
     <div class="cards">
       <button class="card" id="card-train" data-card="train" data-control>
         <span class="icon">&#9881;</span>
-        <b>TRAIN MY BOT</b>
-        <span>One click: bots fight each other in parallel arenas and DriftAI learns. Progress saves automatically.</span>
-        <span class="go">Start training</span>
+        <b>1. Start Learning Cycle</b>
+        <span>One click: DriftAI climbs 6 stages, from aiming at a dummy to 1v1 and team self-play, in parallel arenas. Progress saves automatically.</span>
+        <span class="go">Start learning</span>
       </button>
       <button class="card" id="card-fight" data-card="fight" data-control>
         <span class="icon">&#9876;</span>
-        <b>FIGHT THE BOT</b>
-        <span>DriftAI joins a Minecraft server and fights you and your friends.</span>
+        <b>2. Fight Bot (1v1 / Team Battle)</b>
+        <span>DriftAI joins a Minecraft server or your Open-to-LAN world and fights you and your friends, 1v1 up to 10v10.</span>
         <span class="go">Set up a fight</span>
       </button>
       <button class="card" id="card-screen" data-card="screen" data-thispc>
         <span class="icon">&#128433;</span>
-        <b>CONTROL MY SCREEN</b>
-        <span>DriftAI plays through your own Minecraft window with your keyboard and mouse.</span>
+        <b>3. Control My Screen [F8 Stop]</b>
+        <span>DriftAI plays through your own Minecraft window with your keyboard and mouse. F8 stops it instantly.</span>
         <span class="go">Show me how</span>
       </button>
     </div>
@@ -103,9 +105,12 @@
           <option value="utility">Full Utility</option>
         </select>
       </label>
+      <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and
+        online-mode servers; 1 bot per Minecraft account)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
-      <p class="hint">127.0.0.1:25565 is the local server START.bat runs. Join it from Minecraft 1.21.11: Multiplayer &rarr;
-        Direct Connection &rarr; <b>127.0.0.1</b>. For a Singleplayer world use Open to LAN and type 127.0.0.1:&lt;port from chat&gt;.</p>
+      <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). Join it from Minecraft 1.21.11:
+        Multiplayer &rarr; Direct Connection &rarr; <b>127.0.0.1</b>. For a Singleplayer world: Esc &rarr; Open to LAN &rarr;
+        type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
     </form>
 
     <form id="screen-form" class="panel" hidden autocomplete="off">
@@ -137,6 +142,15 @@
 
   <nav id="arenas" aria-label="Arena selector"></nav>
 
+  <!-- live virtual keystrokes of the followed fighter (or of your own keyboard in screen control) -->
+  <div id="keys" aria-label="Live keystrokes">
+    <div class="row"><kbd data-key="w">W</kbd></div>
+    <div class="row"><kbd data-key="a">A</kbd><kbd data-key="s">S</kbd><kbd data-key="d">D</kbd></div>
+    <div class="row"><kbd data-key="sprint" class="wide">SPRINT</kbd><kbd data-key="jump" class="wide">JUMP</kbd></div>
+    <div class="row"><kbd data-key="lmb" class="wide">LMB</kbd><kbd data-key="rmb" class="wide">RMB</kbd></div>
+    <small id="keys-who">--</small>
+  </div>
+
   <section id="teams">
     <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
     <div class="team b"><h4>TEAM B</h4><div id="team-b"></div></div>
@@ -161,9 +175,9 @@
     </div>
   </div>
 
-  <!-- Rewards & Controls drawer -->
+  <!-- Brain & Rewards drawer -->
   <aside id="drawer" class="closed" data-control>
-    <button id="drawer-toggle" aria-expanded="false">Rewards &amp; Controls</button>
+    <button id="drawer-toggle" aria-expanded="false">Brain &amp; Rewards</button>
     <div class="drawer-body">
       <h3>Controls</h3>
       <div class="buttons">
@@ -186,7 +200,10 @@
       </div>
       <div id="cmd-status" class="status"></div>
 
-      <h3>Live Reward Editor <small>saved to config/rewards.json, used from the next rollout</small></h3>
+      <h3>What the brain is rewarded for <small>saved to config/rewards.json, used from the next rollout</small></h3>
+      <h5>One-click presets</h5>
+      <div class="buttons" id="presets"></div>
+      <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Bigger = stronger.</p>
       <form id="rewards" autocomplete="off"></form>
       <div class="buttons">
         <button type="button" id="rewards-reset">Reset to defaults</button>

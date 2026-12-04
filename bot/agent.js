@@ -6,7 +6,7 @@ const { Vec3 } = require('vec3');
 const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
-const { Mechanics } = require('./mechanics');
+const { Mechanics, isCrit, isEarlySwing } = require('./mechanics');
 const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
@@ -22,6 +22,7 @@ const blankPending = () => ({
   weapon: null,
   targetBlocking: false,
   mech: { w_tap_combo: false, sprint_crit: false, hit_select: false },
+  early_swing: false, // swung before the 0.88 attack-cooldown mark (1.9+ discipline)
   jump_reset: false,
   strafe_switch: false,
   shield_disable: false,
@@ -140,12 +141,17 @@ class Agent extends EventEmitter {
       const opts = { host, port, username: this.username, auth: auth || 'offline', hideErrors: true };
       if (version) opts.version = version;
       if (opts.auth === 'microsoft') {
-        opts.onMsaCode = (r) =>
-          console.log(`\nMicrosoft login: open ${r.verification_uri} and enter code ${r.user_code}\n`);
+        opts.onMsaCode = (r) => {
+          const text = `Microsoft login: open ${r.verification_uri} and enter code ${r.user_code}`;
+          console.log(`\n${text}\n`);
+          this.emit('problem', text, 'info'); // shown in the dashboard banner
+        };
       }
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
-      const timer = setTimeout(() => reject(new Error(`${this.username}: join timed out`)), 45000);
+      // A first Microsoft sign-in waits for the user to type the code in a browser: give it 5 minutes.
+      const joinMs = opts.auth === 'microsoft' ? 300000 : 45000;
+      const timer = setTimeout(() => reject(new Error(`${this.username}: join timed out`)), joinMs);
 
       bot.once('spawn', () => {
         clearTimeout(timer);
@@ -562,6 +568,7 @@ class Agent extends EventEmitter {
     const me = this.entity();
     const c = this.cfg.combat;
     if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
+    if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? 0.88)) this.pending.early_swing = true;
     const blocked = target ? this.targetBlocking(target) : false;
     if (blocked && c.auto_axe && this.weapon !== 'axe' && this.has('axe')) {
       this._select('axe'); // shield stun: axe for this hit, sword again next tick
@@ -574,7 +581,7 @@ class Agent extends EventEmitter {
     this.lastRayHit = hit !== null;
     if (hit !== null) {
       const vy = me.velocity ? me.velocity.y : 0;
-      const crit = !me.onGround && vy < -0.05 && this.fallDist > 0;
+      const crit = isCrit({ onGround: me.onGround, vy, fallDist: this.fallDist }, c.crit_fall_vy ?? -0.08);
       const sprinting = this.bot.getControlState('sprint');
       if (crit && sprinting) this.bot.setControlState('sprint', false); // vanilla crits need sprint off
       const held = this.heldKind() === 'axe' ? 'axe' : 'sword';
@@ -747,6 +754,17 @@ class Agent extends EventEmitter {
       cooldown: this.cooldownProgress(),
       rayHit: this.lastRayHit,
       eliminated: this.eliminated,
+      keys: this.keyState(now),
+    };
+  }
+
+  /** Virtual keystrokes for the dashboard: W A S D SPRINT JUMP LMB RMB. */
+  keyState(now = Date.now()) {
+    const c = (this.bot && this.bot.controlState) || {};
+    return {
+      w: !!c.forward, a: !!c.left, s: !!c.back, d: !!c.right, sprint: !!c.sprint, jump: !!c.jump,
+      lmb: now - this.lastAttackAt < 150,
+      rmb: !!(this.blocking || this.eating || this.drawing),
     };
   }
 

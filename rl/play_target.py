@@ -94,9 +94,10 @@ def parse_host_port(text: str, default_port: int = 25565) -> tuple[str, int]:
     return text, default_port
 
 
-def lan_target(port_text: str) -> PlayTarget:
-    """Singleplayer world opened to LAN: always this machine, offline accounts."""
-    return PlayTarget("127.0.0.1", parse_port(port_text), False)
+def lan_target(port_text: str, microsoft: bool = False) -> PlayTarget:
+    """Singleplayer world opened to LAN: always this machine. Vanilla LAN worlds verify accounts (online mode),
+    so the bot needs --microsoft there unless a mod / the bundled offline server is used."""
+    return PlayTarget("127.0.0.1", parse_port(port_text), microsoft)
 
 
 def server_target(address: str, microsoft: bool = False) -> PlayTarget:
@@ -118,9 +119,13 @@ def choose_target(input_fn=input, print_fn=print) -> PlayTarget:
         print_fn("In your world: Esc > Open to LAN > Start LAN World, then read the port from the chat message.")
         while True:
             try:
-                return lan_target(_ask("LAN port (e.g. 55916): ", input_fn))
+                port = parse_port(_ask("LAN port (e.g. 55916): ", input_fn))
+                break
             except TargetError as exc:
                 print_fn(exc)
+        print_fn("Vanilla Open-to-LAN worlds check Minecraft accounts: the bot needs its own Microsoft account (1 bot).")
+        answer = _ask("Log the bot in with a Microsoft account (--microsoft)? [y/N]: ", input_fn).lower()
+        return PlayTarget("127.0.0.1", port, answer in ("y", "yes", "--microsoft"))
     while True:
         try:
             address = _ask("Server host:port (e.g. play.example.com:25565): ", input_fn)

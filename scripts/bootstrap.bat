@@ -19,7 +19,7 @@ if errorlevel 1 (
     exit /b 1
 )
 if not exist ".venv\Scripts\python.exe" (
-    echo Setup finished but .venv was not created. Is Python 3.10-3.12 installed and on PATH?
+    echo Setup finished but .venv was not created. Is Python 3.10-3.14 installed and on PATH?
     pause
     exit /b 1
 )

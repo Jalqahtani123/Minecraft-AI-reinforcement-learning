@@ -29,6 +29,7 @@ const SPEC = {
   damage_taken: [-0.8, -5, 0, 0.05, 'HURT', 'Outcome'],
   ring_out_penalty: [-5.0, -30, 0, 0.5, 'RING OUT', 'Outcome'],
   missed_swing: [-0.1, -2, 0, 0.01, 'MISS', 'Shaping'],
+  early_swing_penalty: [-0.3, -2, 0, 0.01, 'EARLY SWING', 'Melee'],
   optimal_spacing_per_tick: [0.02, 0, 0.2, 0.005, null, 'Shaping'],
   facing_away_per_tick: [-0.02, -0.2, 0, 0.005, null, 'Shaping'],
   spacing_min: [2.5, 0, 6, 0.1, null, 'Shaping'],
@@ -36,9 +37,69 @@ const SPEC = {
   facing_away_angle_deg: [45, 0, 180, 1, null, 'Shaping'],
 };
 
+// Plain-English slider labels for the dashboard's "Brain & Rewards" drawer.
+const LABELS = {
+  hit_landed: 'Landing a melee hit',
+  sprint_crit_bonus: 'Sprint-reset critical hit (falling, vy < -0.08)',
+  w_tap_combo_bonus: 'W-tap / S-tap combo (sprint reset between hits)',
+  jump_reset_bonus: 'Jump-reset when taking a hit (less knockback)',
+  hit_select_bonus: 'Hit-selecting (let them swing and miss, then hit)',
+  strafe_switch_bonus: 'A/D strafe switch near the enemy',
+  shield_disable_bonus: 'Axe hit that disables an enemy shield',
+  shield_block_bonus: 'Blocking a hit with the shield',
+  wind_charge_play_bonus: 'Good wind charge (gap close, escape or launch)',
+  pearl_play_bonus: 'Good ender pearl (chase or disengage)',
+  cobweb_trap_bonus: 'Trapping the enemy in a cobweb',
+  bow_hit_bonus: 'Bow / crossbow hit from range',
+  smart_heal_bonus: 'Healing at the right time (below 12 HP, safe)',
+  wasted_heal_penalty: 'Healing when already healthy (18+ HP)',
+  outnumbered_retreat_bonus: 'Backing off when outnumbered (teams)',
+  kill_win: 'Winning the round',
+  death_loss: 'Dying',
+  damage_taken: 'Taking damage',
+  ring_out_penalty: 'Falling out of the arena',
+  missed_swing: 'Air swing (swinging at nothing)',
+  early_swing_penalty: 'Spam-clicking (swing before 88% attack cooldown)',
+  optimal_spacing_per_tick: 'Staying at the ideal distance (every tick)',
+  facing_away_per_tick: 'Looking away from the enemy (every tick)',
+  spacing_min: 'Ideal distance: closest (blocks)',
+  spacing_max: 'Ideal distance: farthest (blocks)',
+  facing_away_angle_deg: '"Looking away" starts at this angle (degrees)',
+};
+
 const DEFAULT_REWARDS = Object.fromEntries(Object.entries(SPEC).map(([k, s]) => [k, s[0]]));
 const REWARD_META = Object.fromEntries(
-  Object.entries(SPEC).map(([k, [def, min, max, step, flash, group]]) => [k, { default: def, min, max, step, flash, group }])
+  Object.entries(SPEC).map(([k, [def, min, max, step, flash, group]]) => [k, { default: def, min, max, step, flash, group, label: LABELS[k] || k }])
+);
+
+// One-click presets (dashboard "Brain & Rewards" drawer). Each is the defaults plus a few overrides.
+const PRESET_OVERRIDES = {
+  balanced_pro: {
+    label: 'Balanced Pro',
+    about: 'The default mix: clean hits, crits, combos and smart utility, without spam-clicking.',
+    values: {},
+  },
+  aggressive_combo: {
+    label: 'Aggressive Combo',
+    about: 'Pushes forward: bigger rewards for hits, crits and W-tap combos, smaller fear of taking damage.',
+    values: {
+      hit_landed: 1.3, sprint_crit_bonus: 2.0, w_tap_combo_bonus: 1.1, hit_select_bonus: 0.3, wind_charge_play_bonus: 1.0,
+      pearl_play_bonus: 0.7, smart_heal_bonus: 0.6, outnumbered_retreat_bonus: 0.1, kill_win: 12, death_loss: -8,
+      damage_taken: -0.5, missed_swing: -0.05, early_swing_penalty: -0.15, optimal_spacing_per_tick: 0.03,
+    },
+  },
+  smart_tactical: {
+    label: 'Smart Tactical',
+    about: 'Patient and safe: hit-selecting, jump-resets, shields, traps, ranged pressure and well-timed healing.',
+    values: {
+      hit_select_bonus: 0.9, jump_reset_bonus: 0.9, shield_block_bonus: 0.6, shield_disable_bonus: 1.8, cobweb_trap_bonus: 0.9,
+      bow_hit_bonus: 0.9, smart_heal_bonus: 1.5, wasted_heal_penalty: -1.0, outnumbered_retreat_bonus: 0.8, damage_taken: -1.2,
+      ring_out_penalty: -8, missed_swing: -0.2, early_swing_penalty: -0.5,
+    },
+  },
+};
+const REWARD_PRESETS = Object.fromEntries(
+  Object.entries(PRESET_OVERRIDES).map(([id, p]) => [id, { label: p.label, about: p.about, values: { ...DEFAULT_REWARDS, ...p.values } }])
 );
 
 // event key (from arena.js) -> reward key
@@ -62,6 +123,7 @@ const EVENT_REWARD = {
   death: 'death_loss',
   ring_out: 'ring_out_penalty',
   miss: 'missed_swing',
+  early_swing: 'early_swing_penalty',
 };
 
 /** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. */
@@ -108,4 +170,4 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { DEFAULT_REWARDS, REWARD_META, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = { DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };

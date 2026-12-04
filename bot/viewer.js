@@ -22,7 +22,7 @@ const { ROOT } = require('./config');
 const { validateCount, validateTeamSize } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
-const { REWARD_META, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
 const STATIC = path.join(ROOT, 'viewer');
@@ -90,7 +90,8 @@ function parseServer(text) {
 function buildStartRequest(body = {}) {
   const mode = String(body.mode || '').toLowerCase();
   if (mode === 'train') {
-    const req = { type: 'mode', mode: 'train', stage: 'parallel_selfplay', source: 'dashboard' };
+    // No stage: resume the 6-stage learning cycle where the saved brain left off (stage 1 on a fresh install).
+    const req = { type: 'mode', mode: 'train', source: 'dashboard' };
     if (body.arenas !== undefined && body.arenas !== null && body.arenas !== '') req.arenas = validateCount(parseInt(body.arenas, 10));
     return req;
   }
@@ -99,7 +100,13 @@ function buildStartRequest(body = {}) {
     const bots = validateTeamSize(parseInt(String(body.team || 1).split('v')[0], 10));
     const kit = String(body.kit || 'sword').toLowerCase();
     presetName(kit); // throws "kit must be one of: sword, axe, utility"
-    return { type: 'mode', mode: 'play', bots, kit, host, port, source: 'dashboard' };
+    const req = { type: 'mode', mode: 'play', bots, kit, host, port, source: 'dashboard' };
+    if (body.microsoft === true || body.microsoft === 'true' || body.microsoft === 'on') {
+      // Vanilla "Open to LAN" worlds and online-mode servers verify accounts: one Microsoft account = one bot.
+      if (bots !== 1) throw new Error('Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1');
+      req.microsoft = true;
+    }
+    return req;
   }
   if (mode === 'screen') {
     const player = String(body.player || '').trim();
@@ -302,7 +309,7 @@ class Viewer {
       if (p === '/api/state') {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
-      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META });
+      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
       return res.writeHead(404).end();
     }
     if (req.method !== 'POST' || !p.startsWith('/api/')) return res.writeHead(404).end();
@@ -344,7 +351,7 @@ class Viewer {
         }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
-        const label = { train: 'Training with parallel self-play', play: `Sending ${msg.bots} DriftAI bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
+        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} DriftAI bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
         return { message: `${label}...` };
       }
       case '/api/stop':

@@ -1,7 +1,7 @@
 import unittest
 
 from rl.config import load_settings
-from rl.curriculum import STAGE_NODE, Curriculum
+from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
 from rl.skill import SkillController, aim_alpha, clamp_skill, delay_steps
 
@@ -52,9 +52,18 @@ class CurriculumTests(unittest.TestCase):
 
     def test_stage_order_and_nodes(self):
         cur = Curriculum(self.cfg)
-        self.assertEqual(cur.stages, ["standing_dummy", "strafing_dummy", "scripted_pvp_bot", "parallel_selfplay"])
+        self.assertEqual(cur.stages, ["standing_dummy", "strafing_dummy", "jump_dummy", "scripted_pvp_bot",
+                                      "parallel_selfplay", "team_selfplay"])
         self.assertEqual(set(cur.stages), set(STAGE_NODE))
         self.assertEqual(cur.node_mode(), ("mannequin", "stand"))
+        self.assertEqual(cur.node_mode("jump_dummy"), ("mannequin", "jump"))
+        self.assertEqual(cur.node_mode("team_selfplay"), ("selfplay", "stand"))
+
+    def test_team_stage_needs_bigger_teams(self):
+        self.assertEqual(self.cfg["team_stage_size"], 2)
+        self.assertEqual(team_size_for("team_selfplay", 1, self.cfg), 2)
+        self.assertEqual(team_size_for("team_selfplay", 5, self.cfg), 5)
+        self.assertEqual(team_size_for("parallel_selfplay", 1, self.cfg), 1)
 
     def test_promotes_only_above_75_percent_with_enough_episodes(self):
         cur = Curriculum(self.cfg)
@@ -68,7 +77,8 @@ class CurriculumTests(unittest.TestCase):
         seen = [cur.stage]
         while cur.should_promote(0.9, 500):
             seen.append(cur.promote())
-        self.assertEqual(seen[-1], "parallel_selfplay")
+        self.assertEqual(len(seen), 6)
+        self.assertEqual(seen[-1], "team_selfplay")
         self.assertTrue(cur.is_final)
         self.assertFalse(cur.should_promote(1.0, 500))
 

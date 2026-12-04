@@ -1,8 +1,8 @@
 """Mode C: pure real-match play. STRICT INFERENCE ONLY.
 
 1-10 DriftAI bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
-humans. The same loop also runs CONTROL MY SCREEN (mode "screen"): the policy's actions go to the
-real keyboard / mouse of the focused Minecraft window instead of a bot (see rl/screen.py; F8 stops). The trained policy picks actions for all of them in one batched call per tick
+humans. The same loop also runs Control My Screen (mode "screen"): the policy's actions go to the
+real keyboard / mouse of the focused Minecraft window instead of a bot (see rl/screen_control.py; F8 stops). The trained policy picks actions for all of them in one batched call per tick
 (deterministic by default; `train` in the terminal switches to stochastic sampling, `duel` back). Nothing here trains, fills a
 rollout buffer, keeps experience, or writes to disk (bytecode writing is disabled too).
 `!bot skill <1-10>` only post-processes actions (reaction delay + aim smoothing).
@@ -31,7 +31,7 @@ from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device
 from rl.delay import FrameStacker, ObsDelay
 from rl.netinfo import dashboard_banner
-from rl.screen import ScreenError, make_screen_controller
+from rl.screen_control import ScreenError, make_screen_controller
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.skill import SkillController
 from rl.terminal import HELP, Terminal
@@ -63,7 +63,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     ckpt = ckpts.latest()  # newest checkpoint: latest.zip, a tagged save, or the shipped starter_pro.zip
     if ckpt is None:
         print("No trained model found in models/. Run scripts/train first. Pausing.")
-        _notice(bridge, "No trained model found in models/ - click TRAIN MY BOT first.")
+        _notice(bridge, "No trained model found in models/ - click Start Learning Cycle first.")
         return {"mode": "idle"}
     screen = None
     if mode == "screen":
@@ -130,11 +130,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     print(dashboard_banner(settings))
     print(HELP)
     last_print = last_hud = 0.0
+    tick_no = 0
 
     def hud():
         bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": mode, "skill": skills[0].skill,
                        "deterministic": deterministic, "paused": paused,
-                       "screen": screen.status() if screen is not None else None})
+                       "screen": screen.status() if screen is not None else None, "gpu": gpu})
 
     while True:
         if screen is not None and screen.stop_requested():
@@ -205,6 +206,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 actions[i] = list(neutral)
         if screen is not None:
             screen.apply(actions[0] if ready[0] and not paused else None)
+            tick_no += 1
+            if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard
+                bridge.notify({"type": "hud", "keys": screen.keys()})
 
         now = time.time()
         if now - last_hud > 2.0:

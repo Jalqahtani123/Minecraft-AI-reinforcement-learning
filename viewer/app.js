@@ -221,8 +221,11 @@ function setCam(mode) {
 }
 document.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
 
+function followed() {
+  return [...fighters.values()].find((v) => v.data && v.data.team === 'TeamA' && !v.data.eliminated) || fighters.values().next().value;
+}
 function followTarget() {
-  const first = [...fighters.values()].find((v) => v.data && v.data.team === 'TeamA' && !v.data.eliminated) || fighters.values().next().value;
+  const first = followed();
   if (!first) return;
   const goal = new THREE.Vector3(first.pos.x, first.pos.y + 1, first.pos.z);
   const delta = goal.clone().sub(controls.target);
@@ -240,10 +243,40 @@ document.querySelectorAll('[data-layer]').forEach((cb) => {
 
 // ---- HUD ---------------------------------------------------------------------------------
 const pct = (v) => (v === null || v === undefined ? '--' : `${Math.round(v * 100)}%`);
+// The 6-stage learning cycle (config/settings.json curriculum.stages).
+const STAGES = {
+  standing_dummy: '1/6 Aim', strafing_dummy: '2/6 Tracking', jump_dummy: '3/6 Jumping', scripted_pvp_bot: '4/6 PvP bot',
+  parallel_selfplay: '5/6 1v1 self-play', team_selfplay: '6/6 Team self-play',
+};
+const KEYS = ['w', 'a', 's', 'd', 'sprint', 'jump', 'lmb', 'rmb'];
+function gpuText(label) {
+  if (!label) return '--';
+  return /xpu|arc/i.test(label) ? 'Intel Arc XPU' : 'CPU (fallback)';
+}
+function updateKeys(fr) {
+  const i = fr.info || {};
+  let keys = null;
+  let who = '--';
+  if (fr.mode === 'screen' && i.keys) {
+    keys = i.keys;
+    who = 'your keyboard';
+  } else {
+    const f = followed();
+    if (f && f.data && f.data.keys) {
+      keys = f.data.keys;
+      who = f.data.name;
+    }
+  }
+  document.querySelectorAll('#keys kbd').forEach((k) => k.classList.toggle('down', !!(keys && keys[k.dataset.key])));
+  $('keys-who').textContent = who;
+}
 function updateHud(fr) {
   const i = fr.info || {};
+  $('gpu').textContent = gpuText(i.gpu);
+  $('gpu').parentElement.classList.toggle('cpu', !!i.gpu && !/xpu|arc/i.test(i.gpu));
   $('elo').textContent = i.elo !== null && i.elo !== undefined ? Math.round(i.elo) : '--';
-  $('stage').textContent = i.stage || fr.mode;
+  $('stage').textContent = STAGES[i.stage] || i.stage || (fr.mode === 'idle' ? 'menu' : fr.mode);
+  updateKeys(fr);
   $('win').textContent = pct(i.win_rate);
   $('sps').textContent = i.sps ? Math.round(i.sps) : '--';
   $('mode').textContent = `${fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'PLAY' : 'TRAIN'}`;
@@ -367,14 +400,17 @@ async function startMode(body, label) {
 
 $('card-train').addEventListener('click', () => {
   openCard(null);
-  startMode({ mode: 'train' }, 'Starting parallel self-play training');
+  startMode({ mode: 'train' }, 'Starting the learning cycle (resumes at your current stage)');
 });
 $('card-fight').addEventListener('click', () => openCard('fight'));
 $('card-screen').addEventListener('click', () => openCard('screen'));
 $('fight-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit') }, `Sending ${f.get('team')} bot(s) to ${f.get('server')}`);
+  const microsoft = f.get('microsoft') === 'on';
+  if (microsoft && f.get('team') !== '1') return status('wizard-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
+  startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit'), microsoft },
+    `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`);
 });
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -492,9 +528,37 @@ function queueReward(key, value) {
   }, 350);
 }
 
+function renderPresets(presets) {
+  const row = $('presets');
+  row.innerHTML = '';
+  for (const [id, p] of Object.entries(presets || {})) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = p.label;
+    b.title = p.about;
+    b.dataset.preset = id;
+    b.addEventListener('click', async () => {
+      try {
+        await post('/api/rewards', p.values);
+        await loadRewards();
+        $('preset-about').textContent = `${p.label}: ${p.about}`;
+        status('rewards-status', `${p.label} applied - used from the next rollout`, 'ok');
+      } catch (e) {
+        status('rewards-status', e.message, 'err');
+      }
+    });
+    row.appendChild(b);
+  }
+}
+
 async function loadRewards() {
-  const { values, meta } = await (await fetch('/api/rewards')).json();
+  const { values, meta, presets } = await (await fetch('/api/rewards')).json();
   rewardMeta = meta;
+  renderPresets(presets);
+  for (const b of $('presets').children) {
+    const p = presets[b.dataset.preset];
+    b.classList.toggle('on', Object.entries(p.values).every(([k, v]) => Math.abs(values[k] - v) < 1e-9));
+  }
   const groups = {};
   for (const [key, m] of Object.entries(meta)) (groups[m.group] ||= []).push(key);
   const form = $('rewards');
@@ -505,8 +569,9 @@ async function loadRewards() {
     for (const key of keys) {
       const m = meta[key];
       const row = document.createElement('div');
-      row.className = 'rw';
-      row.innerHTML = `<span title="${key}">${key}</span>
+      row.className = 'rw plain';
+      const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
+      row.innerHTML = `<span class="${tone}" title="${key} (default ${m.default})">${m.label || key}</span>
         <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${values[key]}">
         <input type="number" step="${m.step}" value="${values[key]}">`;
       const [range, num] = row.querySelectorAll('input');

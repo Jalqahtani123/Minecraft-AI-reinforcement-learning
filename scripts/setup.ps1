@@ -11,7 +11,7 @@ function Run([string]$Exe, [string[]]$Arguments) {
 Write-Host "== Minecraft RL PvP Bot setup ==" -ForegroundColor Cyan
 foreach ($tool in "python", "node", "npm") {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "'$tool' was not found on PATH. Install Python 3.10-3.12 and Node.js 18+ first."
+        throw "'$tool' was not found on PATH. Install Python 3.10-3.14 and Node.js 18+ first."
     }
 }
 

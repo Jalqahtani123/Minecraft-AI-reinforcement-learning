@@ -137,7 +137,7 @@ async function startLocalServer(quiet = false, onSpawn = () => {}) {
 }
 
 // Bot-server log lines worth showing in this console (the rest stays in the log file).
-const ECHO = /Dashboard:|Host PIN|Share Online|could not reach the Minecraft server/;
+const ECHO = /Dashboard:|Host PIN|Share Online|could not reach the Minecraft server|Microsoft login: open/;
 
 function startBot(botArgs, botLog) {
   const file = botLog && botLog !== 'none' ? path.resolve(ROOT, botLog) : null;

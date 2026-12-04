@@ -1,13 +1,32 @@
-"""Automatic 4-stage curriculum. Dependency-free."""
+"""Automatic 6-stage curriculum: aim tracking -> movement -> scripted PvP -> 1v1 self-play -> team self-play.
+
+1. standing_dummy     learn to aim at, reach and hit a still target (aim tracking)
+2. strafing_dummy     track a target that strafes A/D
+3. jump_dummy         track a target that jumps and strafes (crit / vertical aim)
+4. scripted_pvp_bot   fight a rule-based PvP bot that hits back
+5. parallel_selfplay  1v1 against snapshots of itself (opponent pool in RAM)
+6. team_selfplay      TeamA vs TeamB self-play (team size >= curriculum.team_stage_size)
+
+Dependency-free."""
 from __future__ import annotations
 
 # stage -> (bot server mode, variant)
 STAGE_NODE = {
     "standing_dummy": ("mannequin", "stand"),
     "strafing_dummy": ("mannequin", "strafe"),
+    "jump_dummy": ("mannequin", "jump"),
     "scripted_pvp_bot": ("scripted", "stand"),
     "parallel_selfplay": ("selfplay", "stand"),
+    "team_selfplay": ("selfplay", "stand"),
 }
+TEAM_STAGES = {"team_selfplay"}
+
+
+def team_size_for(stage: str, team: int, cfg: dict) -> int:
+    """Team stages need at least curriculum.team_stage_size bots per side; other stages keep `team`."""
+    if stage in TEAM_STAGES:
+        return max(team, int(cfg.get("team_stage_size", 2)))
+    return team
 
 
 class Curriculum:

@@ -23,7 +23,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 from rl.bridge import BridgeError
 from rl.checkpoints import RollingCheckpoints
 from rl.config import ROOT, load_settings
-from rl.curriculum import STAGE_NODE, Curriculum
+from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device
 from rl.env import ArenaVecEnv
@@ -52,6 +52,7 @@ class Session:
         self.next_request = None
         self.dash = None
         self.max_steps = None  # rl.starter: stop after this many env steps
+        self.gpu = None  # "Intel Arc iGPU (xpu)" or "CPU" for the dashboard badge
 
     # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
@@ -113,7 +114,7 @@ class Session:
         sps = self.dash.sps if self.dash else None
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
-            "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
+            "sps": sps, "deterministic": self.deterministic, "paused": self.paused, "gpu": self.gpu,
         })
 
     def set_paused(self, value: bool) -> None:
@@ -269,6 +270,11 @@ class TrainCallback(BaseCallback):
                 rate = s.stats.win_rate
                 new = s.cur.promote()
                 print(f"\n[curriculum] win rate {rate:.0%} > {s.cur.cfg['promote_win_rate']:.0%} -> promoting to {new}")
+                size = team_size_for(new, s.team, s.cur.cfg)
+                if size != s.team:  # team stage: rebuild the env with bigger teams, same model
+                    print(f"[curriculum] {new} needs {size}v{size} teams - restarting the arenas")
+                    s.next_request = {**s.carry(), "team_size": size}
+                    return self._stop("restart")
                 node, variant = s.cur.node_mode(new)
                 s.apply_stage(node, variant, new)
             s.notify_hud()
@@ -367,6 +373,8 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         cur = Curriculum(cc, start=request.get("stage") or meta.get("stage"), enabled=enabled)
         node, variant = cur.node_mode()
         stage, fixed = cur.stage, False
+        if not request.get("team_size"):
+            team = team_size_for(stage, team, cc)
 
     n_bots = n * team
     slots = server_max_players(ROOT / settings["local_server"]["dir"] / "server.properties")
@@ -382,6 +390,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     if request.get("kit"):
         sess.kit = request["kit"]
     sess.max_steps = request.get("max_steps")
+    sess.gpu = device_label(device)
     model, batch = _make_model(top, settings, n_bots, device, ckpts, resume or request.get("resume", False))
     sess.model = model
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])

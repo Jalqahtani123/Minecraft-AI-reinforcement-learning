@@ -19,6 +19,7 @@
   "damage_taken": -0.8,
   "ring_out_penalty": -5,
   "missed_swing": -0.1,
+  "early_swing_penalty": -0.3,
   "optimal_spacing_per_tick": 0.02,
   "facing_away_per_tick": -0.02,
   "spacing_min": 2.5,

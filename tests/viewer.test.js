@@ -31,13 +31,14 @@ assert.ok(app.includes("from 'three/addons/OrbitControls.js'"));
 for (const id of ['wizard', 'card-train', 'card-fight', 'card-screen', 'fight-form', 'screen-form', 'btn-share', 'share-panel', 'btn-copy', 'pin-dialog', 'banner', 'btn-menu']) {
   assert.ok(html.includes(`id="${id}"`), id);
 }
-for (const text of ['TRAIN MY BOT', 'FIGHT THE BOT', 'CONTROL MY SCREEN', 'JOIN &amp; FIGHT', 'START SCREEN CONTROL', 'F8', 'Share Online', 'Copy Link', 'value="127.0.0.1:25565"']) {
+for (const text of ['1. Start Learning Cycle', '2. Fight Bot (1v1 / Team Battle)', '3. Control My Screen [F8 Stop]', 'Microsoft login',
+  'GPU</label>', 'Steps/sec', 'data-key="sprint"', 'data-key="lmb"', 'data-key="rmb"', 'id="presets"', 'JOIN &amp; FIGHT', 'START SCREEN CONTROL', 'F8', 'Share Online', 'Copy Link', 'value="127.0.0.1:25565"']) {
   assert.ok(html.includes(text), text);
 }
 for (let n = 1; n <= 10; n++) assert.ok(html.includes(`<option value="${n}">${n}v${n}</option>`), `${n}v${n}`);
 for (const [v, label] of [['sword', 'Sword'], ['axe', 'Axe+Shield'], ['utility', 'Full Utility']]) assert.ok(html.includes(`<option value="${v}">${label}</option>`), label);
 for (const s of ['/api/start', '/api/stop', '/api/share/start', '/api/share/stop', '/api/auth', 'translateError', '/ws']) assert.ok(app.includes(s), `app.js uses ${s}`);
-assert.ok(html.includes('Rewards &amp; Controls'));
+assert.ok(html.includes('Brain &amp; Rewards'));
 for (const cmd of ['save', 'pause', 'duel']) assert.ok(html.includes(`data-cmd="${cmd}"`), cmd);
 for (const arg of ['sword', 'axe', 'utility']) assert.ok(html.includes(`data-cmd="kit" data-arg="${arg}"`), arg);
 for (const n of [1, 2, 3, 5]) assert.ok(html.includes(`data-cmd="team" data-arg="${n}"`), `${n}v${n}`);
@@ -165,7 +166,7 @@ async function main() {
 
     // welcome wizard on this PC
     assert.strictEqual((await request(port, 'POST', '/api/start', { mode: 'train' })).status, 200);
-    assert.deepStrictEqual(fakeManager.pushed.pop(), { type: 'mode', mode: 'train', stage: 'parallel_selfplay', source: 'dashboard' });
+    assert.deepStrictEqual(fakeManager.pushed.pop(), { type: 'mode', mode: 'train', source: 'dashboard' });
     const scr = await request(port, 'POST', '/api/start', { mode: 'screen', player: 'Steve_99' });
     assert.strictEqual(scr.status, 200);
     assert.deepStrictEqual(fakeManager.pushed.pop(), { type: 'mode', mode: 'screen', player: 'Steve_99', host: '127.0.0.1', port: 25565, source: 'dashboard' });
@@ -180,6 +181,11 @@ async function main() {
     const rw = await request(port, 'GET', '/api/rewards');
     assert.strictEqual(rw.json.values.kill_win, 10);
     assert.strictEqual(rw.json.meta.hit_landed.default, 1);
+    assert.strictEqual(rw.json.meta.early_swing_penalty.label, 'Spam-clicking (swing before 88% attack cooldown)');
+    assert.deepStrictEqual(Object.values(rw.json.presets).map((p) => p.label), ['Balanced Pro', 'Aggressive Combo', 'Smart Tactical']);
+    const aggressive = await request(port, 'POST', '/api/rewards', rw.json.presets.aggressive_combo.values);
+    assert.strictEqual(aggressive.status, 200, 'every preset value is inside its slider range');
+    assert.strictEqual(JSON.parse(fs.readFileSync(rewardsFile, 'utf8')).sprint_crit_bonus, 2.0);
     const saved = await request(port, 'POST', '/api/rewards', { hit_landed: 2.25 });
     assert.strictEqual(saved.status, 200);
     assert.strictEqual(JSON.parse(fs.readFileSync(rewardsFile, 'utf8')).hit_landed, 2.25, 'atomic save reached the file');

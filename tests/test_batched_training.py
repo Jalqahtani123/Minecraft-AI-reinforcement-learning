@@ -242,6 +242,28 @@ class TrainingFlowTests(unittest.TestCase):
             self.assertEqual(np.asarray(step["red"]).shape[:2], (2, 2), "2 arenas x 2 learner bots")
             self.assertLessEqual(len(list(Path(tmp).glob("*.zip"))), 2)
 
+    def test_promotion_to_team_stage_restarts_with_bigger_teams(self):
+        from rl.terminal import Terminal
+        from rl.train import run_training
+
+        s = copy.deepcopy(load_settings())
+        s["training"].update(n_steps=8, n_epochs=1, batch_size=16, net_arch=[16, 16])
+        s["storage"]["checkpoint_every_steps"] = 10**9
+        s["curriculum"]["min_episodes"] = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            s["storage"]["model_dir"] = tmp
+            node = FakeNode(s, episode_ticks=3)  # FakeNode's learners always win -> promotion
+            term = Terminal(read_stdin=False, install_sigint=False, out=io.StringIO())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                nxt = run_training(node, s, "cpu", {"mode": "train", "arenas": 2, "stage": "parallel_selfplay",
+                                                    "max_steps": 200000}, False, term)
+            log = out.getvalue()
+            self.assertIn("promoting to team_selfplay", log)
+            self.assertEqual(nxt["mode"], "train", log)
+            self.assertEqual(nxt["stage"], "team_selfplay")
+            self.assertEqual(nxt["team_size"], 2)
+            self.assertTrue(nxt["resume"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""CONTROL MY SCREEN: turn DriftAI's actions into real keyboard / mouse input for YOUR Minecraft window.
+"""Control My Screen: turn DriftAI's actions into real keyboard / mouse input for YOUR Minecraft window.
 
 Safety first:
   * F8 is the emergency stop: every key and mouse button is released at once and control ends.
@@ -106,6 +106,13 @@ class ScreenController:
         for k in sorted(want - self.held):
             self.backend.key(SCAN[k], True)
         self.held = set(want)
+
+    def keys(self) -> dict:
+        """Virtual keystroke indicators for the dashboard (W A S D SPRINT JUMP LMB RMB)."""
+        h = self.held
+        return {"w": "forward" in h, "a": "left" in h, "s": "back" in h, "d": "right" in h,
+                "sprint": "sprint" in h, "jump": "jump" in h,
+                "lmb": self.clock() - self.last_click < 0.15, "rmb": bool(self.right_down)}
 
     def apply(self, action) -> None:
         """One policy action (MultiDiscrete list) -> input. None (no target / paused) releases everything."""
@@ -225,7 +232,7 @@ class WindowsInput:
 def make_screen_controller(settings: dict) -> ScreenController:
     if os.name != "nt" and not os.environ.get("DRIFTAI_FAKE_SCREEN"):
         raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). "
-                          "Use FIGHT THE BOT instead.")
+                          "Use Fight Bot instead.")
     if os.name != "nt":
         backend = _NullInput()  # DRIFTAI_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:

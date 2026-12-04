@@ -41,8 +41,10 @@ class MenuTests(unittest.TestCase):
         return choose_target(scripted(*answers), out.append), out
 
     def test_singleplayer_retries_bad_port(self):
-        t, out = self.run_menu("1", "oops", "55916")
+        t, out = self.run_menu("1", "oops", "55916", "")
         self.assertEqual(t, PlayTarget("127.0.0.1", 55916, False))
+        t, out = self.run_menu("1", "55916", "y")
+        self.assertEqual(t, PlayTarget("127.0.0.1", 55916, True), "LAN worlds can use a Microsoft login")
         self.assertTrue(any("[1] Singleplayer World (Open to LAN)" in str(l) for l in out))
 
     def test_multiplayer_with_microsoft(self):

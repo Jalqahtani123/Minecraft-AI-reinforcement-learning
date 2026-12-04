@@ -94,3 +94,15 @@ assert.strictEqual(rewardFlashes({ hit: true }, { hit_landed: 3 })[0].delta, 3, 
 assert.deepStrictEqual(rewardFlashes(null), []);
 
 console.log('kit_rewards.test.js passed');
+
+// Brain & Rewards drawer: plain-English labels + 3 one-click presets inside the slider ranges.
+const { REWARD_PRESETS } = require('../bot/rewards');
+for (const [k, m] of Object.entries(REWARD_META)) assert.ok(m.label && m.label !== k, `${k} has a plain-English label`);
+assert.deepStrictEqual(Object.keys(REWARD_PRESETS), ['balanced_pro', 'aggressive_combo', 'smart_tactical']);
+assert.deepStrictEqual(REWARD_PRESETS.balanced_pro.values, DEFAULT_REWARDS, 'Balanced Pro = the defaults');
+for (const [id, p] of Object.entries(REWARD_PRESETS)) {
+  assert.deepStrictEqual(Object.keys(p.values), Object.keys(DEFAULT_REWARDS), `${id} sets every key`);
+  for (const [k, v] of Object.entries(p.values)) assert.ok(v >= REWARD_META[k].min && v <= REWARD_META[k].max, `${id}.${k}=${v} in range`);
+  assert.ok(!Object.keys(p.values).some((k) => /mace/i.test(k)), 'no Mace');
+}
+assert.strictEqual(EVENT_REWARD.early_swing, 'early_swing_penalty');

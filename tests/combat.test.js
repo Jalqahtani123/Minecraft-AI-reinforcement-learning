@@ -5,7 +5,7 @@
 const assert = require('assert');
 const { load } = require('../bot/config');
 const { HumanAim, gcdDegrees, onGcdGrid } = require('../bot/aim');
-const { Mechanics } = require('../bot/mechanics');
+const { Mechanics, isCrit, isEarlySwing } = require('../bot/mechanics');
 
 const cfg = load();
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
@@ -95,5 +95,15 @@ assert.ok(!m.onControls(250, ctl({ left: true }), { dist: 3 }).strafe_switch, 'j
 m = new Mechanics(cfg.mechanics);
 m.onControls(0, ctl({ left: true }), { dist: 10 });
 assert.ok(!m.onControls(400, ctl({ right: true }), { dist: 10 }).strafe_switch, 'only near an enemy');
+
+// 1.9+ attack cooldown discipline and sprint-crits (config/settings.json combat.*)
+assert.strictEqual(cfg.combat.min_attack_cooldown, 0.88);
+assert.strictEqual(cfg.combat.crit_fall_vy, -0.08);
+assert.ok(isEarlySwing(0.5) && isEarlySwing(0.879), 'swinging before 88% cooldown is spam');
+assert.ok(!isEarlySwing(0.88) && !isEarlySwing(1), 'a charged swing is fine');
+assert.ok(isCrit({ onGround: false, vy: -0.2, fallDist: 0.4 }), 'falling and airborne = crit');
+assert.ok(!isCrit({ onGround: false, vy: -0.05, fallDist: 0.4 }), 'vy must be below -0.08');
+assert.ok(!isCrit({ onGround: true, vy: -0.2, fallDist: 0.4 }), 'no crit on the ground');
+assert.ok(!isCrit({ onGround: false, vy: 0.3, fallDist: 0 }), 'no crit while rising');
 
 console.log('combat.test.js passed');

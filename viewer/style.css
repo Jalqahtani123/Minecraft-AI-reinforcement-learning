@@ -175,3 +175,29 @@ kbd { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid #fbbf24; b
   #wizard { top: calc(env(safe-area-inset-top, 0px) + 60px); max-height: calc(100% - 140px); }
   .top-actions { width: 100%; justify-content: flex-end; }
 }
+
+/* ---- big status badges (GPU / Stage / Elo / Steps/sec) ------------------------------------ */
+#hud .badge { padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(13, 20, 34, 0.9); min-width: 78px; }
+#hud .badge label { display: block; font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; }
+#hud .badge b { font-family: var(--mono); font-size: 18px; color: #fff; white-space: nowrap; }
+#hud .badge.gpu b { color: var(--green); }
+#hud .badge.gpu.cpu b { color: #fbbf24; }
+
+/* ---- live virtual keystrokes ----------------------------------------------------------------- */
+#keys { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 62px); display: flex; flex-direction: column;
+  align-items: center; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; pointer-events: none; }
+#keys .row { display: flex; gap: 3px; }
+#keys kbd { min-width: 26px; padding: 3px 5px; text-align: center; font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line);
+  border-radius: 4px; background: #0b1220; transition: background 60ms, color 60ms; }
+#keys kbd.wide { min-width: 52px; }
+#keys kbd.down { background: var(--cyan); color: #04111a; border-color: var(--cyan); }
+#keys small { color: var(--dim); font-size: 10px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Brain & Rewards drawer: presets + plain-English sliders ---------------------------------- */
+#presets button { font-weight: 700; }
+.rw.plain { grid-template-columns: 1fr 92px 64px; }
+.rw.plain span { font-family: inherit; font-size: 12px; white-space: normal; }
+.rw.plain span.pos { color: #a7f3d0; }
+.rw.plain span.neg { color: #fecdd3; }
+label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+@media (max-width: 700px) { #keys { display: none; } #hud .badge b { font-size: 14px; } }

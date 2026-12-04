@@ -1,0 +1,50 @@
+MIT License
+
+Copyright (c) 2026 Jassem (DRIFTPVP)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+NON-AFFILIATION NOTICE
+
+DRIFTPVP-RL-Bot is an independent open-source project. It is not affiliated
+with, endorsed by, sponsored by, or associated with Mojang Studios, Microsoft
+Corporation, or any third-party Minecraft server, server staff or supervisors,
+or anti-cheat developer. "Minecraft" is a trademark of Mojang Studios /
+Microsoft Corporation and is used here only to describe compatibility.
+
+USE AT YOUR OWN RISK
+
+This software is provided for educational purposes, offline research, and
+testing on private servers where you have the owner's permission. The author
+(Jassem / DRIFTPVP) takes zero responsibility for how users deploy this
+software and is not liable for any account bans, server suspensions, IP
+blocks, or other consequences resulting from its use. Users assume 100%
+responsibility for their own actions, including compliance with the Minecraft
+EULA, the Microsoft Services Agreement, and the rules of any server they
+connect to.
+
+-------------------------------------------------------------------------------
+
+Third-party components keep their own licenses: three.js (MIT, see
+viewer/vendor/three.LICENSE) and the npm / PyPI packages listed in
+package.json and rl/requirements.txt. The PaperMC server jar and the Minecraft
+world are downloaded by the setup script on your PC and are not part of this
+repository.

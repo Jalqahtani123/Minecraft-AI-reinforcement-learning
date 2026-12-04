@@ -1,8 +1,8 @@
 """START.bat backend: one Python process that waits for the dashboard's welcome wizard.
 
-    TRAIN MY BOT       -> parallel self-play training (rl.train.run_training)
-    FIGHT THE BOT      -> 1-10 DriftAI bots join the chosen server (rl.play.run_inference)
-    CONTROL MY SCREEN  -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen)
+    1. Start Learning Cycle  -> the 6-stage curriculum, resumed where it left off (rl.train.run_training)
+    2. Fight Bot             -> 1-10 DriftAI bots join the chosen server (rl.play.run_inference)
+    3. Control My Screen     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
 Starts idle: open http://localhost:3001 and click a card. Terminal commands (save, pause, duel, ...)
 work as in train.bat; Ctrl+C saves models/latest.zip if training and exits cleanly.
@@ -26,7 +26,7 @@ def main() -> None:
     device = get_device()  # prints "Active Compute Device: Intel Arc iGPU (xpu)"
     torch.set_default_dtype(torch.float32)
     print(dashboard_banner(settings))
-    print("Pick TRAIN MY BOT, FIGHT THE BOT or CONTROL MY SCREEN in the browser. Ctrl+C here stops everything.")
+    print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Control My Screen in the browser. Ctrl+C here stops everything.")
     terminal = Terminal().start()
     run({"mode": "idle"}, settings, device, train_fn=run_training, play_fn=run_inference, terminal=terminal)
 
