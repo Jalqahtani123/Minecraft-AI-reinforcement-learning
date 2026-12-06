@@ -1,0 +1,27 @@
+{
+  "id": "axe_pvp",
+  "name": "Axe PvP",
+  "description": "Axe combat: swap to the axe to break the enemy's shield, then punish the open guard.",
+  "category": "combat",
+  "enabled_by_default": true,
+  "version": "1.0.0",
+  "rewards": [
+    "shield_disable_bonus"
+  ],
+  "items": [
+    "axe"
+  ],
+  "observation_hooks": [],
+  "action_hooks": [
+    {
+      "name": "item:axe",
+      "description": "The 'axe' item action is available only while this skill is on (Train or Freeze)."
+    }
+  ],
+  "reward_hooks": [
+    {
+      "name": "shield_disable_bonus",
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
+    }
+  ]
+}

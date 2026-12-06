@@ -73,7 +73,8 @@ function skillsDir() {
 test('every shipped skill manifest is valid and discovered without a hard-coded list', () => {
   const { skills, problems } = discover();
   assert.deepStrictEqual(problems, []);
-  for (const id of ['sword_pvp', 'strafe_spacing', 'shield_break', 'windburst']) assert.ok(skills[id], id);
+  assert.deepStrictEqual(Object.keys(skills).sort(), ['axe_pvp', 'shield_pvp', 'sword_pvp'], 'only the core Sword / Axe / Shield skills ship');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', '..', 'skills', '_template', 'skill.json')));
 });
 
 test('new skill folders appear automatically; invalid ones are reported and skipped', () => {

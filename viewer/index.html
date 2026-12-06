@@ -4,19 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090d16">
-  <title>PVP RL - Arena Viewer</title>
+  <title>Vexbot - PvP RL Dashboard</title>
   <link rel="stylesheet" href="/style.css">
+  <script>
+    // Opened as a local file (double-click on index.html)? The app itself only runs from the backend: wait for
+    // http://localhost:3001 to answer, then continue there. (A plain http(s) visit skips all of this.)
+    if (location.protocol === 'file:') {
+      document.addEventListener('DOMContentLoaded', function () {
+        var splash = document.getElementById('file-splash'), msg = document.getElementById('file-splash-msg');
+        splash.hidden = false;
+        (function poll() {
+          fetch('http://localhost:3001/api/ping', { cache: 'no-store' }).then(function (r) {
+            if (r.ok) { msg.textContent = 'Connected - opening the dashboard...'; location.replace('http://localhost:3001/'); } else throw new Error('x');
+          }).catch(function () {
+            msg.textContent = 'Waiting for the backend at http://localhost:3001 ... Start it with START.bat (Windows) or ./start.sh. This page continues by itself.';
+            setTimeout(poll, 1500);
+          });
+        })();
+      });
+    }
+  </script>
   <!-- three@0.187.0 is bundled in viewer/vendor/: the wireframe view works 100% offline, no CDN. -->
   <script type="importmap">
     { "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/" } }
   </script>
 </head>
 <body>
+<div id="file-splash" hidden><div><b>Vexbot</b><p id="file-splash-msg">Connecting to http://localhost:3001 ...</p></div></div>
 <div id="app">
 
   <!-- row 1: top bar (56px) -->
   <header id="topbar">
-    <div class="brand">PVP <span>RL</span></div>
+    <div class="brand">VEX<span>BOT</span></div>
     <div class="modeswitch" role="group" aria-label="Dashboard mode">
       <button type="button" data-ui="simple" title="Clean view: KPIs, start / pause, save, speed, arenas, kit, deploy">Simple</button>
       <button type="button" data-ui="advanced" title="Adds the control hub, hardware telemetry, charts and the brains folder manager">Advanced</button>
@@ -25,7 +44,7 @@
       <div class="pill"><label>Mode</label><b id="mode">--</b></div>
       <div class="pill adv" id="pill-hw" title="Hardware the AI brain runs on"><label>Hardware</label><b id="gpu">--</b></div>
       <div class="pill adv"><label>Win %</label><b id="win">--</b></div>
-      <div class="pill live off" id="conn">offline</div>
+      <div id="conn" class="conn connecting" role="status" aria-live="polite" title="Connection to the backend"><i></i><span id="conn-text">Connecting...</span></div>
     </div>
     <div class="actions adv">
       <button id="btn-fight" data-control>Fight Bot</button>
@@ -59,6 +78,10 @@
       </label>
       <span id="quick-status" class="status" role="status"></span>
     </div>
+    <div class="coreline" data-control>
+      <div id="core-skills" class="coreskills" aria-label="Core combat skills"></div>
+      <div id="save-chip" class="savechip" role="status" title="Last save of the active brain (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/)"><i></i><span>No save yet</span></div>
+    </div>
   </section>
 
   <!-- row 3: arena selector strip (40px) -->
@@ -74,6 +97,9 @@
       <div id="banner" class="banner" hidden role="alert">
         <div><b id="banner-title"></b><p id="banner-help"></p><small id="banner-raw"></small></div>
         <button id="banner-close" class="ghost" aria-label="Dismiss">&times;</button>
+      </div>
+      <div id="offline" class="banner" hidden role="alert">
+        <div><b>Waiting for the backend</b><p id="offline-help">The dashboard cannot reach <code id="offline-url">http://localhost:3001</code>. Start it with START.bat (Windows) or ./start.sh - this page reconnects by itself, nothing to refresh.</p></div>
       </div>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
@@ -293,6 +319,11 @@
 </div>
 
 <!-- PIN dialog for remote visitors -->
+<dialog id="confirm-dialog" aria-labelledby="confirm-title">
+  <h3 id="confirm-title">Are you sure?</h3>
+  <p id="confirm-text"></p>
+  <div class="buttons"><button id="confirm-cancel" class="ghost" type="button">Cancel</button><button id="confirm-ok" class="danger" type="button">Confirm</button></div>
+</dialog>
 <dialog id="pin-dialog">
   <form method="dialog" id="pin-form">
     <h3>Enter the Host PIN</h3>

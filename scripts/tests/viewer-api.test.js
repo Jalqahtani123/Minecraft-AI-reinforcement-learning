@@ -72,16 +72,16 @@ test('skills API persists to settings.json and the active brain, and Reset to De
   const { viewer, models, cfgDir, settingsFile } = setup();
   const post = (p, b) => viewer._post(p, b, {});
   await post('/api/models/create', { name: 'b1' });
-  let r = await post('/api/skills', { id: 'windburst', enabled: false });
-  assert.strictEqual(r.skills.find((s) => s.id === 'windburst').enabled, false);
-  r = await post('/api/skills', { id: 'smart_healing', mode: 'frozen' });
+  let r = await post('/api/skills', { id: 'shield_pvp', enabled: false });
+  assert.strictEqual(r.skills.find((s) => s.id === 'shield_pvp').enabled, false);
+  r = await post('/api/skills', { id: 'axe_pvp', mode: 'frozen' });
   assert.match(r.message, /Frozen/);
-  assert.ok(fs.existsSync(path.join(models.dir, 'b1', 'frozen_skills', 'smart_healing', 'skill_snapshot.json')));
-  r = await post('/api/skills/reset', { id: 'smart_healing' });
-  assert.strictEqual(r.skills.find((s) => s.id === 'smart_healing').snapshot, null);
-  assert.ok(JSON.parse(fs.readFileSync(settingsFile)).skills.disabled.includes('windburst'));
-  assert.ok(!JSON.parse(fs.readFileSync(path.join(models.dir, 'b1', 'metadata.json'))).skills.includes('windburst'));
-  assert.ok(viewer.skills.blocked().has('wind_charge_play_bonus'));
+  assert.ok(fs.existsSync(path.join(models.dir, 'b1', 'frozen_skills', 'axe_pvp', 'skill_snapshot.json')));
+  r = await post('/api/skills/reset', { id: 'axe_pvp' });
+  assert.strictEqual(r.skills.find((s) => s.id === 'axe_pvp').snapshot, null);
+  assert.ok(JSON.parse(fs.readFileSync(settingsFile)).skills.disabled.includes('shield_pvp'));
+  assert.ok(!JSON.parse(fs.readFileSync(path.join(models.dir, 'b1', 'metadata.json'))).skills.includes('shield_pvp'));
+  assert.ok(viewer.skills.blocked().has('shield_block_bonus'));
 
   await post('/api/tuning', { rewards: { missed_swing: -1.5, hit_landed: 2 }, combat: { 'combat.min_attack_cooldown': 0.95 } });
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.json'))).missed_swing, -1.5);

@@ -58,18 +58,18 @@ class FreezeTests(unittest.TestCase):
 
     def test_freeze_creates_snapshot_keeps_skill_in_rollouts_and_resists_overwriting(self):
         modes = {sid: "active" for sid in self.manifests}
-        modes["windburst"] = "frozen"
-        self.store.set_skill_mode("b", "windburst", "frozen", self.manifests)
-        folder = Path(self.tmp.name) / "b" / FROZEN_DIR / "windburst"
+        modes["axe_pvp"] = "frozen"
+        self.store.set_skill_mode("b", "axe_pvp", "frozen", self.manifests)
+        folder = Path(self.tmp.name) / "b" / FROZEN_DIR / "axe_pvp"
         self.assertTrue((folder / SNAPSHOT_POLICY).is_file() and (folder / SNAPSHOT_META).is_file())
-        self.assertEqual(self.store.read_meta("b")["skill_modes"]["windburst"], "frozen")
+        self.assertEqual(self.store.read_meta("b")["skill_modes"]["axe_pvp"], "frozen")
 
         sk, guard = self._guard(modes)
-        self.assertIn("windburst", sk.enabled)  # still executes in rollouts ...
-        self.assertNotIn("wind_charge", sk.blocked_items)  # ... its item action is not masked
-        self.assertIn("wind_charge_play_bonus", sk.blocked_rewards)  # ... but its rewards can no longer reshape it
+        self.assertIn("axe_pvp", sk.enabled)  # still executes in rollouts ...
+        self.assertNotIn("axe", sk.blocked_items)  # ... its item action is not masked
+        self.assertIn("shield_disable_bonus", sk.blocked_rewards)  # ... but its rewards can no longer reshape it
         guard.sync(self.model)  # live snapshot replaces the provisional disk copy
-        self.assertFalse(self.store.skill_snapshot("b", "windburst")["provisional"])
+        self.assertFalse(self.store.skill_snapshot("b", "axe_pvp")["provisional"])
 
         ref = clone_policy(self.model)
         free = fresh_model(self.settings, seed=9)
@@ -81,43 +81,43 @@ class FreezeTests(unittest.TestCase):
         kl_free, kl_guarded = kl_to(ref, free, self.obs), kl_to(ref, self.model, self.obs)
         self.assertGreater(kl_free, 0.5)
         self.assertLess(kl_guarded, kl_free / 3, "the frozen skill's behaviour must survive the new training")
-        for k, v in self.store.read_frozen_policy("b", "windburst").items():  # the snapshot itself is never modified
+        for k, v in self.store.read_frozen_policy("b", "axe_pvp").items():  # the snapshot itself is never modified
             self.assertTrue(torch.equal(v, ref.state_dict()[k].cpu()))
 
     def test_unfreezing_lets_new_rewards_retrain_the_skill(self):
-        self.store.set_skill_mode("b", "windburst", "frozen", self.manifests)
+        self.store.set_skill_mode("b", "axe_pvp", "frozen", self.manifests)
         modes = {sid: "active" for sid in self.manifests}
-        sk, guard = self._guard({**modes, "windburst": "frozen"})
+        sk, guard = self._guard({**modes, "axe_pvp": "frozen"})
         self.assertIsNotNone(guard.preserve(self.model))
-        self.store.set_skill_mode("b", "windburst", "active", self.manifests)
-        sk.modes["windburst"] = "active"
+        self.store.set_skill_mode("b", "axe_pvp", "active", self.manifests)
+        sk.modes["axe_pvp"] = "active"
         sk._derive()
         self.assertEqual(sk.frozen, [])
         self.assertIsNone(guard.preserve(self.model), "no preservation once the skill is unlocked")
-        self.assertNotIn("wind_charge_play_bonus", sk.blocked_rewards)  # its rewards are paid again
+        self.assertNotIn("shield_disable_bonus", sk.blocked_rewards)  # its rewards are paid again
         ref = clone_policy(self.model)
         drift(self.model, self.obs)
         self.assertGreater(kl_to(ref, self.model, self.obs), 0.5, "an active skill changes freely")
-        self.assertTrue(self.store.skill_snapshot("b", "windburst"), "unlocking keeps the saved snapshot")
+        self.assertTrue(self.store.skill_snapshot("b", "axe_pvp"), "unlocking keeps the saved snapshot")
 
     def test_off_keeps_snapshot_and_reset_removes_it(self):
-        self.store.set_skill_mode("b", "windburst", "frozen", self.manifests)
-        self.store.set_skill_mode("b", "windburst", "off", self.manifests)
-        self.assertTrue(self.store.skill_snapshot("b", "windburst"))
-        sk = skills.SkillSet(modes={**{s: "active" for s in self.manifests}, "windburst": "off"})
-        self.assertIn("wind_charge", sk.blocked_items)
-        self.store.set_skill_mode("b", "windburst", "frozen", self.manifests)  # back to frozen: same snapshot restored
-        self.assertTrue(self.store.skill_snapshot("b", "windburst"))
-        self.assertTrue(self.store.reset_skill("b", "windburst"))
-        self.assertIsNone(self.store.skill_snapshot("b", "windburst"))
-        self.assertFalse(self.store.reset_skill("b", "windburst"))
+        self.store.set_skill_mode("b", "axe_pvp", "frozen", self.manifests)
+        self.store.set_skill_mode("b", "axe_pvp", "off", self.manifests)
+        self.assertTrue(self.store.skill_snapshot("b", "axe_pvp"))
+        sk = skills.SkillSet(modes={**{s: "active" for s in self.manifests}, "axe_pvp": "off"})
+        self.assertIn("axe", sk.blocked_items)
+        self.store.set_skill_mode("b", "axe_pvp", "frozen", self.manifests)  # back to frozen: same snapshot restored
+        self.assertTrue(self.store.skill_snapshot("b", "axe_pvp"))
+        self.assertTrue(self.store.reset_skill("b", "axe_pvp"))
+        self.assertIsNone(self.store.skill_snapshot("b", "axe_pvp"))
+        self.assertFalse(self.store.reset_skill("b", "axe_pvp"))
 
     def test_snapshots_travel_with_rename_and_duplicate(self):
-        self.store.set_skill_mode("b", "windburst", "frozen", self.manifests)
+        self.store.set_skill_mode("b", "axe_pvp", "frozen", self.manifests)
         copy_name = self.store.duplicate("b", "b2")
-        self.assertTrue(self.store.skill_snapshot(copy_name, "windburst"))
+        self.assertTrue(self.store.skill_snapshot(copy_name, "axe_pvp"))
         self.store.rename("b", "b3")
-        self.assertTrue(self.store.skill_snapshot("b3", "windburst"))
+        self.assertTrue(self.store.skill_snapshot("b3", "axe_pvp"))
 
 
 if __name__ == "__main__":

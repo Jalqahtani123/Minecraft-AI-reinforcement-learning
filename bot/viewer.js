@@ -403,6 +403,18 @@ class Viewer {
   async _handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
+    // Connectivity probe for a dashboard page opened from disk (file://, Origin "null") or from another local port:
+    // ONLY /api/ping is readable cross-origin, and it carries no data. Every other route (state, PIN, brains) and every
+    // POST stays same-origin, so no other web page can read or control the bot.
+    if (p === '/api/ping' && (req.method === 'GET' || req.method === 'OPTIONS')) {
+      const origin = String(req.headers.origin || '');
+      if (origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Vary', 'Origin');
+      }
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    }
     if (req.method === 'GET' && FILES[p]) {
       const file = path.join(STATIC, FILES[p]);
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)], 'Cache-Control': 'no-store' });

@@ -18,7 +18,8 @@ class DiscoveryTests(unittest.TestCase):
         report = []
         found = skills.discover(report=report)
         self.assertEqual(report, [])
-        for sid in ("sword_pvp", "strafe_spacing", "shield_break", "windburst"):
+        self.assertEqual(sorted(skills.discover()), ["axe_pvp", "shield_pvp", "sword_pvp"])  # only the core set ships
+        for sid in ("sword_pvp", "axe_pvp", "shield_pvp"):
             self.assertIn(sid, found)
         for m in found.values():
             for key in m["rewards"]:
@@ -62,24 +63,24 @@ class GatingTests(unittest.TestCase):
     def test_disabled_skill_blocks_its_rewards_and_items(self):
         import numpy as np
 
-        sset = skills.SkillSet(enabled=[s for s in skills.discover() if s != "windburst"])
-        self.assertIn("wind_charge_play_bonus", sset.blocked_rewards)
+        sset = skills.SkillSet(enabled=[s for s in skills.discover() if s != "axe_pvp"])
+        self.assertIn("shield_disable_bonus", sset.blocked_rewards)
         self.assertNotIn("hit_landed", sset.blocked_rewards)  # core rewards are never gated
         acts = np.zeros((2, 1, 9), dtype=np.int64)
-        acts[0, 0, -1] = skills.ITEM_ACTIONS.index("wind_charge")
+        acts[0, 0, -1] = skills.ITEM_ACTIONS.index("axe")
         acts[1, 0, -1] = skills.ITEM_ACTIONS.index("sword")
         out = sset.mask_actions(acts)
         self.assertEqual(out[0, 0, -1], 0)
         self.assertEqual(out[1, 0, -1], skills.ITEM_ACTIONS.index("sword"))
-        self.assertEqual(acts[0, 0, -1], skills.ITEM_ACTIONS.index("wind_charge"), "input must not be modified")
+        self.assertEqual(acts[0, 0, -1], skills.ITEM_ACTIONS.index("axe"), "input must not be modified")
 
     def test_reward_calculator_skips_gated_rewards(self):
         with tempfile.TemporaryDirectory() as tmp:
             calc = RewardCalculator(Path(tmp) / "rewards.json")
-            ev = {"hit": True, "wind_play": True}
+            ev = {"hit": True, "shield_disable": True}
             full = calc.compute(ev)
-            calc.skills = skills.SkillSet(enabled=[s for s in skills.discover() if s != "windburst"])
-            self.assertAlmostEqual(full - calc.compute(ev), DEFAULTS["wind_charge_play_bonus"])
+            calc.skills = skills.SkillSet(enabled=[s for s in skills.discover() if s != "axe_pvp"])
+            self.assertAlmostEqual(full - calc.compute(ev), DEFAULTS["shield_disable_bonus"])
 
     def test_python_hooks_adjust_reward_and_failures_are_contained(self):
         with tempfile.TemporaryDirectory() as tmp:

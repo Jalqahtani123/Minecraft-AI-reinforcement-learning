@@ -15,13 +15,13 @@ const { CHOICES } = require('../launcher');
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 
-const get = (port, p) =>
+const get = (port, p, headers = {}, method = 'GET') =>
   new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: p }, (res) => {
+    http.request({ host: '127.0.0.1', port, path: p, headers, method }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
-    }).on('error', reject);
+    }).on('error', reject).end();
   });
 
 async function withServer(fn) {
@@ -113,4 +113,31 @@ test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas
 test('launcher menu is limited to start / live-server / setup / update; panel features are not duplicated there', () => {
   assert.deepStrictEqual(Object.keys(CHOICES), ['1', '2', '3', '4']);
   assert.doesNotMatch(Object.values(CHOICES).join(' '), /fight|dashboard only|opponent/i);
+});
+
+test('HTML <-> localhost:3001: only /api/ping is readable cross-origin (file:// and local pages); everything else stays same-origin', async () => {
+  await withServer(async (port) => {
+    const ping = await get(port, '/api/ping', { origin: 'null' });
+    assert.strictEqual(ping.headers['access-control-allow-origin'], 'null');
+    assert.strictEqual((await get(port, '/api/ping', { origin: 'http://localhost:5500' })).headers['access-control-allow-origin'], 'http://localhost:5500');
+    assert.strictEqual((await get(port, '/api/ping', { origin: 'https://evil.example' })).headers['access-control-allow-origin'], undefined);
+    assert.strictEqual((await get(port, '/api/ping', { origin: 'null', 'access-control-request-method': 'GET' }, 'OPTIONS')).status, 204);
+    for (const p of ['/api/state', '/api/models', '/api/skills']) assert.strictEqual((await get(port, p, { origin: 'null' })).headers['access-control-allow-origin'], undefined, `${p} must not be cross-origin readable`);
+    const post = await get(port, '/api/skills', { origin: 'http://evil.example', 'content-type': 'application/json' }, 'POST');
+    assert.strictEqual(post.status, 403);
+  });
+});
+
+test('dashboard has the connection badge, offline help, file:// hand-off, core skill row, save chip and styled confirm dialog', () => {
+  const html = read('viewer', 'index.html');
+  const js = read('viewer', 'app.js');
+  for (const id of ['conn', 'conn-text', 'offline', 'file-splash', 'core-skills', 'save-chip', 'confirm-dialog']) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.match(html, /location\.protocol === 'file:'/);
+  assert.match(html, /http:\/\/localhost:3001\/api\/ping/);
+  assert.match(js, /Backend offline/);
+  assert.match(js, /Connected - /);
+  assert.match(js, /\/api\/ping/);
+  assert.match(js, /sword_pvp.*axe_pvp.*shield_pvp/);
+  assert.doesNotMatch(js, /\bconfirm\(/, 'native confirm() replaced by the styled dialog');
+  assert.match(read('viewer', 'style.css'), /tabular-nums/);
 });

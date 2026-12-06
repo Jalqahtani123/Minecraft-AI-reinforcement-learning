@@ -18,25 +18,25 @@
   "action_hooks": [
     {
       "name": "item:sword",
-      "description": "The 'sword' item action is available only while this skill is on."
+      "description": "The 'sword' item action is available only while this skill is on (Train or Freeze)."
     }
   ],
   "reward_hooks": [
     {
       "name": "sprint_crit_bonus",
-      "description": "Paid only while this skill is on (see config/rewards.json)."
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     },
     {
       "name": "w_tap_combo_bonus",
-      "description": "Paid only while this skill is on (see config/rewards.json)."
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     },
     {
       "name": "hit_select_bonus",
-      "description": "Paid only while this skill is on (see config/rewards.json)."
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     },
     {
       "name": "early_swing_penalty",
-      "description": "Paid only while this skill is on (see config/rewards.json)."
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     }
   ]
 }

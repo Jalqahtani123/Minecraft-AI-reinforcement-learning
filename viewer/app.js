@@ -483,6 +483,25 @@ document.querySelectorAll('[data-layer]').forEach((cb) => {
   });
 });
 
+// ---- styled confirmation dialog (replaces window.confirm) ------------------------------------------
+function confirmDialog(text, okLabel = 'Confirm', title = 'Are you sure?') {
+  const d = $('confirm-dialog');
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('confirm-ok').textContent = okLabel;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      d.close();
+      resolve(v);
+    };
+    $('confirm-ok').onclick = () => done(true);
+    $('confirm-cancel').onclick = () => done(false);
+    d.oncancel = () => resolve(false);
+    d.showModal();
+    $('confirm-cancel').focus();
+  });
+}
+
 // ---- API helpers ------------------------------------------------------------------------------
 async function post(url, body) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -816,6 +835,10 @@ function updateChooser(fr) {
   if (n && n.t !== lastNotice) {
     lastNotice = n.t;
     showError(n.text, n.level);
+    if (/^Saved /.test(n.text)) {
+      setSaveChip(n.text.replace(/^Saved models\/([^/]+)\/ on (\w+): /, 'Saved $1 ($2) - '));
+      refreshSaveChip();
+    } else if (/^NOT saved/.test(n.text)) setSaveChip(n.text, false);
   }
 }
 document.querySelectorAll('[data-close]').forEach((b) =>
@@ -898,6 +921,7 @@ document.querySelectorAll('[data-cmd]').forEach((b) => {
       const r = await post('/api/command', { cmd: b.dataset.cmd, arg: b.dataset.arg ?? null });
       status('cmd-status', r.message || 'ok', 'ok');
       status('quick-status', r.message || 'ok', 'ok');
+      if (b.dataset.cmd === 'save') setTimeout(refreshSaveChip, 1500);
     } catch (e) {
       status('cmd-status', e.message, 'err');
       status('quick-status', e.message, 'err');
@@ -1272,8 +1296,8 @@ async function loadBrains() {
   for (const t of d.trash) {
     trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()} - models/trash_backups/${t.id}`, '', [
       brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id })),
-      brainButton('Delete Forever', 'Permanently removes this one trashed brain (cannot be undone)', () => {
-        if (!confirm(`Permanently delete "${t.name}" from the trash? This cannot be undone.`)) return Promise.reject(cancelled('kept in trash'));
+      brainButton('Delete Forever', 'Permanently removes this one trashed brain (cannot be undone)', async () => {
+        if (!(await confirmDialog(`Permanently delete "${t.name}" from the trash? This cannot be undone.`, 'Delete forever', 'Delete forever?'))) throw cancelled('kept in trash');
         return post('/api/models/purge', { id: t.id });
       }),
     ]));
@@ -1319,7 +1343,7 @@ async function loadSkills() {
       reset.textContent = 'Reset Skill';
       reset.title = 'Wipes this skill\'s saved snapshot so it starts fresh';
       reset.addEventListener('click', async () => {
-        if (!confirm(`Reset "${k.name}"? Its saved snapshot is permanently deleted and the skill starts fresh. This cannot be undone.`)) return;
+        if (!(await confirmDialog(`Its saved snapshot is permanently deleted and the skill starts fresh. This cannot be undone.`, 'Reset skill', `Reset "${k.name}"?`))) return;
         try {
           status('brains-status', (await post('/api/skills/reset', { id: k.id })).message, 'ok');
           await loadSkills();
@@ -1389,19 +1413,99 @@ $('btn-manage').addEventListener('click', () => openBrains('brains'));
 $('btn-brains').addEventListener('click', () => openBrains('brains'));
 
 // ---- telemetry socket + boot --------------------------------------------------------------------------------
+const ORIGIN = location.origin;
+let wsUp = false;
+let pingOk = null;
+function setConn(state, text, title) {
+  const el = $('conn');
+  el.className = `conn ${state}`;
+  $('conn-text').textContent = text;
+  el.title = title || '';
+  $('offline').hidden = state === 'connected';
+  $('offline-url').textContent = ORIGIN;
+}
+function renderConn() {
+  if (pingOk === null) return setConn('connecting', 'Connecting...', `Contacting ${ORIGIN}`);
+  if (!pingOk) return setConn('offline', 'Backend offline', `${ORIGIN} does not answer. Start START.bat / ./start.sh; the dashboard reconnects by itself.`);
+  if (!wsUp) return setConn('connecting', 'Backend up - live feed starting', `${ORIGIN} answers; waiting for the live telemetry socket`);
+  setConn('connected', `Connected - ${location.host}`, `Live telemetry from ${ORIGIN}`);
+}
+async function pingLoop() {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const r = await fetch('/api/ping', { cache: 'no-store', signal: ctl.signal });
+    pingOk = r.ok;
+  } catch (_) {
+    pingOk = false;
+  }
+  clearTimeout(t);
+  renderConn();
+  setTimeout(pingLoop, pingOk && wsUp ? 5000 : 1500);
+}
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
-    $('conn').textContent = 'live';
-    $('conn').className = 'pill live on';
+    wsUp = true;
+    renderConn();
+    refreshSaveChip();
+    refreshCoreSkills();
   };
   ws.onmessage = (e) => applyFrame(JSON.parse(e.data));
   ws.onclose = () => {
-    $('conn').textContent = 'offline';
-    $('conn').className = 'pill live off';
+    wsUp = false;
+    renderConn();
     setTimeout(connect, 1500);
   };
 }
+// ---- Simple mode: core skill modes + safe-save status -------------------------------------------------
+const CORE_SKILLS = ['sword_pvp', 'axe_pvp', 'shield_pvp'];
+async function refreshCoreSkills() {
+  try {
+    const d = await (await fetch('/api/skills', { cache: 'no-store' })).json();
+    const box = $('core-skills');
+    box.replaceChildren();
+    for (const k of CORE_SKILLS.map((id) => d.skills.find((x) => x.id === id)).filter(Boolean)) {
+      const lab = document.createElement('label');
+      lab.className = `coreskill mode-${k.mode}`;
+      lab.title = `${k.description}`;
+      lab.innerHTML = '<span></span><select aria-label="Skill mode"></select>';
+      lab.querySelector('span').textContent = k.name.replace(' PvP', '').replace(' Defense', '');
+      const sel = lab.querySelector('select');
+      for (const [v, label] of SKILL_MODES) sel.add(new Option(label, v));
+      sel.value = k.mode;
+      sel.addEventListener('change', async () => {
+        try {
+          status('quick-status', (await post('/api/skills', { id: k.id, mode: sel.value })).message, 'ok');
+        } catch (e) {
+          status('quick-status', e.message, 'err');
+        }
+        refreshCoreSkills();
+      });
+      box.appendChild(lab);
+    }
+  } catch (_) {
+    /* backend offline: the connection badge already says so */
+  }
+}
+function setSaveChip(text, ok = true) {
+  const c = $('save-chip');
+  c.classList.toggle('ok', ok);
+  c.classList.toggle('bad', !ok);
+  c.querySelector('span').textContent = text;
+}
+async function refreshSaveChip() {
+  try {
+    const d = await fetchBrains();
+    const m = d.models.find((x) => x.active);
+    if (!m) return setSaveChip('No save yet', false);
+    const when = m.last_updated ? new Date(m.last_updated).toLocaleTimeString() : '--';
+    setSaveChip(`Saved ${when} - ${m.name} - ${Number(m.total_steps).toLocaleString()} steps - Elo ${m.elo === null ? '--' : Math.round(m.elo)}`);
+  } catch (_) {
+    /* spectators cannot list brains */
+  }
+}
+setInterval(() => wsUp && refreshSaveChip(), 20000);
 async function boot() {
   try {
     applyFrame(await refreshState());
@@ -1412,6 +1516,7 @@ async function boot() {
   loadHardware().catch((e) => status('hw-status', e.message, 'err'));
   fetchBrains().then(fillBrainSelect).catch(() => {}); // spectators cannot list brains; the dropdown stays empty for them
   loadPresets().catch(() => {});
+  pingLoop();
   connect();
 }
 
