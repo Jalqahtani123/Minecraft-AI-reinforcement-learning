@@ -17,13 +17,18 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 class HumanAim {
   constructor(cfg = {}, enabled = true) {
+    this.configure(cfg, enabled);
+    this.reset();
+  }
+
+  /** (Re)read the tuning values; also used by the dashboard's live combat tuning (no reset of the carried rotation). */
+  configure(cfg = {}, enabled = true) {
     this.enabled = enabled;
     this.sens = cfg.sensitivity ?? 0.5;
     this.accel = cfg.acceleration ?? 0.55;
     this.maxYaw = cfg.max_yaw_snap_deg ?? 35;
     this.maxPitch = cfg.max_pitch_snap_deg ?? 25;
     this.gcd = gcdDegrees(this.sens);
-    this.reset();
   }
 
   reset() {

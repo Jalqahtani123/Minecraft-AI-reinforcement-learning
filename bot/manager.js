@@ -41,6 +41,7 @@ class Manager {
     this.mode = 'idle';
     this.variant = 'stand';
     this.paused = false;
+    this.speed = 1; // dashboard speed preset (1 / 5 / 20): local-server tick rate = 20 x speed
     this.skill = cfg.play.skill;
     this.watchIndex = cfg.viewer.default_arena;
     this.bridge = null;
@@ -305,6 +306,15 @@ class Manager {
     this.viewer.setInfo({ paused: this.paused });
   }
 
+  /** Speed preset 1x / 5x / 20x: `/tick rate` on the local server (needs the op'd referee; no-op on external servers). */
+  setSpeed(mult) {
+    if (![1, 5, 20].includes(mult)) throw new Error('speed must be 1, 5 or 20');
+    this.speed = mult;
+    this.referee.run(`tick rate ${20 * mult}`);
+    this.viewer.setInfo({ speed_preset: mult });
+    return mult;
+  }
+
   setKit(preset) {
     this.kit = presetName(preset);
     this.arenas.forEach((a) => a.setKit(this.kit));
@@ -365,6 +375,7 @@ class Manager {
       a.kickReset();
       return r;
     });
+    this.viewer.recordStats(this.arenas, results); // dashboard: hit %, per-arena health (all arenas)
     const w = this.currentArena();
     if (w) this.viewer.onStep(w, results[w.index - 1]);
     return results;
@@ -438,6 +449,7 @@ class Manager {
   }
 
   async shutdown() {
+    if (this.speed !== 1) this.referee.run('tick rate 20'); // never leave the server fast-forwarded
     this.viewer.stop();
     this.arenas.forEach((a) => a.stop());
     await this._stopSolo();

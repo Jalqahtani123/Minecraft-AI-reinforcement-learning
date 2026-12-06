@@ -60,8 +60,18 @@ let showLabels = true;
 const lineMat = (color, opacity = 1, additive = false) =>
   new THREE.LineBasicMaterial({ color, transparent: opacity < 1 || additive, opacity, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false });
 
+/** Remove every child of a layer and free its GPU buffers (shared geometries are kept: they are reused by every rig). */
+function emptyLayer(g, keepGeometry = new Set()) {
+  for (const o of [...g.children]) {
+    g.remove(o);
+    if (o.geometry && !keepGeometry.has(o.geometry)) o.geometry.dispose();
+    const m = o.material;
+    if (m) (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose());
+  }
+}
+
 function buildArena(radius) {
-  for (const g of [layers.cage, layers.grid]) g.clear();
+  for (const g of [layers.cage, layers.grid]) emptyLayer(g);
   const size = radius * 2 + 1;
   const cage = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size, 7, size)), lineMat(C.cage, 0.5));
   cage.position.y = 3.5;
@@ -228,12 +238,51 @@ function makeFighter(f) {
 
 const fighters = new Map(); // name -> view
 
+/** Detach one fighter from the scene and free what it owns: its line materials, aim-ray buffer, arrow and HTML label. */
+function disposeFighter(v) {
+  for (const o of [v.rig, v.ring, v.box, v.ray, v.arrow]) o && o.parent && o.parent.remove(o);
+  for (const e of v.mats) e.m.dispose();
+  if (v.rayGeo) v.rayGeo.dispose();
+  if (v.arrow && v.arrow.dispose) v.arrow.dispose();
+  v.label.remove();
+}
+
 function removeFighter(name) {
   const v = fighters.get(name);
   if (!v) return;
-  for (const o of [v.rig, v.ring, v.box, v.ray, v.arrow]) o.parent && o.parent.remove(o);
-  v.label.remove();
+  disposeFighter(v);
   fighters.delete(name);
+}
+
+/**
+ * Arena tab switch: drop every fighter mesh, reach ring, aim ray / velocity arrow, label, health bar and floating
+ * damage / swing text of the previous arena in the same frame, so nothing from it can linger or freeze.
+ */
+function clearArenaView() {
+  for (const v of fighters.values()) disposeFighter(v);
+  fighters.clear();
+  for (const g of [layers.rigs, layers.reach, layers.rays, layers.velocity, layers.hitboxes]) emptyLayer(g);
+  $('labels').replaceChildren();
+  $('flashes').replaceChildren();
+  $('team-a').replaceChildren();
+  $('team-b').replaceChildren();
+}
+
+let shownArena = null; // arena index the scene currently shows
+let wantArena = null; // arena the user just clicked; frames of other arenas are ignored until it arrives
+let wantTimer = null;
+function selectArena(n) {
+  wantArena = n;
+  clearArenaView(); // immediately, not on the next telemetry frame
+  shownArena = n;
+  clearTimeout(wantTimer);
+  wantTimer = setTimeout(() => {
+    wantArena = null; // never wait forever if the server never confirms
+  }, 2500);
+  return post('/api/watch', { arena: n }).catch((e) => {
+    wantArena = null;
+    showError(e.message);
+  });
 }
 
 let center = { x: 0, y: 0, z: 0 };
@@ -241,6 +290,16 @@ let builtRadius = null;
 let reach = 3;
 
 function applyFrame(fr) {
+  if (wantArena !== null) {
+    if (fr.arena !== wantArena) return; // a late frame of the previous arena must not repopulate the scene
+    wantArena = null;
+    clearTimeout(wantTimer);
+  }
+  if (fr.arena !== shownArena) {
+    clearArenaView(); // arena changed (tab click in another window, server restart...)
+    shownArena = fr.arena;
+    center = { x: 0, y: 0, z: 0 };
+  }
   updateChooser(fr);
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
@@ -493,19 +552,17 @@ function updateHud(fr) {
   $('hw-active').textContent = i.gpu ? `Active: ${i.gpu}` : 'Active: -- (shown once the AI brain is running)';
   if (i.gpu_warning && i.gpu_warning !== lastGpuWarning) showError(i.gpu_warning, 'info');
   lastGpuWarning = i.gpu_warning || null;
-  $('elo').textContent = i.elo !== null && i.elo !== undefined ? Math.round(i.elo) : '--';
   $('win').textContent = pct(i.win_rate);
-  $('sps').textContent = i.sps ? Math.round(i.sps) : '--';
   $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
   $('mode').title = STAGES[i.stage] ? `Learning stage ${STAGES[i.stage]}` : '';
   if (fr.mode !== 'play' && fr.mode !== 'screen' && fr.mode !== 'idle' && STAGES[i.stage]) $('mode').textContent += ` ${STAGES[i.stage].split(' ')[0]}`;
-  $('btn-pause').textContent = fr.paused ? 'Resume' : 'Pause';
-  $('btn-pause').dataset.cmd = fr.paused ? 'resume' : 'pause';
   $('btn-stop').hidden = fr.mode === 'idle';
   $('btn-duel').textContent = i.deterministic ? 'Train Mode' : 'Duel Mode';
   $('btn-duel').dataset.cmd = i.deterministic ? 'train' : 'duel';
   if (document.activeElement !== $('team-select')) $('team-select').value = String(fr.team_size);
-  document.querySelectorAll('#kits button').forEach((b) => b.classList.toggle('on', !!fr.kit && fr.kit.startsWith(b.dataset.arg)));
+  if (document.activeElement !== $('kit-select') && fr.kit) $('kit-select').value = ['sword', 'axe_shield', 'utility'].includes(fr.kit) ? fr.kit : 'sword';
+  updateHero(fr);
+  updateTelemetry(fr);
   updateKeys(fr);
 
   const nav = $('arenas');
@@ -516,7 +573,7 @@ function updateHud(fr) {
     for (let n = 1; n <= fr.arenas; n++) {
       const b = document.createElement('button');
       b.textContent = `Arena ${String(n).padStart(2, '0')}`;
-      b.addEventListener('click', () => post('/api/watch', { arena: n }).catch((e) => showError(e.message)));
+      b.addEventListener('click', () => selectArena(n));
       nav.appendChild(b);
     }
   }
@@ -533,6 +590,178 @@ function updateHud(fr) {
           <span class="num">${f.hp === null || f.hp === undefined ? '?' : hp.toFixed(1)}</span></div>`;
       })
       .join('');
+  }
+}
+
+// ---- Simple / Advanced mode (persisted) ---------------------------------------------------------------------
+let uiMode = localStorage.getItem('pvprl.ui') === 'advanced' ? 'advanced' : 'simple';
+function setUiMode(mode) {
+  uiMode = mode === 'advanced' ? 'advanced' : 'simple';
+  localStorage.setItem('pvprl.ui', uiMode);
+  document.body.dataset.ui = uiMode;
+  if (uiMode === 'simple') {
+    $('drawer').classList.add('closed');
+    $('btn-drawer').setAttribute('aria-expanded', 'false');
+    $('brains').hidden = true;
+  }
+  requestAnimationFrame(resize); // the hero row height can change
+}
+document.querySelectorAll('[data-ui]').forEach((b) => b.addEventListener('click', () => setUiMode(b.dataset.ui)));
+setUiMode(uiMode);
+
+// ---- hero KPIs, quick controls -----------------------------------------------------------------------------------
+let run = { mode: 'idle', paused: false };
+function updateHero(fr) {
+  const i = fr.info || {};
+  const hit = fr.hit || {};
+  $('kpi-elo').textContent = i.elo !== null && i.elo !== undefined ? Math.round(i.elo) : '--';
+  $('kpi-hit').textContent = hit.pct === null || hit.pct === undefined ? '--' : `${Math.round(hit.pct * 100)}%`;
+  $('kpi-hit-sub').textContent = hit.swings ? `${hit.hits}/${hit.swings} swings, last 60 s` : 'last 60 s';
+  $('kpi-sps').textContent = i.sps ? Math.round(i.sps) : '--';
+  const bots = Math.max(1, (fr.active_arenas || 0) * (fr.team_size || 1)); // learner bots; real time = 20 steps/s each
+  $('kpi-speed').textContent = i.sps ? `x${(i.sps / (20 * bots)).toFixed(1)} real time (preset ${fr.speed || 1}x)` : `preset ${fr.speed || 1}x`;
+  $('kpi-arenas').textContent = `${fr.active_arenas ?? 0}/${fr.arenas ?? 0}`;
+  run = { mode: fr.mode, paused: !!fr.paused };
+  $('btn-run').textContent = fr.mode === 'idle' ? 'Start' : fr.paused ? 'Resume' : 'Pause';
+  document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === (fr.speed || 1)));
+  const range = $('arena-range');
+  range.max = String(Math.min(fr.max_arenas || 64, 64));
+  if (document.activeElement !== range) range.value = String(fr.arenas || range.value);
+  if (document.activeElement !== range) $('arena-out').textContent = String(fr.arenas || '--');
+  sample(fr);
+}
+$('btn-run').addEventListener('click', async () => {
+  try {
+    if (run.mode === 'idle') await startLearning();
+    else status('quick-status', (await post('/api/command', { cmd: run.paused ? 'resume' : 'pause', arg: null })).message || 'ok', 'ok');
+  } catch (e) {
+    status('quick-status', e.message, 'err');
+  }
+});
+document.querySelectorAll('[data-speed]').forEach((b) =>
+  b.addEventListener('click', async () => {
+    try {
+      status('quick-status', (await post('/api/speed', { preset: Number(b.dataset.speed) })).message, 'ok');
+    } catch (e) {
+      status('quick-status', e.message, 'err');
+    }
+  }),
+);
+$('arena-range').addEventListener('input', () => {
+  $('arena-out').textContent = $('arena-range').value;
+});
+$('arena-range').addEventListener('change', async () => {
+  try {
+    status('quick-status', (await post('/api/arenas', { n: Number($('arena-range').value) })).message, 'ok');
+  } catch (e) {
+    status('quick-status', e.message, 'err');
+  }
+});
+$('kit-select').addEventListener('change', async () => {
+  try {
+    const kit = $('kit-select').value;
+    const r = await post('/api/combat', { 'kit.preset': kit }); // saved to config/settings.json, applied live, trainer told
+    adoptSaved('combat', r.values || {});
+    status('quick-status', `Kit set to ${KITS[kit] || kit} (from the next round)`, 'ok');
+  } catch (e) {
+    status('quick-status', e.message, 'err');
+  }
+});
+$('deploy-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  status('deploy-status', 'deploying...');
+  try {
+    const r = await post('/api/start', { mode: 'fight', server: f.get('server'), team: 1, kit: $('kit-select').value, microsoft: f.get('microsoft') === 'on' });
+    status('deploy-status', r.message || 'started', 'ok');
+  } catch (err) {
+    status('deploy-status', err.message, 'err');
+  }
+});
+
+if (window.innerWidth < 760) $('deploy').open = false; // keep the 3D view clear on phones
+
+// ---- Advanced: telemetry + rolling charts ---------------------------------------------------------------------------
+const mbText = (mb) => (mb === null || mb === undefined ? '--' : mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+function updateTelemetry(fr) {
+  if (uiMode !== 'advanced') return;
+  const i = fr.info || {};
+  const sys = fr.sys || {};
+  $('t-backend').textContent = i.gpu ? `${gpuText(i)} (${i.gpu_device || '?'})` : '--';
+  $('t-dtype').textContent = i.dtype || (i.gpu ? 'float32' : '--');
+  $('t-vram').textContent = i.vram_total_mb ? `${mbText(i.vram_used_mb)} / ${mbText(i.vram_total_mb)}` : 'n/a for this backend';
+  $('t-ram').textContent = sys.ram_total_mb ? `${mbText(sys.ram_used_mb)} / ${mbText(sys.ram_total_mb)}` : '--';
+  $('t-node').textContent = sys.node_rss_mb ? mbText(sys.node_rss_mb) : '--';
+  const tps = $('t-tps');
+  tps.textContent = sys.tps === null || sys.tps === undefined ? '--' : sys.tps.toFixed(1);
+  tps.className = sys.tps === null || sys.tps === undefined ? '' : sys.tps < 12 ? 'bad' : sys.tps < 18 ? 'warn' : '';
+  const box = $('workers');
+  const list = sys.workers || [];
+  if (box.children.length !== list.length) box.replaceChildren(...list.map(() => document.createElement('span')));
+  list.forEach((w, k) => {
+    const el = box.children[k];
+    el.className = w.state;
+    el.textContent = `A${String(w.arena).padStart(2, '0')} ${w.state}`;
+    el.title = w.age_ms === null ? 'no step yet' : `last step ${Math.round(w.age_ms)} ms ago`;
+  });
+}
+
+const HISTORY = 120;
+const series = { elo: [], sps: [], win: [], hit: [] };
+let lastSample = 0;
+function sample(fr) {
+  const now = Date.now();
+  if (now - lastSample < 1000) return;
+  lastSample = now;
+  const i = fr.info || {};
+  const push = (k, v) => {
+    if (v === null || v === undefined || Number.isNaN(v)) return;
+    series[k].push(v);
+    if (series[k].length > HISTORY) series[k].shift();
+  };
+  push('elo', i.elo);
+  push('sps', i.sps);
+  push('win', i.win_rate === null || i.win_rate === undefined ? null : i.win_rate * 100);
+  push('hit', fr.hit && fr.hit.pct !== null ? fr.hit.pct * 100 : null);
+  if (uiMode === 'advanced') drawCharts();
+}
+function drawCharts() {
+  for (const cv of document.querySelectorAll('canvas[data-chart]')) {
+    if (!cv.offsetParent) continue; // tab not visible
+    const k = cv.dataset.chart;
+    const data = series[k];
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(cv.clientWidth * dpr));
+    const h = Math.max(1, Math.round(cv.clientHeight * dpr));
+    if (cv.width !== w || cv.height !== h) {
+      cv.width = w;
+      cv.height = h;
+    }
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    const last = data.length ? data[data.length - 1] : null;
+    $(`c-${k}`).textContent = last === null ? '--' : k === 'sps' || k === 'elo' ? String(Math.round(last)) : `${last.toFixed(0)}%`;
+    if (data.length < 2) continue;
+    let lo = Math.min(...data);
+    let hi = Math.max(...data);
+    if (k === 'win' || k === 'hit') [lo, hi] = [0, Math.max(100, hi)];
+    if (hi - lo < 1e-6) hi = lo + 1;
+    g.strokeStyle = '#1e293b';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(0, h - 0.5);
+    g.lineTo(w, h - 0.5);
+    g.stroke();
+    g.strokeStyle = '#22d3ee';
+    g.lineWidth = 1.5 * dpr;
+    g.beginPath();
+    data.forEach((v, n) => {
+      const x = (n / (HISTORY - 1)) * w;
+      const y = h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
+      if (n === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    });
+    g.stroke();
   }
 }
 
@@ -573,10 +802,10 @@ function hideChooser() {
 function updateChooser(fr) {
   const idle = fr.mode === 'idle';
   $('boot').hidden = fr.server_ready !== false;
-  for (const id of ['card-train', 'card-fight', 'btn-learn', 'btn-fight']) $(id).disabled = fr.server_ready === false;
+  for (const id of ['card-train', 'card-fight', 'btn-run', 'btn-fight']) $(id).disabled = fr.server_ready === false;
   if (idle && wasIdle !== true) {
     if (wasIdle === false) status('wizard-status', 'Stopped. Pick what to do next.', 'ok');
-    if (!chooserDismissed) $('chooser').hidden = false;
+    if (!chooserDismissed && uiMode === 'advanced') $('chooser').hidden = false; // Simple mode uses the Start button instead
   }
   if (!idle) {
     hideChooser(); // auto-close as soon as any mode starts
@@ -610,15 +839,18 @@ async function startMode(body, label) {
   try {
     const r = await post('/api/start', body);
     status('wizard-status', r.message || 'started', 'ok');
+    if (uiMode === 'simple') status('quick-status', r.message || 'started', 'ok');
     hideChooser();
   } catch (e) {
-    status('wizard-status', e.message, 'err');
-    showChooser(wizardCard);
+    if (uiMode === 'simple') status('quick-status', e.message, 'err');
+    else {
+      status('wizard-status', e.message, 'err');
+      showChooser(wizardCard);
+    }
   }
 }
 const startLearning = () => startMode({ mode: 'train' }, 'Starting the learning cycle (resumes at your current stage)');
 $('card-train').addEventListener('click', startLearning);
-$('btn-learn').addEventListener('click', startLearning);
 $('card-fight').addEventListener('click', () => openCard('fight'));
 $('card-screen').addEventListener('click', () => openCard('screen'));
 $('btn-fight').addEventListener('click', () => showChooser('fight'));
@@ -649,14 +881,26 @@ $('btn-drawer').addEventListener('click', () => {
   const d = $('drawer');
   d.classList.toggle('closed');
   $('btn-drawer').setAttribute('aria-expanded', String(!d.classList.contains('closed')));
+  drawCharts();
 });
+document.querySelectorAll('[data-tab]').forEach((b) =>
+  b.addEventListener('click', () => {
+    document.querySelectorAll('[data-tab]').forEach((t) => t.classList.toggle('on', t === b));
+    document.querySelectorAll('[data-pane]').forEach((p) => {
+      p.hidden = p.dataset.pane !== b.dataset.tab;
+    });
+    drawCharts();
+  }),
+);
 document.querySelectorAll('[data-cmd]').forEach((b) => {
   b.addEventListener('click', async () => {
     try {
       const r = await post('/api/command', { cmd: b.dataset.cmd, arg: b.dataset.arg ?? null });
       status('cmd-status', r.message || 'ok', 'ok');
+      status('quick-status', r.message || 'ok', 'ok');
     } catch (e) {
       status('cmd-status', e.message, 'err');
+      status('quick-status', e.message, 'err');
     }
   });
 });
@@ -756,94 +1000,185 @@ async function saveHardware(compute, custom) {
 $('hw-select').addEventListener('change', () => saveHardware($('hw-select').value, $('hw-custom').value.trim()));
 $('hw-custom').addEventListener('change', () => saveHardware('other', $('hw-custom').value.trim()));
 
-// ---- live reward sliders + presets -------------------------------------------------------------------------
+// ---- Live Reward & Combat Tuning: one panel, one Save (config/rewards.json + config/settings.json) ------------------
+// Inputs are built once and updated in place, so saving or hot-reloading never resets the sliders.
 let rewardMeta = {};
-let saveTimer = null;
-const pendingRewards = {};
-function queueReward(key, value) {
-  pendingRewards[key] = value;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    const body = { ...pendingRewards };
-    for (const k of Object.keys(pendingRewards)) delete pendingRewards[k];
-    try {
-      await post('/api/rewards', body);
-      status('rewards-status', `saved ${Object.keys(body).join(', ')}`, 'ok');
-    } catch (e) {
-      status('rewards-status', e.message, 'err');
-    }
-  }, 350);
+let combatMeta = {};
+const saved = { rewards: {}, combat: {} }; // last values known to be on disk
+const dirty = { rewards: {}, combat: {} }; // edits not saved yet
+const inputs = { rewards: {}, combat: {} }; // key -> {rows, set(value)}
+const fmt = (v) => (Number.isInteger(v) ? String(v) : String(Number(v.toFixed(4))));
+function markDirty(kind, key, value) {
+  if (saved[kind][key] === value) delete dirty[kind][key];
+  else dirty[kind][key] = value;
+  inputs[kind][key].row.classList.toggle('dirty', key in dirty[kind]);
+  const n = Object.keys(dirty.rewards).length + Object.keys(dirty.combat).length;
+  $('tuning-save').disabled = !n;
+  $('tuning-revert').disabled = !n;
+  status('rewards-status', n ? `${n} unsaved change${n === 1 ? '' : 's'}` : '');
 }
-function renderPresets(presets) {
-  const row = $('presets');
-  row.innerHTML = '';
-  for (const [id, p] of Object.entries(presets || {})) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = p.label;
-    b.title = p.about;
-    b.dataset.preset = id;
-    b.addEventListener('click', async () => {
-      try {
-        await post('/api/rewards', p.values);
-        await loadRewards();
-        $('preset-about').textContent = `${p.label}: ${p.about}`;
-        status('rewards-status', `${p.label} applied - used from the next rollout`, 'ok');
-      } catch (e) {
-        status('rewards-status', e.message, 'err');
-      }
-    });
-    row.appendChild(b);
-  }
+function edit(kind, key, value) {
+  inputs[kind][key].set(value);
+  markDirty(kind, key, value);
 }
-async function loadRewards() {
-  const { values, meta, presets } = await (await fetch('/api/rewards')).json();
-  rewardMeta = meta;
-  renderPresets(presets);
-  for (const b of $('presets').children) {
-    b.classList.toggle('on', Object.entries(presets[b.dataset.preset].values).every(([k, v]) => Math.abs(values[k] - v) < 1e-9));
-  }
+function rangeRow(kind, key, m, label, className) {
+  const row = document.createElement('div');
+  row.className = className;
+  const start = saved[kind][key];
+  row.innerHTML = `<span title="${key}"></span>
+    <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">
+    <input type="number" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">`;
+  row.querySelector('span').textContent = label;
+  const [range, num] = row.querySelectorAll('input');
+  const clampTo = (v) => Math.min(Number(m.max), Math.max(Number(m.min), Number(v)));
+  range.addEventListener('input', () => edit(kind, key, Number(range.value)));
+  num.addEventListener('change', () => edit(kind, key, Number.isFinite(Number(num.value)) ? clampTo(num.value) : saved[kind][key]));
+  inputs[kind][key] = { row, set: (v) => { range.value = v; num.value = fmt(Number(v)); } };
+  return row;
+}
+function renderCombat(values, meta, presets) {
+  combatMeta = meta;
+  const form = $('combat');
+  form.replaceChildren();
   const groups = {};
   for (const [key, m] of Object.entries(meta)) (groups[m.group] ||= []).push(key);
-  const form = $('rewards');
-  form.innerHTML = '';
   for (const [group, keys] of Object.entries(groups)) {
     const fs = document.createElement('fieldset');
     fs.innerHTML = `<legend>${group}</legend>`;
     for (const key of keys) {
       const m = meta[key];
-      const row = document.createElement('div');
-      row.className = 'rw';
-      const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
-      row.innerHTML = `<span class="${tone}" title="${key} (default ${m.default})">${m.label || key}</span>
-        <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${values[key]}">
-        <input type="number" step="${m.step}" value="${values[key]}">`;
-      const [range, num] = row.querySelectorAll('input');
-      range.addEventListener('input', () => {
-        num.value = range.value;
-        queueReward(key, Number(range.value));
-      });
-      num.addEventListener('change', () => {
-        range.value = num.value;
-        queueReward(key, Number(num.value));
-      });
+      saved.combat[key] = values[key];
+      let row;
+      if (m.type === 'bool') {
+        row = document.createElement('label');
+        row.className = 'cb wide';
+        row.innerHTML = '<span></span><input type="checkbox">';
+        row.querySelector('span').textContent = m.label;
+        const cb = row.querySelector('input');
+        cb.checked = !!values[key];
+        cb.addEventListener('change', () => edit('combat', key, cb.checked));
+        inputs.combat[key] = { row, set: (v) => { cb.checked = !!v; } };
+      } else if (m.type === 'enum') {
+        row = document.createElement('label');
+        row.className = 'cb wide';
+        row.innerHTML = '<span></span><select></select>';
+        row.querySelector('span').textContent = m.label;
+        const sel = row.querySelector('select');
+        for (const o of m.options) sel.add(new Option(KITS[o] || o, o));
+        sel.value = values[key];
+        sel.addEventListener('change', () => edit('combat', key, sel.value));
+        inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
+      } else row = rangeRow('combat', key, m, m.label, 'cb');
       fs.appendChild(row);
     }
     form.appendChild(fs);
   }
+  const bar = $('aim-presets');
+  bar.replaceChildren();
+  for (const [id, p] of Object.entries(presets || {})) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `Aim: ${p.label}`;
+    b.title = p.about;
+    b.addEventListener('click', () => Object.entries(p.values).forEach(([k, v]) => edit('combat', k, v)));
+    bar.appendChild(b);
+  }
 }
-$('rewards-reset').addEventListener('click', async () => {
+function renderRewards(values, meta, presets) {
+  rewardMeta = meta;
+  const row = $('presets');
+  row.replaceChildren();
+  for (const p of Object.values(presets || {})) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = p.label;
+    b.title = p.about;
+    b.addEventListener('click', () => {
+      for (const [k, v] of Object.entries(p.values)) if (k in inputs.rewards) edit('rewards', k, v);
+      $('preset-about').textContent = `${p.label}: ${p.about} Press Save to use it.`;
+    });
+    row.appendChild(b);
+  }
+  const groups = {};
+  for (const [key, m] of Object.entries(meta)) (groups[m.group] ||= []).push(key);
+  const form = $('rewards');
+  form.replaceChildren();
+  for (const [group, keys] of Object.entries(groups)) {
+    const fs = document.createElement('fieldset');
+    fs.innerHTML = `<legend>${group}</legend>`;
+    for (const key of keys) {
+      const m = meta[key];
+      saved.rewards[key] = values[key];
+      const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
+      const r = rangeRow('rewards', key, m, m.label || key, 'rw');
+      r.querySelector('span').className = tone;
+      r.querySelector('span').title = `${key} (default ${m.default})`;
+      fs.appendChild(r);
+    }
+    form.appendChild(fs);
+  }
+}
+async function loadTuning() {
+  const [rw, cb] = await Promise.all([fetch('/api/rewards').then((r) => r.json()), fetch('/api/combat').then((r) => r.json())]);
+  for (const k of ['rewards', 'combat']) {
+    saved[k] = {};
+    for (const key of Object.keys(dirty[k])) delete dirty[k][key];
+    inputs[k] = {};
+  }
+  renderRewards(rw.values, rw.meta, rw.presets);
+  renderCombat(cb.values, cb.meta, cb.presets);
+  $('tuning-save').disabled = $('tuning-revert').disabled = true;
+}
+const loadRewards = loadTuning; // PIN unlock re-reads the panel
+/** After Save / external change: adopt the server's values without touching inputs the user is still editing. */
+function adoptSaved(kind, values) {
+  for (const [key, v] of Object.entries(values)) {
+    if (!(key in inputs[kind])) continue;
+    saved[kind][key] = v;
+    if (!(key in dirty[kind])) inputs[kind][key].set(v);
+  }
+}
+$('tuning-save').addEventListener('click', async () => {
+  const body = { rewards: { ...dirty.rewards }, combat: { ...dirty.combat } };
+  $('tuning-save').disabled = true;
   try {
-    await post('/api/rewards', Object.fromEntries(Object.entries(rewardMeta).map(([k, m]) => [k, m.default])));
-    await loadRewards();
-    status('rewards-status', 'defaults restored', 'ok');
+    const r = await post('/api/tuning', body);
+    for (const kind of ['rewards', 'combat']) {
+      for (const key of Object.keys(body[kind])) {
+        saved[kind][key] = body[kind][key];
+        delete dirty[kind][key];
+        inputs[kind][key].row.classList.remove('dirty');
+      }
+    }
+    adoptSaved('rewards', r.rewards || {});
+    adoptSaved('combat', r.values || {});
+    $('tuning-revert').disabled = true;
+    status('rewards-status', r.message, 'ok');
+    status('quick-status', 'Settings saved', 'ok');
   } catch (e) {
+    $('tuning-save').disabled = false;
     status('rewards-status', e.message, 'err');
   }
 });
+$('tuning-revert').addEventListener('click', () => {
+  for (const kind of ['rewards', 'combat']) {
+    for (const key of Object.keys(dirty[kind])) {
+      inputs[kind][key].set(saved[kind][key]);
+      inputs[kind][key].row.classList.remove('dirty');
+      delete dirty[kind][key];
+    }
+  }
+  $('tuning-save').disabled = $('tuning-revert').disabled = true;
+  status('rewards-status', 'edits reverted', 'ok');
+});
+$('rewards-reset').addEventListener('click', () => {
+  for (const [key, m] of Object.entries(rewardMeta)) edit('rewards', key, m.default);
+  status('rewards-status', 'defaults filled in - press Save to use them', 'ok');
+});
 
-// ---- AI brains: self-contained folders in models/ ---------------------------------------------------------------
+// ---- Brains folder manager: self-contained folders in models/ + recoverable trash --------------------------------
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility' };
 function brainButton(label, title, run) {
   const b = document.createElement('button');
   b.textContent = label;
@@ -867,33 +1202,41 @@ function brainRow(text, meta, cls, buttons) {
   for (const b of buttons) li.querySelector('.btns').appendChild(b);
   return li;
 }
+function showBrainTab(tab) {
+  document.querySelectorAll('[data-btab]').forEach((b) => b.classList.toggle('on', b.dataset.btab === tab));
+  $('brain-list').hidden = tab !== 'brains';
+  $('trash-list').hidden = tab !== 'trash';
+}
+document.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => showBrainTab(b.dataset.btab)));
 async function loadBrains() {
   const r = await fetch('/api/models', { cache: 'no-store' });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
   const list = $('brain-list');
-  list.innerHTML = '';
-  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Click Train and the first one is saved automatically.</span></li>';
+  list.replaceChildren();
+  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Press Start and the first one is saved automatically.</span></li>';
   for (const m of d.models) {
-    const tags = [m.active ? 'IN USE' : '', m.opponent ? 'SPARRING' : ''].filter(Boolean).join(' - ');
-    const meta = `Elo ${m.elo === null ? '--' : Math.round(m.elo)} - ${Number(m.total_steps).toLocaleString()} steps - ${fmtSize(m.size)}${tags ? ` - ${tags}` : ''}`;
+    const tags = [m.active ? 'ACTIVE' : '', m.opponent ? 'SPARRING' : ''].filter(Boolean).join(' + ');
+    const meta = [`Elo ${m.elo === null ? '--' : Math.round(m.elo)}`, `${Number(m.total_steps).toLocaleString()} steps`, m.kit_preset ? `kit ${KITS[m.kit_preset] || m.kit_preset}` : 'kit --', fmtSize(m.size), tags].filter(Boolean).join(' - ');
     const btns = [];
-    if (!m.active) btns.push(brainButton('Use', 'Make this the brain that trains / fights (switches live)', () => post('/api/models/select', { name: m.name })));
+    if (!m.active) btns.push(brainButton('Set Active Brain', 'Train / fight with this brain (switches live; the current one is saved first)', () => post('/api/models/select', { name: m.name })));
     btns.push(m.opponent
-      ? brainButton('Stop sparring', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
-      : brainButton('Spar against', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
-    btns.push(brainButton('Delete', 'Moves the folder to models/trash_backups/ - it can be restored', () => post('/api/models/delete', { name: m.name })));
-    list.appendChild(brainRow(m.name, meta, m.active ? 'active' : '', btns));
+      ? brainButton('Clear Sparring Opponent', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
+      : brainButton('Set Sparring Opponent', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
+    btns.push(brainButton('Delete (Move to Trash)', 'Moves the folder to models/trash_backups/ - you can restore it', () => post('/api/models/delete', { name: m.name })));
+    list.appendChild(brainRow(m.name, meta, m.active ? 'active' : m.opponent ? 'sparring' : '', btns));
   }
   const trash = $('trash-list');
-  trash.innerHTML = '';
-  $('trash-title').hidden = !d.trash.length;
+  trash.replaceChildren();
+  $('trash-count').textContent = d.trash.length ? `(${d.trash.length})` : '';
+  if (!d.trash.length) trash.innerHTML = '<li><span class="meta">Trash is empty. Deleted brains wait here in models/trash_backups/ until you restore them.</span></li>';
   for (const t of d.trash) {
-    trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()}`, '', [brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id }))]));
+    trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()} - models/trash_backups/${t.id}`, '', [brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id }))]));
   }
 }
 $('btn-brains').addEventListener('click', async () => {
   $('brains').hidden = false;
+  showBrainTab('brains');
   status('brains-status', '');
   try {
     await loadBrains();
@@ -922,7 +1265,7 @@ async function boot() {
   } catch (_) {
     /* server still starting */
   }
-  loadRewards().catch((e) => status('rewards-status', e.message, 'err'));
+  loadTuning().catch((e) => status('rewards-status', e.message, 'err'));
   loadHardware().catch((e) => status('hw-status', e.message, 'err'));
   connect();
 }

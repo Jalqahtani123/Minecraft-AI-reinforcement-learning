@@ -25,7 +25,7 @@ from rl.brains import clean_name, ensure_brains, read_json
 from rl.config import CONFIG_DIR, ROOT, load_settings
 from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.dashboard import Dashboard
-from rl.device import device_label, get_device, hud_info, move_model, select_device
+from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
 from rl.netinfo import dashboard_banner
 from rl.opponent import OpponentPool
@@ -55,6 +55,7 @@ class Session:
         self.max_steps = None  # rl.starter: stop after this many env steps
         self.gpu = None  # "Intel(R) Arc(TM) 140V GPU (xpu)", "CPU", ... for the dashboard badge
         self.device = "cpu"
+        self.pending_settings = False
         self.pending_device = None  # (compute_device, custom_device) from the dashboard, applied between rollouts
         self.hw = None  # ResolvedDevice of the last dashboard switch
 
@@ -115,6 +116,7 @@ class Session:
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
+            **memory_info(self.device),
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
 
@@ -150,6 +152,21 @@ class Session:
             print(f"[brain] sparring against {opp} (frozen)")
         except Exception as exc:
             print(f"[brain] sparring brain {opp} not used: {exc}")
+
+    def apply_pending_settings(self) -> None:
+        """Re-read config/settings.json (combat / round / aim / reaction delay tuning) between rollouts."""
+        if not self.pending_settings:
+            return
+        self.pending_settings = False
+        try:
+            fresh = load_settings()
+        except Exception as exc:  # a half-edited file must not stop training
+            print(f"\n[settings] could not reload config/settings.json: {exc}")
+            return
+        self.settings.clear()
+        self.settings.update(fresh)
+        self.venv.set_reaction_delay(int(fresh.get("reaction_delay_ticks", 0)))
+        print("\n[settings] config/settings.json reloaded - new combat settings apply from this rollout")
 
     def apply_pending_device(self) -> None:
         """Compute Hardware Selector: move the model to the newly chosen device without restarting training."""
@@ -237,6 +254,9 @@ class Session:
         kind = ev.get("type")
         if kind == "brain":  # dashboard / launcher changed the active or sparring brain
             self.reload_brain()
+            return None
+        if kind == "settings":  # dashboard "Save": config/settings.json is re-read at the end of the rollout
+            self.pending_settings = True
             return None
         if kind == "device":  # applied at the end of the current rollout
             self.pending_device = (ev.get("compute_device", "auto"), ev.get("custom_device", ""))
@@ -345,6 +365,7 @@ class TrainCallback(BaseCallback):
     def _on_rollout_end(self) -> None:
         s = self.sess
         s.apply_pending_device()
+        s.apply_pending_settings()
         if s.venv.rewards.reload():
             print("\n[rewards] config/rewards.json changed - new weights apply from this rollout")
         if s.venv.selfplay and self.num_timesteps - self._last_opp >= self.opp_every:

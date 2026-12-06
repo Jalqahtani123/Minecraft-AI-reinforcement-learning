@@ -17,30 +17,51 @@
   <!-- row 1: top bar (56px) -->
   <header id="topbar">
     <div class="brand">PVP <span>RL</span></div>
+    <div class="modeswitch" role="group" aria-label="Dashboard mode">
+      <button type="button" data-ui="simple" title="Clean view: KPIs, start / pause, save, speed, arenas, kit, deploy">Simple</button>
+      <button type="button" data-ui="advanced" title="Adds the control hub, hardware telemetry, charts and the brains folder manager">Advanced</button>
+    </div>
     <div class="pills">
-      <div class="pill" id="pill-hw" title="Hardware the AI brain runs on"><label>Hardware</label><b id="gpu">--</b></div>
       <div class="pill"><label>Mode</label><b id="mode">--</b></div>
-      <div class="pill"><label>Elo</label><b id="elo">--</b></div>
-      <div class="pill"><label>Steps/s</label><b id="sps">--</b></div>
-      <div class="pill"><label>Win %</label><b id="win">--</b></div>
+      <div class="pill adv" id="pill-hw" title="Hardware the AI brain runs on"><label>Hardware</label><b id="gpu">--</b></div>
+      <div class="pill adv"><label>Win %</label><b id="win">--</b></div>
       <div class="pill live off" id="conn">offline</div>
     </div>
-    <div class="actions">
-      <button id="btn-learn" data-control class="primary">Start Learning</button>
+    <div class="actions adv">
       <button id="btn-fight" data-control>Fight Bot</button>
       <button id="btn-screen" data-thispc>Screen Control [F8]</button>
       <button id="btn-stop" data-control hidden>Stop</button>
-      <button id="btn-pause" data-control data-cmd="pause">Pause</button>
-      <button id="btn-save" data-control data-cmd="save">Save</button>
       <button id="btn-brains" data-control>Brains</button>
-      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer">Rewards &amp; Hardware</button>
+      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer">Control Hub</button>
     </div>
   </header>
 
-  <!-- row 2: arena selector strip (40px) -->
+  <!-- row 2: hero KPIs + quick controls -->
+  <section id="hero" aria-label="Key numbers and quick controls">
+    <div class="kpis">
+      <div class="kpi"><label>Elo</label><b id="kpi-elo">--</b><small id="kpi-elo-sub">&nbsp;</small></div>
+      <div class="kpi"><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub">last 60 s</small></div>
+      <div class="kpi"><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 steps/s per learner bot)">--</small></div>
+      <div class="kpi"><label>Active Arenas</label><b id="kpi-arenas">--</b><small>running / total</small></div>
+    </div>
+    <div class="quick" data-control>
+      <button id="btn-run" class="primary" disabled>Start</button>
+      <button id="btn-save" data-cmd="save">Save Brain</button>
+      <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Experimental: sets the local server tick rate (20 x preset). Bot physics stays at 20 Hz, so cooldown timing can drift at 5x and above.">
+        <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20">20x+</button>
+      </div>
+      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="64" step="1" value="8"><output id="arena-out">--</output></label>
+      <label class="slider">Kit
+        <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option></select>
+      </label>
+      <span id="quick-status" class="status" role="status"></span>
+    </div>
+  </section>
+
+  <!-- row 3: arena selector strip (40px) -->
   <nav id="arenas" aria-label="Arena selector"></nav>
 
-  <!-- row 3: 3D view with its overlays -->
+  <!-- row 4: 3D view with its overlays -->
   <main id="stage-area">
     <div id="scene"></div>
     <div id="labels"></div>
@@ -53,6 +74,17 @@
       </div>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
+
+    <details id="deploy" class="floating" data-control open>
+      <summary>Deploy to Server</summary>
+      <form id="deploy-form" autocomplete="off">
+        <label>Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false" aria-label="Server address"></label>
+        <label class="check"><input type="checkbox" name="microsoft"> Microsoft login</label>
+        <button type="submit" class="primary">Deploy bot</button>
+        <small class="hint">Sends the active brain as 1 bot (1.21.11). 127.0.0.1:25565 is the local server.</small>
+        <span id="deploy-status" class="status" role="status"></span>
+      </form>
+    </details>
 
     <div id="hud-left">
       <section id="teams">
@@ -68,24 +100,30 @@
       </div>
     </div>
 
-    <!-- collapsible right drawer (closed by default) -->
-    <aside id="drawer" class="closed" aria-label="Rewards and hardware">
+    <!-- Advanced: Control Hub drawer (closed by default) -->
+    <aside id="drawer" class="closed adv" aria-label="Control hub">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="tuning" class="on">Tuning</button>
+        <button role="tab" data-tab="telemetry">Telemetry</button>
+        <button role="tab" data-tab="charts">Charts</button>
+        <button role="tab" data-tab="more">Share &amp; View</button>
+      </div>
       <div class="drawer-body">
-        <h3>Compute Hardware <small>where the neural network runs; switches live, no restart</small></h3>
-        <select id="hw-select" aria-label="Compute Hardware">
-          <option value="auto">Auto (Fastest Available)</option>
-          <option value="cpu">CPU (Any PC)</option>
-          <option value="xpu">Integrated Graphics [Intel Arc XPU]</option>
-          <option value="cuda">NVIDIA GPU [CUDA]</option>
-          <option value="other">Other GPU (AMD / Apple / Custom)</option>
-        </select>
-        <input id="hw-custom" hidden maxlength="20" spellcheck="false" autocomplete="off"
-          placeholder="custom device: mps, cuda:1, xpu:0 (empty = detect)">
-        <p class="hint" id="hw-active">Active: --</p>
-        <div id="hw-status" class="status"></div>
 
-        <div data-control>
-          <h3>Team Size &amp; Kit</h3>
+        <section class="tab" data-pane="tuning" data-control>
+          <h3>Live Reward &amp; Combat Tuning <small>Save writes config/rewards.json and config/settings.json; used from the next rollout</small></h3>
+          <div class="buttons" id="presets"></div>
+          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it.</p>
+          <div class="buttons" id="aim-presets"></div>
+          <form id="combat" autocomplete="off"></form>
+          <form id="rewards" autocomplete="off"></form>
+          <div class="buttons sticky">
+            <button type="button" id="tuning-save" class="primary" disabled>Save</button>
+            <button type="button" id="tuning-revert" disabled>Revert</button>
+            <button type="button" id="rewards-reset">Reset rewards to defaults</button>
+          </div>
+          <div id="rewards-status" class="status"></div>
+          <h3>Team Size</h3>
           <label class="field">Team size
             <select id="team-select" aria-label="Team size">
               <option value="1">1v1</option><option value="2">2v2</option><option value="3">3v3</option>
@@ -94,48 +132,74 @@
               <option value="10">10v10</option>
             </select>
           </label>
-          <div class="buttons" id="kits">
-            <button data-cmd="kit" data-arg="sword">Sword</button>
-            <button data-cmd="kit" data-arg="axe">Axe+Shield</button>
-            <button data-cmd="kit" data-arg="utility">Full Utility</button>
-          </div>
           <div class="buttons"><button id="btn-duel" data-cmd="duel">Duel Mode</button></div>
           <div id="cmd-status" class="status"></div>
+        </section>
 
-          <h3>Live Reward Sliders <small>saved to config/rewards.json, used from the next rollout</small></h3>
-          <div class="buttons" id="presets"></div>
-          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it.</p>
-          <form id="rewards" autocomplete="off"></form>
-          <div class="buttons"><button type="button" id="rewards-reset">Reset to defaults</button></div>
-          <div id="rewards-status" class="status"></div>
-        </div>
+        <section class="tab" data-pane="telemetry" hidden>
+          <h3>Hardware &amp; Worker Telemetry</h3>
+          <dl class="stats" id="telemetry">
+            <dt>Backend</dt><dd id="t-backend">--</dd>
+            <dt>Precision</dt><dd id="t-dtype">--</dd>
+            <dt>VRAM</dt><dd id="t-vram">--</dd>
+            <dt>System RAM</dt><dd id="t-ram">--</dd>
+            <dt>Bot server (Node)</dt><dd id="t-node">--</dd>
+            <dt>PaperMC TPS</dt><dd id="t-tps">--</dd>
+          </dl>
+          <h3>Per-worker health <small>one worker = one arena</small></h3>
+          <div id="workers" class="workers"></div>
+          <div data-control>
+            <h3>Compute Hardware <small>where the neural network runs; switches live, no restart</small></h3>
+            <select id="hw-select" aria-label="Compute Hardware">
+              <option value="auto">Auto (Fastest Available)</option>
+              <option value="cpu">CPU (Any PC)</option>
+              <option value="xpu">Integrated Graphics [Intel Arc XPU]</option>
+              <option value="cuda">NVIDIA GPU [CUDA]</option>
+              <option value="other">Other GPU (AMD / Apple / Custom)</option>
+            </select>
+            <input id="hw-custom" hidden maxlength="20" spellcheck="false" autocomplete="off"
+              placeholder="custom device: mps, cuda:1, xpu:0 (empty = detect)">
+            <p class="hint" id="hw-active">Active: --</p>
+            <div id="hw-status" class="status"></div>
+          </div>
+        </section>
 
-        <h3>Share &amp; Access</h3>
-        <p class="hint">You are: <b id="role">--</b></p>
-        <div class="buttons">
-          <button id="btn-pin" class="ghost" hidden>Enter PIN</button>
-          <button id="btn-share" data-thispc>Share Online</button>
-        </div>
-        <div id="share-panel" hidden>
-          <p class="status" id="share-state"></p>
-          <div class="share-row"><input id="share-url" readonly placeholder="https://....trycloudflare.com"><button id="btn-copy" disabled>Copy</button></div>
-          <p class="hint">Visitors can <b>watch</b>. To let a friend control the bot, give them the Host PIN <b id="share-pin">----</b>.</p>
-        </div>
+        <section class="tab" data-pane="charts" hidden>
+          <h3>Rolling Training Charts <small>last 2 minutes, one point per second</small></h3>
+          <div class="chart"><div class="chart-h"><span>Elo</span><b id="c-elo">--</b></div><canvas data-chart="elo" height="90"></canvas></div>
+          <div class="chart"><div class="chart-h"><span>Steps/s</span><b id="c-sps">--</b></div><canvas data-chart="sps" height="90"></canvas></div>
+          <div class="chart"><div class="chart-h"><span>Win %</span><b id="c-win">--</b></div><canvas data-chart="win" height="90"></canvas></div>
+          <div class="chart"><div class="chart-h"><span>Hit %</span><b id="c-hit">--</b></div><canvas data-chart="hit" height="90"></canvas></div>
+        </section>
 
-        <h3>View</h3>
-        <div class="buttons cams">
-          <button data-cam="follow" class="on">Follow</button><button data-cam="side">Side</button><button data-cam="top">Top</button>
-        </div>
-        <div class="toggles">
-          <label><input type="checkbox" data-layer="cage" checked>Cage</label>
-          <label><input type="checkbox" data-layer="grid" checked>Grid</label>
-          <label><input type="checkbox" data-layer="rigs" checked>Fighters</label>
-          <label><input type="checkbox" data-layer="hitboxes">Hitboxes</label>
-          <label><input type="checkbox" data-layer="reach" checked>Reach</label>
-          <label><input type="checkbox" data-layer="rays" checked>Rays</label>
-          <label><input type="checkbox" data-layer="velocity" checked>Velocity</label>
-          <label><input type="checkbox" data-layer="labels" checked>Labels</label>
-        </div>
+        <section class="tab" data-pane="more" hidden>
+          <h3>Share &amp; Access</h3>
+          <p class="hint">You are: <b id="role">--</b></p>
+          <div class="buttons">
+            <button id="btn-pin" class="ghost" hidden>Enter PIN</button>
+            <button id="btn-share" data-thispc>Share Online</button>
+          </div>
+          <div id="share-panel" hidden>
+            <p class="status" id="share-state"></p>
+            <div class="share-row"><input id="share-url" readonly placeholder="https://....trycloudflare.com"><button id="btn-copy" disabled>Copy</button></div>
+            <p class="hint">Visitors can <b>watch</b>. To let a friend control the bot, give them the Host PIN <b id="share-pin">----</b>.</p>
+          </div>
+
+          <h3>View</h3>
+          <div class="buttons cams">
+            <button data-cam="follow" class="on">Follow</button><button data-cam="side">Side</button><button data-cam="top">Top</button>
+          </div>
+          <div class="toggles">
+            <label><input type="checkbox" data-layer="cage" checked>Cage</label>
+            <label><input type="checkbox" data-layer="grid" checked>Grid</label>
+            <label><input type="checkbox" data-layer="rigs" checked>Fighters</label>
+            <label><input type="checkbox" data-layer="hitboxes">Hitboxes</label>
+            <label><input type="checkbox" data-layer="reach" checked>Reach</label>
+            <label><input type="checkbox" data-layer="rays" checked>Rays</label>
+            <label><input type="checkbox" data-layer="velocity" checked>Velocity</label>
+            <label><input type="checkbox" data-layer="labels" checked>Labels</label>
+          </div>
+        </section>
       </div>
     </aside>
   </main>
@@ -202,15 +266,18 @@
   </div>
 </div>
 
-<!-- AI brains (self-contained folders in models/) -->
+<!-- Brains folder manager (self-contained folders in models/) -->
 <div id="brains" class="modal" hidden>
-  <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="brains-title">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="brains-title">
     <button class="modal-close ghost" data-close="brains" aria-label="Close">&times;</button>
     <h2 id="brains-title">AI Brains</h2>
     <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
-    <ul id="brain-list"></ul>
-    <h3 id="trash-title" hidden>Recently deleted</h3>
-    <ul id="trash-list"></ul>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-btab="brains" class="on">Brains</button>
+      <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
+    </div>
+    <ul id="brain-list" class="rows"></ul>
+    <ul id="trash-list" class="rows" hidden></ul>
     <div id="brains-status" class="status"></div>
   </div>
 </div>

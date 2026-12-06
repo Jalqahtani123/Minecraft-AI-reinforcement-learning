@@ -259,6 +259,25 @@ def device_label(device: str) -> str:
     return "CPU" if str(device) == "cpu" else ("Intel Arc iGPU (xpu)" if str(device) == "xpu" else str(device))
 
 
+def memory_info(device: str) -> dict:
+    """Dashboard telemetry: dtype and accelerator memory in MB (None when the backend does not report it)."""
+    out = {"dtype": "float32", "vram_used_mb": None, "vram_total_mb": None}
+    try:
+        import torch
+
+        kind = str(device).split(":")[0]
+        if kind == "cuda" and torch.cuda.is_available():
+            free, total = torch.cuda.mem_get_info(torch.device(device))
+            out.update(vram_used_mb=round((total - free) / 1048576), vram_total_mb=round(total / 1048576))
+        elif kind == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
+            props = torch.xpu.get_device_properties(torch.device(device))
+            out.update(vram_used_mb=round(torch.xpu.memory_allocated(torch.device(device)) / 1048576),
+                       vram_total_mb=round(props.total_memory / 1048576))
+    except Exception:  # telemetry must never break training
+        pass
+    return out
+
+
 def hud_info(device: str) -> dict:
     if CURRENT is not None and CURRENT.device == str(device):
         return CURRENT.hud()

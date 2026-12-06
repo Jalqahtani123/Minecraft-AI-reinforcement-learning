@@ -21,6 +21,16 @@ class ObsDelay:
         self.buf[self.head] = obs
         return self.buf[(self.head + 1) % (self.delay + 1)].copy()
 
+    def set_delay(self, delay: int) -> None:
+        """Change the latency live (dashboard tuning): every slot starts from the newest observation, no zero frames."""
+        delay = max(0, int(delay))
+        if delay == self.delay:
+            return
+        newest = self.buf[self.head].copy()
+        self.delay = delay
+        self.buf = np.repeat(newest[None], delay + 1, axis=0)
+        self.head = 0
+
     def reset_rows(self, rows, obs: np.ndarray) -> None:
         """Fresh episode for `rows`: every slot holds the first observation (no stale history)."""
         rows = np.asarray(rows, dtype=np.int64)

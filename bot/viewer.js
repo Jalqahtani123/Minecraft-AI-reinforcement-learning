@@ -10,6 +10,7 @@
 //   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
 //   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
 //   GET  /api/models                                       POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
+//   GET  /api/combat, /api/telemetry     POST /api/combat {key: value}, /api/tuning {rewards?, combat?}, /api/arenas {n}, /api/speed {preset}
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -21,10 +22,11 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
 const { ROOT } = require('./config');
-const { validateCount, validateTeamSize } = require('./counts');
+const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
 const { Models } = require('./models');
+const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
@@ -136,9 +138,74 @@ class Viewer {
     this._rw = { mtime: -1, values: null };
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
+    this.hitBuckets = []; // [{t (second), swings, hits}] over the last 60 s, all arenas
+    this.arenaSeen = new Map(); // arena index -> last batched step (ms)
+    this._sys = { t: 0, value: null, tpsAge: null, tpsT: 0, tps: null };
     this.server = null;
     this.wss = null;
     this.timer = null;
+  }
+
+  /** Called after every batched tick with every arena's result: rolling hit % and per-arena (worker) health. */
+  recordStats(arenas, results) {
+    const now = Date.now();
+    const sec = Math.floor(now / 1000);
+    let b = this.hitBuckets[this.hitBuckets.length - 1];
+    if (!b || b.t !== sec) {
+      b = { t: sec, swings: 0, hits: 0 };
+      this.hitBuckets.push(b);
+      while (this.hitBuckets.length > 60) this.hitBuckets.shift();
+    }
+    arenas.forEach((a, i) => {
+      const r = results[i];
+      if (!r || !r.ready) return;
+      this.arenaSeen.set(a.index, now);
+      for (const bot of [...r.red, ...r.blue]) {
+        if (!bot.ready || !bot.events) continue;
+        if (bot.events.swing) b.swings += 1;
+        if (bot.events.hit) b.hits += 1;
+      }
+    });
+  }
+
+  hitStats() {
+    const cutoff = Math.floor(Date.now() / 1000) - 60;
+    const t = this.hitBuckets.filter((b) => b.t >= cutoff).reduce((s, b) => ({ swings: s.swings + b.swings, hits: s.hits + b.hits }), { swings: 0, hits: 0 });
+    return { swings: t.swings, hits: t.hits, pct: t.swings ? t.hits / t.swings : null };
+  }
+
+  /** RAM, PaperMC TPS (from the referee's world-age packets) and per-arena worker health; refreshed once a second. */
+  sys() {
+    const now = Date.now();
+    const c = this._sys;
+    if (c.value && now - c.t < 1000) return c.value;
+    const m = this.manager;
+    const bot = m.referee && m.referee.bot;
+    const age = bot && bot.time && bot.time.age !== undefined ? Number(bot.time.age) : null;
+    if (age !== null && c.tpsAge !== null && now - c.tpsT >= 900) {
+      c.tps = Math.min(20, Math.max(0, ((age - c.tpsAge) / (now - c.tpsT)) * 1000));
+      c.tpsAge = age;
+      c.tpsT = now;
+    } else if (age !== null && c.tpsAge === null) {
+      c.tpsAge = age;
+      c.tpsT = now;
+    } else if (age === null) c.tps = null;
+    const mb = (n) => Math.round(n / 1048576);
+    const workers = (m.arenas || []).map((a) => {
+      const seen = this.arenaSeen.get(a.index);
+      const age_ms = seen ? now - seen : null;
+      const state = !a.isReady() ? 'starting' : age_ms !== null && age_ms > 5000 && !m.paused ? 'stalled' : 'ok';
+      return { arena: a.index, state, age_ms };
+    });
+    c.t = now;
+    c.value = {
+      ram_used_mb: mb(os.totalmem() - os.freemem()),
+      ram_total_mb: mb(os.totalmem()),
+      node_rss_mb: mb(process.memoryUsage().rss),
+      tps: c.tps === null ? null : Math.round(c.tps * 10) / 10,
+      workers,
+    };
+    return c.value;
   }
 
   /** Current reward weights, re-read only when the file changed (onStep runs 20x per second). */
@@ -258,6 +325,11 @@ class Viewer {
       paused: m.paused,
       arena: m.watchIndex,
       arenas: m.arenaCount(),
+      max_arenas: MAX_ARENAS,
+      active_arenas: (m.arenas || []).filter((a) => a.isReady()).length,
+      speed: m.speed,
+      hit: this.hitStats(),
+      sys: this.sys(),
       team_size: m.teamSize,
       kit: m.kit,
       radius: this.cfg.arenas.radius,
@@ -295,6 +367,22 @@ class Viewer {
     return (ip === '127.0.0.1' || ip === '::1') && !this.access.isRemote(req);
   }
 
+  /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel. */
+  combatState() {
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS };
+  }
+
+  /** Validate + persist + apply combat settings (and tell the trainer to reload them at the next rollout). */
+  applyCombat(update) {
+    const clean = combat.validateCombat(update);
+    if (!Object.keys(clean).length) return this.combatState();
+    const values = combat.writeCombatAtomic(this.settingsFile, clean);
+    combat.applyLive(this.cfg, clean, this.manager);
+    if (clean['kit.preset']) this.manager.push({ type: 'command', cmd: 'kit', arg: clean['kit.preset'], source: 'dashboard' });
+    this.manager.push({ type: 'settings', source: 'dashboard' });
+    return { values, meta: combat.SPEC, presets: combat.AIM_PRESETS };
+  }
+
   /** Compute Hardware Selector state: saved choice + what the Python side really uses. */
   hardware() {
     let saved = { compute_device: 'auto', custom_device: '' };
@@ -329,6 +417,8 @@ class Viewer {
       }
       if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
       if (p === '/api/settings') return send(res, 200, this.hardware());
+      if (p === '/api/combat') return send(res, 200, this.combatState());
+      if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         return send(res, 200, this.models.list());
@@ -362,6 +452,26 @@ class Viewer {
     switch (p) {
       case '/api/rewards':
         return { values: writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), body)) };
+      case '/api/combat':
+        return this.applyCombat(body);
+      case '/api/tuning': {
+        // One Save for the whole panel: rewards (config/rewards.json) + combat (config/settings.json).
+        const rewardUpdate = body.rewards || {};
+        const combatUpdate = combat.validateCombat(body.combat || {}); // validate everything before writing anything
+        const merged = mergeRewards(readRewards(this.rewardsFile), rewardUpdate);
+        const rewards = writeRewardsAtomic(this.rewardsFile, merged);
+        const state = this.applyCombat(combatUpdate);
+        return { rewards, ...state, message: 'Saved to config/rewards.json and config/settings.json - used from the next rollout' };
+      }
+      case '/api/arenas': {
+        const n = validateCount(parseInt(body.n, 10));
+        if (!m.push({ type: 'resize', n, source: 'dashboard' })) throw fail(409, NO_TRAINER);
+        return { message: `resizing to ${n} parallel arenas` };
+      }
+      case '/api/speed': {
+        const mult = m.setSpeed(parseInt(body.preset, 10));
+        return { speed: mult, message: `speed ${mult}x (local server tick rate ${20 * mult})` };
+      }
       case '/api/command':
         return { message: await m.handleCommand(String(body.cmd || ''), body.arg, 'dashboard') };
       case '/api/settings': {

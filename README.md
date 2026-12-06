@@ -87,15 +87,17 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 ### Reading the dashboard
 
-* **Top bar (56 px):** `PVP RL`, status pills (Hardware, Mode, Elo, Steps/s, Win %), **Start Learning**, **Fight Bot**, **Screen Control [F8]**, **Pause**, **Save**, **Brains** and **Rewards & Hardware**. **Stop** appears while a mode runs.
-* **Arena strip (40 px):** pick `Arena 01 … N` to watch.
+* **Simple / Advanced toggle (top bar, remembered in your browser):**
+  * **Simple** (default): four KPI cards (**Elo**, **Hit %**, **Steps/s** with the measured speed vs. real time, **Active Arenas** `X/X`), **Start / Pause**, **Save Brain**, **Speed** `1x / 5x / 20x+`, an **Arenas** slider, a **Kit** selector, the live 3D arena and a **Deploy to Server** card. The speed preset sets the local server's `/tick rate` (20 x preset) and is experimental: bot physics stays at 20 Hz, so cooldown timing can drift at 5x and above.
+  * **Advanced** adds **Fight Bot**, **Screen Control [F8]**, **Stop**, **Brains** and the **Control Hub** drawer: *Tuning* (live reward sliders **and** combat settings: min swing charge, reaction delay, humanize aim, max steps, stalemate timeout, kit, aim presets; **Save** writes `config/rewards.json` and `config/settings.json` and Python reloads them at the next rollout without resetting the sliders), *Telemetry* (backend, precision, VRAM / RAM, per-arena worker health, PaperMC TPS), *Charts* (Elo, Steps/s, Win %, Hit % over the last 2 minutes) and *Share & View*.
+* **Arena strip (40 px):** pick `Arena 01 … N` to watch. Switching tabs clears every fighter, ring, arrow, label and floating text of the previous arena in the same frame.
 * **Fighter rigs:** each player is an articulated wireframe humanoid: head with a glowing visor, tapered torso, shoulder-pivot arms, hip-pivot legs. **TeamA is red `#ff4757`** (accent `#ff8fa3`), **TeamB is blue `#38bdf8`** (accent `#7dd3fc`), and the rig **flashes white** when hurt.
   * Legs stride with horizontal speed, and the torso leans forward while sprinting.
   * An attack snaps the main arm forward with a glowing **slash arc**.
   * Blocking projects a **hexagonal shield** in front of the off-hand.
 * **Telemetry:** a halo ring under the feet and a **3.0-block reach circle**. An eye-level (Y + 1.62) **laser ray** turns **green `#2ed573`** when it is locked on an enemy hitbox. Arrows show velocity / knockback. The outer `0.6 × 1.8 × 0.6` collision box is hidden by default; tick **Hitboxes** in the drawer to show it.
 * **Bottom left:** team HP bars (with attack-cooldown bars) and the live **W A S D SPRINT JUMP LMB RMB** keystrokes of the followed fighter. In screen-control mode they show your own keyboard.
-* **Right drawer (closed by default):** Compute Hardware, Team size (1v1 – 10v10) and Kit (Sword / Axe+Shield / Full Utility), **live reward sliders** with three presets (Balanced Pro, Aggressive Combo, Smart Tactical), Share & Access, camera (Follow / Side / Top) and layer toggles. Slider changes are written to `config/rewards.json` and hot-reloaded at the next rollout.
+* **Control Hub drawer (Advanced, closed by default):** see above, plus Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
 * **Errors** appear in plain English in a banner, with the raw message underneath.
 
 ### Save, pause, duel and Ctrl+C
@@ -119,7 +121,7 @@ models/<name>/metadata.json          name, Elo, total steps, kit preset, timesta
 models/<name>/rewards_snapshot.json  reward weights used for that brain
 ```
 
-Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. Click **Brains** in the top bar to **Use** a brain (switches live; the outgoing brain is saved first), pick a **Spar against** opponent (a frozen copy; Team B plays it instead of your own past selves) or **Delete**. Delete is a soft delete into `models/trash_backups/<name>_<timestamp>/` and the **Recently deleted** list has a one-click **Restore**. A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. API: `GET /api/models`, `POST /api/models/select {name?, opponent?}`, `/api/models/delete {name}`, `/api/models/restore {id}`.
+Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. Click **Brains** in the top bar to **Use** a brain (switches live; the outgoing brain is saved first), pick a **Spar against** opponent (a frozen copy; Team B plays it instead of your own past selves) or **Delete**. Delete is a soft delete into `models/trash_backups/<name>_<timestamp>/` and the **Recently deleted** list has a one-click **Restore**. A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. API: `GET /api/models` (Brains modal: Set Active Brain / Set Sparring Opponent / Delete (Move to Trash) / Trash + Restore), `POST /api/models/select {name?, opponent?}`, `/api/models/delete {name}`, `/api/models/restore {id}`.
 
 ### Updating
 

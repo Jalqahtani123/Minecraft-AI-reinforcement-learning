@@ -52,6 +52,11 @@ class ArenaVecEnv(VecEnv):
         self.watch = None
 
     # ---- helpers ---------------------------------------------------------------------------
+    def set_reaction_delay(self, ticks: int) -> None:
+        """Dashboard tuning: new reaction latency for both sides from the next tick."""
+        self.delay.set_delay(ticks)
+        self.blue_delay.set_delay(ticks)
+
     def _split(self, results):
         """Arena results -> flat per-bot arrays for both teams."""
         red_obs = np.zeros((self.num_envs, self.obs_dim), dtype=np.float32)
