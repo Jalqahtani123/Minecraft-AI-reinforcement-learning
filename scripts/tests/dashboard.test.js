@@ -141,3 +141,32 @@ test('dashboard has the connection badge, offline help, file:// hand-off, core s
   assert.doesNotMatch(js, /\bconfirm\(/, 'native confirm() replaced by the styled dialog');
   assert.match(read('viewer', 'style.css'), /tabular-nums/);
 });
+
+test('one clean layout: Deploy / Brains & Skills / Control Hub live in the single right-hand drawer, nothing floats over the 3D view', () => {
+  const html = read('viewer', 'index.html');
+  const css = read('viewer', 'style.css');
+  const js = read('viewer', 'app.js');
+  assert.doesNotMatch(html, /class="floating"|id="deploy"/, 'no floating Deploy box');
+  assert.doesNotMatch(css, /\.floating/);
+  assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to Brains & Skills');
+  assert.strictEqual((html.match(/Brains &amp; Skills/g) || []).length >= 1, true);
+  const drawer = html.slice(html.indexOf('<aside id="drawer"'), html.indexOf('</aside>'));
+  for (const pane of ['deploy', 'brains', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
+  assert.match(drawer, /id="deploy-form"/);
+  assert.match(drawer, /id="brain-list"/);
+  assert.doesNotMatch(html, /id="brains" class="modal"/, 'the brains manager is a drawer tab, not a modal over the arena');
+  assert.match(js, /function setDrawer/);
+});
+
+test('no blank frame: resize only when the size changed and redraws in the same task', () => {
+  const js = read('viewer', 'app.js');
+  const fn = js.slice(js.indexOf('function resize()'), js.indexOf("window.addEventListener('resize'"));
+  assert.match(fn, /return;/, 'unchanged size is a no-op (setSize would clear the canvas)');
+  assert.match(fn, /renderer\.render\(scene, camera\)/);
+});
+
+test('opening viewer/index.html from disk hands over to http://localhost:3001 with a single launch button', () => {
+  const html = read('viewer', 'index.html');
+  assert.match(html, /location\.replace\('http:\/\/localhost:3001\/'\)/);
+  assert.match(html, /id="file-open"[^>]*href="http:\/\/localhost:3001\/"/);
+});

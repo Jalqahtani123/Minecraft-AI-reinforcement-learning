@@ -3,6 +3,7 @@
 // One-click repository updater (update-repository.bat / update-repository.sh).
 //   node scripts/updater.js [--dry-run] [--no-pull] [--force]
 // 0. refuses to run while the bot server / trainer is running (it autosaves brains and would race the file checks); --force skips that check
+// 0b. puts brain folders that an older updater left inside models/trash_backups/update_backups/ back into models/
 // 1. fingerprints and backs up models/<brain>/ folders (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/),
 //    legacy models/*.zip checkpoints, models/.active.json, config/*.json and the whole skills/ folder into
 //    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean)
@@ -199,7 +200,41 @@ function botRunning() {
   return (spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8', timeout: 4000 }).stdout || '').trim() === '1';
 }
 
+/** The warm-up brain that older versions shipped (2,500 steps, never rated): not user data, never put back. */
+const isShippedStarter = (meta) => meta && meta.total_steps === 2500 && (meta.elo === null || meta.elo === undefined) && !meta.stage;
+
+/** Brain folders stranded by an older updater in update_backups (pre_update_STAMP/models/NAME) are moved back into models/<name>/.
+ *  The newest backup wins, a brain that already exists in models/ is never touched, and nothing is deleted. */
+function recoverStrandedBrains() {
+  const recovered = [];
+  if (!fs.existsSync(BACKUP_ROOT)) return recovered;
+  for (const b of fs.readdirSync(BACKUP_ROOT).sort().reverse()) {
+    const root = path.join(BACKUP_ROOT, b, 'models');
+    if (!fs.existsSync(root)) continue;
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
+      const src = path.join(root, e.name);
+      if (!fs.existsSync(path.join(src, 'weights.pt'))) continue;
+      let meta = null;
+      try {
+        meta = JSON.parse(fs.readFileSync(path.join(src, 'metadata.json'), 'utf8'));
+      } catch (_) {
+        /* no metadata: still a brain */
+      }
+      const dst = path.join(ROOT, 'models', e.name);
+      if (isShippedStarter(meta) || fs.existsSync(dst)) continue;
+      if (!opts.dryRun) {
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.renameSync(src, dst);
+      }
+      recovered.push(`${e.name} (from ${b})`);
+    }
+  }
+  return recovered;
+}
+
 function main() {
+  for (const r of recoverStrandedBrains()) say(`recovered brain ${r}: moved back into models/`);
   if (!opts.dryRun && !opts.force && botRunning()) {
     throw new Error('the bot server / trainer is running (it autosaves your brains while the update copies and checks them). Stop it first (Ctrl+C in its window), then update again. Nothing was changed. (--force skips this check.)');
   }

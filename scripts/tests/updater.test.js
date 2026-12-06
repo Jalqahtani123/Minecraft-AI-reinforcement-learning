@@ -130,3 +130,22 @@ test('the updater refuses to run while the bot server / trainer is up (it autosa
     server.close();
   }
 });
+
+test('brain folders stranded in update_backups/ by an older updater are moved back into models/ (never over an existing brain, never the old starter)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vexbot-upd4-'));
+  fs.mkdirSync(path.join(dir, 'config'));
+  for (const f of ['settings.default.json', 'rewards.default.json']) fs.copyFileSync(path.join(REAL, 'config', f), path.join(dir, 'config', f));
+  const old = 'models/trash_backups/update_backups/pre_update_20250101-000000/models';
+  put(dir, `${old}/lost/weights.pt`, 'LOST W');
+  put(dir, `${old}/lost/metadata.json`, '{"elo":1300,"total_steps":99999}');
+  put(dir, `${old}/starter/weights.pt`, 'S');
+  put(dir, `${old}/starter/metadata.json`, '{"elo":null,"total_steps":2500}');
+  put(dir, `${old}/kept/weights.pt`, 'OLD COPY');
+  put(dir, 'models/kept/weights.pt', 'CURRENT');
+  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), '--no-pull'], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: dir } });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /recovered brain lost/);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'models', 'lost', 'weights.pt'), 'utf8'), 'LOST W');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'models', 'kept', 'weights.pt'), 'utf8'), 'CURRENT', 'an existing brain is never overwritten');
+  assert.ok(!fs.existsSync(path.join(dir, 'models', 'starter')), 'the old starter is not resurrected');
+});

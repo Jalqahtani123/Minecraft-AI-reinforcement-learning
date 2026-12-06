@@ -228,6 +228,12 @@ class Arena {
     if (this.wantsReset()) this.reset().catch(() => {});
   }
 
+  /** Training pause: every fighter lets go of its keys and swings nothing until resumed. */
+  setPaused(value) {
+    this.agents().forEach((a) => a.setPaused(value));
+    if (!value) this.pauseClock();
+  }
+
   pauseClock() {
     this.lastDamageAt = Date.now(); // the stalemate watchdog does not count paused time
   }

@@ -7,7 +7,7 @@ const { Referee, NullReferee } = require('./referee');
 const { Viewer } = require('./viewer');
 const { VARIANTS } = require('./opponents');
 const { presetName, PRESETS } = require('./kit');
-const { validateCount, validateTeamSize } = require('./counts');
+const { persistArenaCount, validateCount, validateTeamSize } = require('./counts');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -271,6 +271,7 @@ class Manager {
     if (this.watchIndex > n) this.watchIndex = 1;
     while (this.arenas.length < n) {
       const arena = new Arena(this.arenas.length + 1, this.cfg, this.referee, teamSize);
+      arena.setPaused(this.paused);
       arena.setKit(this.kit);
       this.arenas.push(arena);
     }
@@ -307,8 +308,8 @@ class Manager {
 
   setPaused(value) {
     this.paused = !!value;
+    this.arenas.forEach((a) => a.setPaused(this.paused)); // fighters swing nothing while paused
     if (this.paused) this.releaseAll();
-    else this.arenas.forEach((a) => a.pauseClock());
     this.viewer.setInfo({ paused: this.paused });
   }
 
@@ -438,6 +439,11 @@ class Manager {
       }
       case 'arenas': {
         const n = validateCount(parseInt(arg, 10));
+        try {
+          persistArenaCount(n);
+        } catch (_) {
+          /* the resize itself still works */
+        }
         if (this.push({ type: 'resize', n })) this.say(`resizing to ${n} parallel arenas`);
         else this.say('no trainer connected');
         return;

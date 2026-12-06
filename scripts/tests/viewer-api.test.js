@@ -110,3 +110,18 @@ test('the brain being trained cannot be deleted or renamed under the trainer; in
   await post('/api/models/rename', { name: 'live', to: 'moved' }); // no trainer: allowed
   await assert.rejects(post('/api/rewards', { spacing_min: 5, spacing_max: 3 }), /spacing_min/);
 });
+
+test('moving the Arenas slider saves parallel_arenas to config/settings.json (also before a trainer is connected)', async () => {
+  const { viewer, pushed, settingsFile } = setup();
+  const post = (p, b) => viewer._post(p, b, {});
+  let r = await post('/api/arenas', { n: 33 });
+  assert.strictEqual(r.arenas, 33);
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile)).parallel_arenas, 33);
+  assert.ok(pushed.some((m) => m.type === 'resize' && m.n === 33));
+  await assert.rejects(post('/api/arenas', { n: 61 }), /1 to 60/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile)).parallel_arenas, 33, 'an invalid count is never saved');
+  viewer.manager.push = () => false; // no trainer yet: still remembered
+  r = await post('/api/arenas', { n: 7 });
+  assert.match(r.message, /saved/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile)).parallel_arenas, 7);
+});

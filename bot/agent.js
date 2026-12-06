@@ -11,6 +11,7 @@ const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
 const DEG = Math.PI / 180;
+const MELEE_SWING_SLACK = 1.0; // blocks beyond `combat.reach` in which a swing can still be a genuine (missed) attempt
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Everything that happened to/through this bot since the last drain (one tick). */
@@ -67,6 +68,7 @@ class Agent extends EventEmitter {
     this.connected = false;
     this.alive = false;
     this.wantConnected = false;
+    this.paused = false; // training paused: no swings, no inputs, no events
     this.reconnecting = false;
     this.slots = { ...HOTBAR }; // item kind -> hotbar index (re-scanned on external servers)
     this.aim = new HumanAim(cfg.aim || {}, cfg.humanize_aim !== false);
@@ -217,6 +219,16 @@ class Agent extends EventEmitter {
     }
     this.connected = false;
     this.alive = false;
+  }
+
+  /** Pause / resume: pausing releases every key and drops anything that was queued, so nothing is swung or penalised while on hold. */
+  setPaused(value) {
+    this.paused = !!value;
+    if (this.paused) {
+      this.release();
+      this.pending.swing = false;
+      this.pending.early_swing = false;
+    }
   }
 
   /** release_all_inputs: no keys held, shield down, nothing being used. */
@@ -515,7 +527,7 @@ class Agent extends EventEmitter {
   act(d, target) {
     const bot = this.bot;
     const me = this.entity();
-    if (!bot || !me || !this.alive || this.eliminated) return;
+    if (!bot || !me || !this.alive || this.eliminated || this.paused) return;
     const now = Date.now();
     try {
       this._updateFall(me);
@@ -567,6 +579,10 @@ class Agent extends EventEmitter {
   _attack(target, now) {
     const me = this.entity();
     const c = this.cfg.combat;
+    // No opponent within melee range: the click does nothing (no swing, no early-swing / missed-swing penalty, no HIT % sample).
+    // Only a real attempt - an enemy close enough to be hit - can be a miss.
+    const dist = target && target.position && me ? me.position.distanceTo(target.position) : Infinity;
+    if (this.paused || dist > (c.reach ?? 3) + MELEE_SWING_SLACK) return;
     if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
     if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? 0.88)) this.pending.early_swing = true;
     const blocked = target ? this.targetBlocking(target) : false;

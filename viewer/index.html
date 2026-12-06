@@ -30,7 +30,7 @@
   </script>
 </head>
 <body>
-<div id="file-splash" hidden><div><b>Vexbot</b><p id="file-splash-msg">Connecting to http://localhost:3001 ...</p></div></div>
+<div id="file-splash" hidden><div><b>Vexbot</b><p id="file-splash-msg">Connecting to http://localhost:3001 ...</p><a id="file-open" class="primary-link" href="http://localhost:3001/">Open http://localhost:3001</a></div></div>
 <div id="app">
 
   <!-- row 1: top bar (56px) -->
@@ -46,12 +46,11 @@
       <div class="pill adv"><label>Win %</label><b id="win">--</b></div>
       <div id="conn" class="conn connecting" role="status" aria-live="polite" title="Connection to the backend"><i></i><span id="conn-text">Connecting...</span></div>
     </div>
-    <div class="actions adv">
-      <button id="btn-fight" data-control>Fight Bot</button>
-      <button id="btn-screen" data-thispc>Screen Control [F8]</button>
+    <div class="actions">
+      <button id="btn-fight" class="adv" data-control>Fight Bot</button>
+      <button id="btn-screen" class="adv" data-thispc>Screen Control [F8]</button>
       <button id="btn-stop" data-control hidden>Stop</button>
-      <button id="btn-brains" data-control>Brains</button>
-      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer">Control Hub</button>
+      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Deploy to Server, Brains &amp; Skills, tuning, telemetry: one collapsible panel on the right">Control Hub</button>
     </div>
   </header>
 
@@ -104,17 +103,6 @@
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
 
-    <details id="deploy" class="floating" data-control open>
-      <summary>Deploy to Server</summary>
-      <form id="deploy-form" autocomplete="off">
-        <label>Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false" aria-label="Server address"></label>
-        <label class="check"><input type="checkbox" name="microsoft"> Microsoft login</label>
-        <button type="submit" class="primary">Deploy bot</button>
-        <small class="hint">Sends the active brain as 1 bot (1.21.11). 127.0.0.1:25565 is the local server.</small>
-        <span id="deploy-status" class="status" role="status"></span>
-      </form>
-    </details>
-
     <div id="hud-left">
       <section id="teams">
         <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
@@ -130,16 +118,48 @@
     </div>
 
     <!-- Advanced: Control Hub drawer (closed by default) -->
-    <aside id="drawer" class="closed adv" aria-label="Control hub">
+    <aside id="drawer" class="closed" aria-label="Control hub">
       <div class="tabs" role="tablist">
-        <button role="tab" data-tab="tuning" class="on">Tuning</button>
-        <button role="tab" data-tab="telemetry">Telemetry</button>
-        <button role="tab" data-tab="charts">Charts</button>
-        <button role="tab" data-tab="more">Share &amp; View</button>
+        <button role="tab" data-tab="deploy" class="on">Deploy</button>
+        <button role="tab" data-tab="brains">Brains &amp; Skills</button>
+        <button role="tab" data-tab="tuning" class="adv">Tuning</button>
+        <button role="tab" data-tab="telemetry" class="adv">Telemetry</button>
+        <button role="tab" data-tab="charts" class="adv">Charts</button>
+        <button role="tab" data-tab="more" class="adv">Share &amp; View</button>
       </div>
       <div class="drawer-body">
 
-        <section class="tab" data-pane="tuning" data-control>
+        <section class="tab" data-pane="deploy" data-control>
+          <h3>Deploy to Server <small>Sends the active brain as 1 bot (1.21.11). 127.0.0.1:25565 is the local server.</small></h3>
+          <form id="deploy-form" class="stack" autocomplete="off">
+            <label class="field">Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false" aria-label="Server address"></label>
+            <label class="check"><input type="checkbox" name="microsoft"> Microsoft login</label>
+            <button type="submit" class="primary">Deploy bot</button>
+            <span id="deploy-status" class="status" role="status"></span>
+          </form>
+        </section>
+
+        <section class="tab" data-pane="brains" data-control hidden>
+<h3>AI Brains &amp; Skills</h3>
+    <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
+    <div class="tabs sub" role="tablist">
+      <button role="tab" data-btab="brains" class="on">Brains</button>
+      <button role="tab" data-btab="skills">Skills</button>
+      <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
+    </div>
+    <form id="brain-new" class="inline" autocomplete="off">
+      <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
+      <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
+    </form>
+    <ul id="brain-list" class="rows"></ul>
+    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
+    <ul id="skill-list" class="rows" hidden></ul>
+    <ul id="trash-list" class="rows" hidden></ul>
+    <div id="brains-status" class="status"></div>
+  
+        </section>
+
+        <section class="tab adv" data-pane="tuning" data-control hidden>
           <h3>Live Reward &amp; Combat Tuning <small>Save writes config/rewards.json and config/settings.json; used from the next rollout</small></h3>
           <div class="buttons" id="presets"></div>
           <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it.</p>
@@ -165,7 +185,7 @@
           <div id="cmd-status" class="status"></div>
         </section>
 
-        <section class="tab" data-pane="telemetry" hidden>
+        <section class="tab adv" data-pane="telemetry" hidden>
           <h3>Hardware &amp; Worker Telemetry</h3>
           <dl class="stats" id="telemetry">
             <dt>Backend</dt><dd id="t-backend">--</dd>
@@ -193,7 +213,7 @@
           </div>
         </section>
 
-        <section class="tab" data-pane="charts" hidden>
+        <section class="tab adv" data-pane="charts" hidden>
           <h3>Rolling Training Charts <small>last 2 minutes, one point per second</small></h3>
           <div class="chart"><div class="chart-h"><span>Elo</span><b id="c-elo">--</b></div><canvas data-chart="elo" height="90"></canvas></div>
           <div class="chart"><div class="chart-h"><span>Steps/s</span><b id="c-sps">--</b></div><canvas data-chart="sps" height="90"></canvas></div>
@@ -201,7 +221,7 @@
           <div class="chart"><div class="chart-h"><span>Hit %</span><b id="c-hit">--</b></div><canvas data-chart="hit" height="90"></canvas></div>
         </section>
 
-        <section class="tab" data-pane="more" hidden>
+        <section class="tab adv" data-pane="more" hidden>
           <h3>Share &amp; Access</h3>
           <p class="hint">You are: <b id="role">--</b></p>
           <div class="buttons">
@@ -292,29 +312,6 @@
         the Minecraft window also pauses all input.</p>
     </form>
     <div id="wizard-status" class="status"></div>
-  </div>
-</div>
-
-<!-- Brains folder manager (self-contained folders in models/) -->
-<div id="brains" class="modal" hidden>
-  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="brains-title">
-    <button class="modal-close ghost" data-close="brains" aria-label="Close">&times;</button>
-    <h2 id="brains-title">AI Brains</h2>
-    <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
-    <div class="tabs" role="tablist">
-      <button role="tab" data-btab="brains" class="on">Brains</button>
-      <button role="tab" data-btab="skills">Skills</button>
-      <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
-    </div>
-    <form id="brain-new" class="inline" autocomplete="off">
-      <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
-      <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
-    </form>
-    <ul id="brain-list" class="rows"></ul>
-    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
-    <ul id="skill-list" class="rows" hidden></ul>
-    <ul id="trash-list" class="rows" hidden></ul>
-    <div id="brains-status" class="status"></div>
   </div>
 </div>
 

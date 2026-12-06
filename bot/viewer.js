@@ -25,7 +25,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
 const { ROOT } = require('./config');
-const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
+const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
 const { Models } = require('./models');
@@ -500,8 +500,9 @@ class Viewer {
       }
       case '/api/arenas': {
         const n = validateCount(parseInt(body.n, 10));
-        if (!m.push({ type: 'resize', n, source: 'dashboard' })) throw fail(409, NO_TRAINER);
-        return { message: `resizing to ${n} parallel arenas` };
+        persistArenaCount(n, this.settingsFile); // remembered in config/settings.json even when no trainer is running yet
+        if (!m.push({ type: 'resize', n, source: 'dashboard' })) return { arenas: n, message: `${n} parallel arenas saved - used when training starts` };
+        return { arenas: n, message: `resizing to ${n} parallel arenas (saved to config/settings.json)` };
       }
       case '/api/speed': {
         const mult = m.setSpeed(parseInt(body.preset, 10));

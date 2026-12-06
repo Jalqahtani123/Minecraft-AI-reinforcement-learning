@@ -197,15 +197,11 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 #quick-status { flex-basis: 100%; min-height: 0; margin: 0; }
 #quick-status:empty { display: none; }
 
-/* floating Deploy card */
-.floating { position: absolute; right: 12px; bottom: 12px; width: 250px; z-index: var(--z-hud); background: rgba(13, 20, 34, 0.94);
-  border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
-.floating summary { cursor: pointer; font-weight: 700; color: #fff; }
-.floating form { display: grid; gap: 6px; margin-top: 6px; }
-.floating label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 11px; }
-.floating label.check { flex-direction: row; align-items: center; gap: 6px; }
-.floating input[type="text"], .floating input:not([type]) { width: 100%; }
-#drawer:not(.closed) ~ .floating { right: min(392px, 100%); }
+/* Deploy form inside the drawer (nothing floats over the 3D view) */
+.stack { display: grid; gap: 8px; }
+.stack label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; }
+.tabs.sub { padding: 6px 0 0; margin-bottom: 6px; }
+.primary-link { display: inline-block; margin-top: 10px; padding: 10px 18px; border-radius: 8px; background: var(--cyan); color: #04111a; font-weight: 700; text-decoration: none; }
 
 /* drawer tabs, telemetry, charts */
 .tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; }
@@ -240,7 +236,6 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 @media (max-width: 760px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi b { font-size: 20px; }
-  .floating { right: 8px; bottom: auto; top: 8px; width: min(250px, calc(100% - 16px)); }
   #hud-left { bottom: 8px; }
   .cards { grid-template-columns: minmax(0, 1fr); }
   .modal-box { padding: 16px; }
@@ -336,7 +331,6 @@ label.slider, .seg { background: var(--panel); border: 1px solid var(--line); bo
 .banner { border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(6px); }
 .modal-box { background: var(--panel); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 24px 80px rgba(0, 0, 0, .6); }
 .modal-box h2 { letter-spacing: -.01em; }
-.floating { border-radius: var(--radius); box-shadow: var(--shadow); }
 #confirm-dialog, #pin-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 24px 80px rgba(0, 0, 0, .65); padding: 20px 22px; width: min(420px, calc(100vw - 32px)); }
 #confirm-dialog::backdrop { background: rgba(3, 6, 12, .66); backdrop-filter: blur(3px); }
 #confirm-dialog h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
@@ -351,3 +345,7 @@ label.slider, .seg { background: var(--panel); border: 1px solid var(--line); bo
 #file-splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; text-align: center; background: var(--bg); padding: 24px; }
 #file-splash b { font-size: 26px; letter-spacing: .2em; color: var(--cyan); }
 #file-splash p { max-width: 460px; color: var(--dim); }
+
+/* status banners step aside for the open drawer instead of covering its tabs */
+#stage-area:has(#drawer:not(.closed)) #notices { left: calc((100% - 392px) / 2); width: min(720px, calc(100% - 416px)); }
+@media (max-width: 760px) { #stage-area:has(#drawer:not(.closed)) #notices { display: none; } }

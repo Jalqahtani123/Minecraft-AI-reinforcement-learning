@@ -39,12 +39,25 @@ controls.dampingFactor = 0.08;
 controls.target.set(0, 1, 0);
 controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
+// renderer.setSize() wipes the WebGL drawing buffer. A ResizeObserver callback runs AFTER the animation-frame render and
+// BEFORE the browser paints, so every layout change (drawer, hero row, tab switch) used to paint one blank grey frame.
+// Fix: resize only when the size really changed, and redraw the scene in the same task so the cleared buffer is never shown.
+let sizeW = 0;
+let sizeH = 0;
+let sizeDpr = 0;
 function resize() {
   const w = Math.max(1, view.clientWidth);
   const h = Math.max(1, view.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (w === sizeW && h === sizeH && dpr === sizeDpr) return;
+  sizeW = w;
+  sizeH = h;
+  if (dpr !== sizeDpr) renderer.setPixelRatio(dpr);
+  sizeDpr = dpr;
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.render(scene, camera); // scene is a const declared above; the first call happens before any layer exists and just paints the background
 }
 window.addEventListener('resize', resize);
 resize();
@@ -619,9 +632,7 @@ function setUiMode(mode) {
   localStorage.setItem('pvprl.ui', uiMode);
   document.body.dataset.ui = uiMode;
   if (uiMode === 'simple') {
-    $('drawer').classList.add('closed');
-    $('btn-drawer').setAttribute('aria-expanded', 'false');
-    $('brains').hidden = true;
+    if (document.querySelector('[data-tab].on.adv')) showDrawerTab('deploy'); // Advanced-only tabs are not available in Simple mode
   }
   requestAnimationFrame(resize); // the hero row height can change
 }
@@ -698,7 +709,6 @@ $('deploy-form').addEventListener('submit', async (e) => {
   }
 });
 
-if (window.innerWidth < 760) $('deploy').open = false; // keep the 3D view clear on phones
 
 // ---- Advanced: telemetry + rolling charts ---------------------------------------------------------------------------
 const mbText = (mb) => (mb === null || mb === undefined ? '--' : mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
@@ -900,21 +910,21 @@ $('btn-stop').addEventListener('click', async () => {
 });
 
 // ---- drawer, quick commands ----------------------------------------------------------------------
-$('btn-drawer').addEventListener('click', () => {
-  const d = $('drawer');
-  d.classList.toggle('closed');
-  $('btn-drawer').setAttribute('aria-expanded', String(!d.classList.contains('closed')));
+/** The one collapsible right-hand panel: Deploy to Server, Brains & Skills and the Advanced tabs. Nothing floats over the 3D view. */
+function setDrawer(open) {
+  $('drawer').classList.toggle('closed', !open);
+  $('btn-drawer').setAttribute('aria-expanded', String(open));
   drawCharts();
-});
-document.querySelectorAll('[data-tab]').forEach((b) =>
-  b.addEventListener('click', () => {
-    document.querySelectorAll('[data-tab]').forEach((t) => t.classList.toggle('on', t === b));
-    document.querySelectorAll('[data-pane]').forEach((p) => {
-      p.hidden = p.dataset.pane !== b.dataset.tab;
-    });
-    drawCharts();
-  }),
-);
+}
+function showDrawerTab(name) {
+  document.querySelectorAll('[data-tab]').forEach((t) => t.classList.toggle('on', t.dataset.tab === name));
+  document.querySelectorAll('[data-pane]').forEach((p) => {
+    p.hidden = p.dataset.pane !== name;
+  });
+  drawCharts();
+}
+$('btn-drawer').addEventListener('click', () => setDrawer($('drawer').classList.contains('closed')));
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showDrawerTab(b.dataset.tab)));
 document.querySelectorAll('[data-cmd]').forEach((b) => {
   b.addEventListener('click', async () => {
     try {
@@ -1400,7 +1410,8 @@ async function loadPresets() {
   };
 }
 async function openBrains(tab) {
-  $('brains').hidden = false;
+  setDrawer(true);
+  showDrawerTab('brains');
   showBrainTab(tab);
   status('brains-status', '');
   try {
@@ -1410,7 +1421,6 @@ async function openBrains(tab) {
   }
 }
 $('btn-manage').addEventListener('click', () => openBrains('brains'));
-$('btn-brains').addEventListener('click', () => openBrains('brains'));
 
 // ---- telemetry socket + boot --------------------------------------------------------------------------------
 const ORIGIN = location.origin;

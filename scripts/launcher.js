@@ -23,7 +23,7 @@ const path = require('path');
 const readline = require('readline');
 const { ROOT, load } = require('../bot/config');
 const { Models, NAME_RE } = require('../bot/models');
-const { MAX_ARENAS } = require('../bot/counts');
+const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts');
 const { SkillStore } = require('../bot/skills');
 const { findPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
@@ -162,6 +162,17 @@ function parseArenas(value) {
   return n;
 }
 
+/** "How many parallel arenas?" - Enter (blank) = 20, anything else must be a whole number from 1 to 60. */
+async function promptArenas(ask) {
+  for (;;) {
+    const answer = String(await ask(`How many parallel arenas? (1-${MAX_ARENAS}, press Enter for ${DEFAULT_ARENAS}): `, String(DEFAULT_ARENAS))).trim();
+    if (!answer) return DEFAULT_ARENAS;
+    const n = /^\d+$/.test(answer) ? Number(answer) : NaN;
+    if (Number.isInteger(n) && n >= 1 && n <= MAX_ARENAS) return n;
+    console.log(`  please type a whole number from 1 to ${MAX_ARENAS} (or just press Enter for ${DEFAULT_ARENAS})`);
+  }
+}
+
 /** The mode request for rl.hub and the explanation printed for the chosen menu entry. */
 function buildPlan(choice, opts, settings) {
   const port = settings.server.port;
@@ -295,6 +306,14 @@ async function main() {
   }
   if (choice === 1 || choice === 2 || choice === 5) await chooseBrain(choice, opts, models, ask, interactive);
   if (choice === 1) {
+    // --arenas wins; otherwise ask (Enter = 20). The choice is saved to config/settings.json so nobody edits it by hand.
+    const n = opts.arenas !== undefined ? parseArenas(opts.arenas) : interactive ? await promptArenas(ask) : undefined;
+    if (n) {
+      opts.arenas = String(n);
+      if (!opts.dryRun) persistArenaCount(n);
+    }
+  }
+  if (choice === 1) {
     const opp = { name: opts.opponent || null };
     if (opp.name && !models.has(opp.name)) throw new Error(`opponent brain "${opp.name}" not found in models/`);
     models.select({ opponent: opp.name || null });
@@ -330,4 +349,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { openWhenReady, parseArgs, buildPlan, parseServer, parseArenas, supervisorCommand, CHOICES };
+module.exports = { openWhenReady, parseArgs, buildPlan, parseServer, parseArenas, promptArenas, supervisorCommand, CHOICES };
