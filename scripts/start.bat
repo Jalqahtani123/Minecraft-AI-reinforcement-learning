@@ -1,7 +1,6 @@
 @echo off
-rem Single entry point (START.bat): bootstrap if needed, then local Paper server + bot server + rl.hub,
-rem and open http://localhost:3001 in the default browser as soon as the dashboard answers.
-rem The hub starts idle: the dashboard's welcome wizard chooses training, a fight or screen control.
+rem Single entry point (START.bat): bootstrap if needed, then scripts\launcher.js (interactive brain / mode menu),
+rem which starts the local Paper server + bot server + rl.hub. The browser opens http://localhost:3001 when it answers.
 setlocal
 cd /d "%~dp0.."
 call "%~dp0bootstrap.bat"
@@ -12,10 +11,10 @@ if not exist "local_server\paper.jar" (
     exit /b 1
 )
 echo.
-echo   PvpBot is starting. Your browser opens http://localhost:3001 in a few seconds.
-echo   Keep this window open. Press Ctrl+C here to stop everything (training is saved first).
+echo   MC-PvP-RL-Bot: pick a brain and a mode below. The dashboard opens at http://localhost:3001 shortly.
+echo   Keep this window open. Press Ctrl+C here to stop everything (the active brain is saved first).
 echo.
 start "" /b cmd /c "%~dp0open_when_ready.bat"
-node scripts\launcher.js --local-server --bot-early --bot "--mode idle" --bot-log logs\bot.log -- "%CD%\.venv\Scripts\python.exe" -m rl.hub
+node scripts\launcher.js %*
 set CODE=%ERRORLEVEL%
 endlocal & exit /b %CODE%

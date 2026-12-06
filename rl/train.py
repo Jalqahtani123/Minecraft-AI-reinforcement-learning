@@ -8,7 +8,7 @@
 Every learner bot of every arena is stepped in ONE batched request per 50 ms tick and the policy
 runs on a single [total_bots, obs] tensor. Type commands while it trains (save, pause, duel, kit,
 team, watch, status, quit) or use the dashboard at http://<LAN-IP>:3001. Ctrl+C saves
-models/checkpoint_latest.zip and exits cleanly; a second Ctrl+C forces the exit.
+the active models/<brain>/ folder and exits cleanly; a second Ctrl+C forces the exit.
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecFrameStack
 
 from rl.bridge import BridgeError
-from rl.checkpoints import RollingCheckpoints, load_weights
-from rl.config import ROOT, load_settings
+from rl.brains import clean_name, ensure_brains, read_json
+from rl.config import CONFIG_DIR, ROOT, load_settings
 from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, move_model, select_device
@@ -44,6 +44,7 @@ class Session:
         self.stats, self.cur, self.n, self.team = stats, cur, n, team
         self.node_mode, self.variant, self.stage, self.fixed = node, variant, stage, fixed
         self.ckpts, self.terminal = ckpts, terminal
+        self.loaded_name = ckpts.selection()["active"]  # the brain folder this model is saved to
         self.kit = settings["kit"]["preset"]
         self.model = None
         self.pool = None
@@ -89,18 +90,14 @@ class Session:
 
     # ---- persistence -----------------------------------------------------------------------------
     def save(self, tag=None):
-        path = self.ckpts.save_tagged(self.model, tag) if tag else self.ckpts.save_latest(self.model)
-        meta = self.ckpts.read_meta()
-        meta["elo"] = round(self.stats.elo, 1)
-        if not self.fixed:
-            meta["stage"] = self.cur.stage
-        self.ckpts.write_meta(meta)
-        return path
+        """Autosave overwrites only the active brain folder; `save <tag>` writes a new brain folder."""
+        name = clean_name(tag) if tag else self.loaded_name
+        return self.ckpts.save(self.model, name, elo=self.stats.elo, stage=None if self.fixed else self.cur.stage,
+                               kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None))
 
     def storage_line(self) -> str:
-        files = ", ".join(p.name for p in self.ckpts.list()) or "none"
-        s = self.settings["storage"]
-        return f"models/: {files} ({self.ckpts.total_bytes() / 1024:.0f} KB, cap {s['max_checkpoints']} files / {s['max_total_mb']} MB)"
+        names = ", ".join(self.ckpts.names()) or "none"
+        return f"models/: {names} (no size or folder limit; active: {self.ckpts.selection()['active']})"
 
     # ---- commands (terminal, dashboard, chat) ---------------------------------------------------
     def _node(self, msg: dict, timeout: float = 30.0):
@@ -122,16 +119,37 @@ class Session:
         })
 
     def reload_brain(self) -> None:
-        path = self.ckpts.latest_path
-        try:
-            load_weights(self.model, path)
-        except Exception as exc:  # bad / incompatible file: keep training with the current brain
-            print(f"\n[brain] {exc}")
-            self.bridge.notify({"type": "notice", "level": "error", "text": f"Could not load that brain: {exc}"})
-            return
+        """Dashboard / launcher changed the active or sparring brain: save the current one, then switch live."""
+        sel = self.ckpts.selection()
+        if sel["active"] != self.loaded_name:
+            try:
+                if self.ckpts.exists(self.loaded_name):  # (a brain deleted from the dashboard is not re-created)
+                    self.save()  # progress made on the outgoing brain is kept in its own folder
+                self.ckpts.load_into(self.model, sel["active"])
+            except Exception as exc:  # bad / incompatible brain: keep training with the current one
+                print(f"\n[brain] {exc}")
+                self.bridge.notify({"type": "notice", "level": "error", "text": f"Could not load that brain: {exc}"})
+                self.ckpts.select(active=self.loaded_name)
+                return
+            self.loaded_name = sel["active"]
+            print(f"\n[brain] switched to {sel['active']}")
         if self.pool is not None:
             self.pool.refresh(self.model.policy)
-        print(f"\n[brain] loaded {path.name} into the running model")
+            self.pin_sparring()
+
+    def pin_sparring(self) -> None:
+        """Optional sparring brain: Team B plays against a frozen copy of it instead of the learner's own snapshots."""
+        opp = self.ckpts.selection()["opponent"]
+        if self.pool is None:
+            return
+        if not opp:
+            self.pool.unpin()
+            return
+        try:
+            self.pool.pin(self.ckpts.read_weights(opp)["policy_state_dict"])
+            print(f"[brain] sparring against {opp} (frozen)")
+        except Exception as exc:
+            print(f"[brain] sparring brain {opp} not used: {exc}")
 
     def apply_pending_device(self) -> None:
         """Compute Hardware Selector: move the model to the newly chosen device without restarting training."""
@@ -217,7 +235,7 @@ class Session:
     def handle_event(self, ev):
         """In-game `!bot` events (mode / resize) and dashboard device changes. Returns a stop reason or None."""
         kind = ev.get("type")
-        if kind == "brain":  # dashboard: "Use this brain" copied a .zip over checkpoint_latest.zip
+        if kind == "brain":  # dashboard / launcher changed the active or sparring brain
             self.reload_brain()
             return None
         if kind == "device":  # applied at the end of the current rollout
@@ -367,18 +385,9 @@ def run_duel(sess: Session, model):
     return reason
 
 
-def _make_model(env, settings, n_envs, device, ckpts, resume):
+def _fresh_model(env, settings, n_envs, device):
     t = settings["training"]
     batch = pick_batch_size(t["n_steps"], n_envs, t["batch_size"])
-    overrides = dict(n_steps=t["n_steps"], batch_size=batch, learning_rate=t["learning_rate"])
-    latest = ckpts.latest() if resume else None
-    if latest is not None:
-        try:
-            model = PPO.load(str(latest), env=env, device=device, custom_objects=overrides, print_system_info=False)
-            print(f"Resumed from {latest.name} ({model.num_timesteps:,} steps)")
-            return model, batch
-        except Exception as exc:  # e.g. the observation layout changed
-            print(f"Could not resume from {latest.name}: {exc}\nStarting a fresh model.")
     net = list(t["net_arch"])
     model = PPO(
         "MlpPolicy",
@@ -400,14 +409,29 @@ def _make_model(env, settings, n_envs, device, ckpts, resume):
     return model, batch
 
 
+def _make_model(env, settings, n_envs, device, ckpts, resume):
+    """Fresh PPO, then (when resuming) the active brain's weights, Adam state and step count on top."""
+    model, batch = _fresh_model(env, settings, n_envs, device)
+    name = ckpts.selection()["active"]
+    if resume and ckpts.exists(name):
+        try:
+            ckpts.load_into(model, name)
+            print(f"Resumed from brain '{name}' ({model.num_timesteps:,} steps)")
+        except Exception as exc:  # e.g. the observation layout changed: a half-loaded model is discarded
+            print(f"Could not resume from brain '{name}': {exc}\nStarting a fresh model.")
+            model, batch = _fresh_model(env, settings, n_envs, device)
+    return model, batch
+
+
 def run_training(bridge, settings, device, request, resume=True, terminal=None) -> dict:
     """Train until quit / a restart is requested; returns the next mode request."""
     t, s, cc = settings["training"], settings["storage"], settings["curriculum"]
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     n = validate_arenas(request.get("arenas") or settings["parallel_arenas"])
     team = validate_team_size(request.get("team_size") or settings["team_size"])
-    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "checkpoint", s["max_checkpoints"], s["max_total_mb"])
-    meta = ckpts.read_meta()
+    ckpts = ensure_brains(settings)
+    active = ckpts.selection()["active"]
+    meta = ckpts.read_meta(active) if ckpts.exists(active) else {}
 
     if request["mode"] == "mannequin":
         variant = request.get("variant", "stand")
@@ -441,6 +465,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     sess.model = model
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
     venv.opponents = sess.pool
+    sess.pin_sparring()
     sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team
     print(
         f"{n} arena(s) x {team}v{team} -> one [{n_bots}, {venv.obs_dim * settings['env']['frame_stack']}] tensor per "
@@ -490,7 +515,7 @@ def main(argv=None) -> None:
     p.add_argument("--stage", choices=list(STAGE_NODE), default=None, help="curriculum stage to start from")
     p.add_argument("--kit", choices=["sword", "axe", "utility"], default=None, help="kit preset")
     p.add_argument("--no-curriculum", action="store_true", help="stay on the chosen stage")
-    p.add_argument("--no-resume", action="store_true", help="ignore existing checkpoints")
+    p.add_argument("--no-resume", action="store_true", help="ignore the saved brain and start fresh")
     args = p.parse_args(argv)
     try:
         arenas = validate_arenas(args.arenas or settings["parallel_arenas"])

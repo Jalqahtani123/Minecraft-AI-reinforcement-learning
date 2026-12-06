@@ -1,131 +1,133 @@
 'use strict';
 
-// 1-click .zip brain transfer: list / download / import / select the checkpoints in models/.
-// The 2-checkpoint / 10 MB disk cap (config storage.*) is enforced after every import.
+// Self-contained brain folders: models/<name>/{weights.pt, metadata.json, rewards_snapshot.json}.
+// No .zip files, no size cap and no folder-count cap. Brains dropped into models/ are discovered automatically;
+// deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ that can be restored.
+// Weights are read / written by Python (rl/brains.py); this module only lists, selects, deletes and restores.
 
 const fs = require('fs');
 const path = require('path');
-const { ROOT } = require('./config');
+const { ROOT, writeJsonAtomic, readJson } = require('./config');
 
-const LATEST = 'checkpoint_latest.zip';
-const STARTER = 'checkpoint_starter.zip';
-const NAME_RE = /^[A-Za-z0-9_.-]{1,80}\.zip$/;
-const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
-const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+const WEIGHTS = 'weights.pt';
+const META = 'metadata.json';
+const TRASH = 'trash_backups';
+const RESERVED = new Set([TRASH, 'backup_pre_refactor', 'backups']);
+const ACTIVE_FILE = '.active.json';
+const DEFAULT_BRAIN = 'default_brain';
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const TRASH_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 class Models {
   constructor(cfg, dir) {
-    this.dir = dir || path.join(ROOT, cfg.storage.model_dir);
-    this.maxFiles = cfg.storage.max_checkpoints;
-    this.maxBytes = cfg.storage.max_total_mb * 1024 * 1024;
+    this.dir = dir || path.join(ROOT, (cfg && cfg.storage && cfg.storage.model_dir) || 'models');
   }
 
-  _zips() {
+  /** Validated brain folder path (throws on anything that is not a plain folder name: no traversal). */
+  folder(name) {
+    const n = String(name || '');
+    if (!NAME_RE.test(n) || RESERVED.has(n.toLowerCase())) throw fail(400, 'not a valid brain name (letters, digits, _ - . only)');
+    return path.join(this.dir, n);
+  }
+
+  has(name) {
+    try {
+      return fs.existsSync(path.join(this.folder(name), WEIGHTS));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  names() {
     if (!fs.existsSync(this.dir)) return [];
     return fs
-      .readdirSync(this.dir)
-      .filter((n) => NAME_RE.test(n) && (n === LATEST || n === STARTER || n.startsWith('checkpoint_')))
-      .map((name) => {
-        const st = fs.statSync(path.join(this.dir, name));
-        return { name, size: st.size, mtime: st.mtimeMs };
-      })
-      .sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
+      .readdirSync(this.dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && NAME_RE.test(e.name) && !RESERVED.has(e.name) && fs.existsSync(path.join(this.dir, e.name, WEIGHTS)))
+      .map((e) => e.name)
+      .sort();
   }
 
-  /** Same pick as rl/checkpoints.py: latest, else newest own save, else the starter brain. */
-  activeName(list = this._zips()) {
-    if (list.some((m) => m.name === LATEST)) return LATEST;
-    const own = list.filter((m) => m.name !== STARTER);
-    if (own.length) return own[own.length - 1].name;
-    return list.length ? list[list.length - 1].name : null;
+  /** Brains with Elo / steps from metadata.json, newest save first. */
+  brains() {
+    return this.names()
+      .map((name) => {
+        const m = readJson(path.join(this.dir, name, META), {}) || {};
+        let size = 0;
+        try {
+          size = fs.statSync(path.join(this.dir, name, WEIGHTS)).size;
+        } catch (_) {
+          /* vanished between readdir and stat */
+        }
+        return { name, elo: m.elo === undefined ? null : m.elo, total_steps: m.total_steps || 0, kit_preset: m.kit_preset || null, updated_at: m.updated_at || null, size };
+      })
+      .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')) || a.name.localeCompare(b.name));
+  }
+
+  selection() {
+    const sel = readJson(path.join(this.dir, ACTIVE_FILE), {}) || {};
+    const names = this.names();
+    // `new: true` = a brain the launcher just named: it does not exist until training saves it for the first time.
+    const pending = sel.new === true && NAME_RE.test(String(sel.active)) && !names.includes(sel.active);
+    const active = names.includes(sel.active) || pending ? sel.active : names.includes(DEFAULT_BRAIN) ? DEFAULT_BRAIN : names[0] || DEFAULT_BRAIN;
+    const out = { active, opponent: names.includes(sel.opponent) ? sel.opponent : null };
+    return pending ? { ...out, new: true } : out;
+  }
+
+  /** Set the active brain and / or the sparring opponent (`opponent: null` clears it). */
+  select({ active, opponent } = {}) {
+    const sel = this.selection();
+    if (active !== undefined && active !== null) {
+      if (!this.has(active)) throw fail(404, `brain "${active}" does not exist`);
+      sel.active = active;
+    }
+    if (opponent !== undefined) {
+      if (opponent && !this.has(opponent)) throw fail(404, `brain "${opponent}" does not exist`);
+      sel.opponent = opponent || null;
+    }
+    if (active) delete sel.new; // an existing brain was picked
+    writeJsonAtomic(path.join(this.dir, ACTIVE_FILE), sel);
+    return this.list();
+  }
+
+  trash() {
+    const root = path.join(this.dir, TRASH);
+    if (!fs.existsSync(root)) return [];
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && TRASH_RE.test(e.name))
+      .map((e) => ({ id: e.name, name: e.name.replace(/_[^_]*$/, ''), deleted_at: new Date(fs.statSync(path.join(root, e.name)).mtimeMs).toISOString() }))
+      .sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
+  }
+
+  /** Move a brain folder into models/trash_backups/<name>_<timestamp>/ (never deletes anything). */
+  softDelete(name) {
+    const src = this.folder(name);
+    if (!fs.existsSync(src)) throw fail(404, `brain "${name}" does not exist`);
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const id = `${name}_${stamp}`;
+    fs.mkdirSync(path.join(this.dir, TRASH), { recursive: true });
+    fs.renameSync(src, path.join(this.dir, TRASH, id));
+    return id;
+  }
+
+  restore(id) {
+    const tid = String(id || '');
+    if (!TRASH_RE.test(tid)) throw fail(400, 'not a valid trash id');
+    const src = path.join(this.dir, TRASH, tid);
+    if (!fs.existsSync(src)) throw fail(404, `"${tid}" is not in ${TRASH}/`);
+    const base = tid.replace(/_[^_]*$/, '');
+    let target = base;
+    for (let n = 2; fs.existsSync(path.join(this.dir, target)); n += 1) target = `${base}-restored${n > 2 ? n : ''}`; // never overwrite
+    fs.renameSync(src, path.join(this.dir, target));
+    return target;
   }
 
   list() {
-    const models = this._zips();
-    const active = this.activeName(models);
-    return {
-      models: models.map((m) => ({ ...m, active: m.name === active })).reverse(),
-      active,
-      max_files: this.maxFiles,
-      max_total_mb: this.maxBytes / 1048576,
-      max_upload_mb: MAX_UPLOAD_BYTES / 1048576,
-    };
-  }
-
-  filePath(name) {
-    if (!NAME_RE.test(String(name || ''))) throw fail(400, 'not a valid brain file name');
-    const file = path.join(this.dir, name);
-    if (!fs.existsSync(file)) throw fail(404, `${name} does not exist`);
-    return file;
-  }
-
-  /** Import a .zip brain as models/checkpoint_<name>.zip, then prune to the disk cap (the new file is kept). */
-  importZip(rawName, buf) {
-    if (!buf || buf.length < 4 || !buf.subarray(0, 4).equals(ZIP_MAGIC)) throw fail(400, 'that file is not a .zip brain');
-    if (buf.length > MAX_UPLOAD_BYTES) throw fail(413, `brain files must be smaller than ${MAX_UPLOAD_BYTES / 1048576} MB`);
-    if (buf.length > this.maxBytes) throw fail(413, `that brain is bigger than the ${this.maxBytes / 1048576} MB disk cap (storage.max_total_mb)`);
-    let base = path.basename(String(rawName || 'imported')).replace(/\.zip$/i, '').replace(/^checkpoint_/, '');
-    base = base.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'imported';
-    if (base === 'latest' || base === 'starter') base += '-1';
-    const name = `checkpoint_${base}.zip`;
-    fs.mkdirSync(this.dir, { recursive: true });
-    const tmp = path.join(this.dir, `.${name}.${process.pid}.tmp`);
-    fs.writeFileSync(tmp, buf);
-    fs.renameSync(tmp, path.join(this.dir, name));
-    return { name, removed: this.prune(name) };
-  }
-
-  /** Drop the starter brain first, then the oldest tagged saves, until files and bytes fit the cap. Never `keep`, never latest. */
-  prune(keep) {
-    const removed = [];
-    const victims = () => {
-      const l = this._zips().filter((m) => m.name !== keep && m.name !== LATEST);
-      return [...l.filter((m) => m.name === STARTER), ...l.filter((m) => m.name !== STARTER)];
-    };
-    const over = () => {
-      const l = this._zips();
-      return l.length > this.maxFiles || l.reduce((s, m) => s + m.size, 0) > this.maxBytes;
-    };
-    while (over()) {
-      const v = victims()[0];
-      if (!v) break;
-      fs.unlinkSync(path.join(this.dir, v.name));
-      removed.push(v.name);
-    }
-    return removed;
-  }
-
-  /** Make `name` the brain in use: copy it over checkpoint_latest.zip (what training and fights load). */
-  select(name) {
-    const src = this.filePath(name);
-    if (name !== LATEST) {
-      const tmp = path.join(this.dir, `.${LATEST}.${process.pid}.tmp`);
-      fs.copyFileSync(src, tmp);
-      fs.renameSync(tmp, path.join(this.dir, LATEST));
-      this.prune(LATEST);
-    }
-    return this.list();
+    const sel = this.selection();
+    return { models: this.brains().map((b) => ({ ...b, active: b.name === sel.active, opponent: b.name === sel.opponent })), active: sel.active, opponent: sel.opponent, trash: this.trash() };
   }
 }
 
-function readRaw(req, limit) {
-  return new Promise((resolve, reject) => {
-    const declared = Number(req.headers['content-length'] || 0);
-    if (declared > limit) return reject(fail(413, `brain files must be smaller than ${limit / 1048576} MB`));
-    let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(fail(413, `brain files must be smaller than ${limit / 1048576} MB`));
-        req.destroy();
-      } else chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
-}
-
-module.exports = { Models, readRaw, NAME_RE, LATEST, STARTER, MAX_UPLOAD_BYTES };
+module.exports = { Models, NAME_RE, DEFAULT_BRAIN };

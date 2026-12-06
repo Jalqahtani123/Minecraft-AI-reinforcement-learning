@@ -100,7 +100,7 @@ const RULES = [
   {
     test: /no trained model/i,
     title: 'No trained brain yet',
-    help: 'Click Start Learning Cycle first (models/checkpoint_starter.zip is normally included; it may have been deleted).',
+    help: 'Click Start Learning Cycle first (a starter brain is created from the shipped checkpoint on first start).',
   },
   {
     test: /could not reach the minecraft server/i,

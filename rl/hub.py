@@ -5,16 +5,27 @@
     3. Control My Screen     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
 Starts idle: open http://localhost:3001 and click a card. Terminal commands (save, pause, duel, ...)
-work as in the terminal; Ctrl+C saves models/checkpoint_latest.zip if training and exits cleanly.
+work as in the terminal; Ctrl+C saves the active models/<brain>/ folder if training and exits cleanly.
+
+    python -m rl.hub [--request '{"mode": "train"}']   # scripts/launcher.js passes the menu choice here
 """
 from __future__ import annotations
+
+import argparse
+import json
 
 import torch
 
 from rl.config import load_settings
 
 
-def main() -> None:
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description="MC-PvP-RL-Bot hub")
+    p.add_argument("--request", default="", help='first mode request as JSON, e.g. {"mode": "train"} (default: idle)')
+    args = p.parse_args(argv)
+    initial = json.loads(args.request) if args.request else {"mode": "idle"}
+    if not isinstance(initial, dict) or initial.get("mode") not in ("idle", "train", "play", "screen", "mannequin"):
+        p.error("--request must be a JSON object with a valid mode")
     from rl.device import get_device
     from rl.netinfo import dashboard_banner
     from rl.play import run_inference
@@ -28,7 +39,7 @@ def main() -> None:
     print(dashboard_banner(settings))
     print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Control My Screen in the browser. Ctrl+C here stops everything.")
     terminal = Terminal().start()
-    run({"mode": "idle"}, settings, device, train_fn=run_training, play_fn=run_inference, terminal=terminal)
+    run(initial, settings, device, train_fn=run_training, play_fn=run_inference, terminal=terminal)
 
 
 if __name__ == "__main__":

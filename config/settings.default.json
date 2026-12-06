@@ -188,8 +188,6 @@
   },
   "storage": {
     "model_dir": "models",
-    "max_checkpoints": 2,
-    "max_total_mb": 10,
     "checkpoint_every_steps": 102400
   }
 }

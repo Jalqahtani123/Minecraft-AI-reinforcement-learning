@@ -1,272 +1,215 @@
 'use strict';
 
-// Runs a command with its helpers' lifetimes tied to it:
-//   node scripts/launcher.js [--local-server] [--bot "<bot/index.js args>"] [--bot-early] [--bot-log <file|none>] -- <cmd> [args...]
+// Interactive launcher behind START.bat / start.sh.
 //
-//   --local-server  start local_server/paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui), wait until
-//                   127.0.0.1:<port> is ready, and send `stop` to it when the command exits
-//   --bot           start the Node bot server (bot/index.js) after the server is ready; stopped on exit
-//   --bot-early     START.bat: start the bot server (and the Python command) right away with --wait-server,
-//                   so the dashboard is up while Paper is still booting
-// The bot server's log goes to --bot-log; its Dashboard / Host PIN / Share Online lines are echoed here.
-// The command (e.g. the Python trainer) runs in the foreground with inherited stdio.
+//   node scripts/launcher.js                       asks what to do
+//   node scripts/launcher.js --choice 1 --brain default_brain [--opponent other] [--new-brain my_bot]
+//   node scripts/launcher.js --choice 4 --brain default_brain --server play.example.net:25565 [--microsoft]
+//   add --dry-run to print the command instead of running it
 //
-// Ctrl+C: the helpers run detached (own process group, hidden window on Windows), so Ctrl+C only
-// reaches the foreground command and this launcher. The trainer saves models/checkpoint_latest.zip and exits
-// on the 1st press (os._exit on the 2nd); the launcher then stops the bot server and sends `stop`
-// to Paper so the world is saved. A 3rd press kills everything immediately.
+//   1 Train / Continue Learning   2 Fight Against a Brain   3 Control / Live Dashboard   4 Deploy to Server
+//
+// It migrates old .zip checkpoints into brain folders, lists models/<name>/ (Elo + steps), stores the choice in
+// models/.active.json and then hands over to scripts/supervisor.js (Paper server + bot server + rl.hub).
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
+const readline = require('readline');
+const { ROOT, load, readJson } = require('../bot/config');
+const { Models } = require('../bot/models');
 
-const ROOT = path.resolve(__dirname, '..');
-const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.json'), 'utf8'));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const state = { aborting: false };
-// Helpers never see the console's Ctrl+C: we stop them ourselves, in order.
-const HELPER = { detached: true, windowsHide: true };
-const log = (...a) => console.log('[launcher]', ...a);
+const isWin = process.platform === 'win32';
+const CHOICES = {
+  1: 'Train / Continue Learning',
+  2: 'Fight Against a Brain (1v1 duel)',
+  3: 'Control / Live Dashboard (switch brains live)',
+  4: 'Deploy to a Server (Minecraft 1.21.11)',
+};
 
 function parseArgs(argv) {
-  const out = { localServer: false, bot: null, botEarly: false, botLog: null, cmd: [] };
+  const out = { dryRun: false, microsoft: false };
+  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--server': 'server' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--') {
-      out.cmd = argv.slice(i + 1);
-      break;
-    }
-    if (a === '--local-server') out.localServer = true;
-    else if (a === '--bot') out.bot = (argv[++i] || '').split(/\s+/).filter(Boolean);
-    else if (a === '--bot-log') out.botLog = argv[++i];
-    else if (a === '--bot-early') out.botEarly = true;
-    else throw new Error(`unknown launcher flag ${a}`);
+    if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--microsoft') out.microsoft = true;
+    else if (valued[a]) out[valued[a]] = argv[++i];
+    else throw new Error(`unknown flag ${a}`);
   }
-  if (!out.cmd.length) throw new Error('no command given after --');
   return out;
 }
 
-function tcpOpen(host, port, timeoutMs = 800) {
-  return new Promise((resolve) => {
-    const s = net.connect({ host, port });
-    const done = (ok) => {
-      s.destroy();
-      resolve(ok);
-    };
-    s.setTimeout(timeoutMs, () => done(false));
-    s.once('connect', () => done(true));
-    s.once('error', () => done(false));
+/** The project's Python: .venv first, then whatever is on PATH. */
+function findPython() {
+  const venv = isWin ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, '.venv', 'bin', 'python');
+  if (fs.existsSync(venv)) return venv;
+  return isWin ? 'python' : 'python3';
+}
+
+/** Legacy checkpoint_*.zip files that have not been converted into brain folders yet. */
+function pendingZips(modelDir) {
+  if (!fs.existsSync(modelDir)) return [];
+  const done = new Set((readJson(path.join(modelDir, '.migrated.json'), {}) || {}).zips || []);
+  return fs.readdirSync(modelDir).filter((n) => /^checkpoint_.*\.zip$/.test(n) && !done.has(n));
+}
+
+function migrate(models) {
+  if (!pendingZips(models.dir).length) return;
+  console.log('Converting your old .zip checkpoint(s) into brain folders (one time)...');
+  const r = spawnSync(findPython(), ['-m', 'rl.brains', 'migrate'], { cwd: ROOT, stdio: 'inherit' });
+  if (r.status !== 0) console.log('(could not convert them now; training will retry when it starts)');
+}
+
+const fmtBrain = (b, i) => `  ${String(i + 1).padStart(2)}) ${b.name.padEnd(24)} Elo ${b.elo === null ? '--' : Math.round(b.elo)}  ${Number(b.total_steps).toLocaleString()} steps`;
+
+function makeAsk() {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let closed = false;
+  rl.on('close', () => {
+    closed = true;
   });
+  const ask = (q, fallback = '') =>
+    new Promise((resolve) => {
+      if (closed) return resolve(fallback);
+      rl.question(q, (a) => resolve(String(a).trim()));
+      rl.once('close', () => resolve(fallback));
+    });
+  return { ask, close: () => rl.close() };
 }
 
-function exited(child) {
-  return new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once('exit', resolve);
-  });
+/** "3", "default_brain" or "" -> brain name (or the fallback). */
+function resolveBrain(models, answer, fallback) {
+  const brains = models.names();
+  if (!answer) return fallback;
+  if (/^\d+$/.test(answer)) return brains[Number(answer) - 1] || null;
+  return brains.includes(answer) ? answer : null;
 }
 
-/** `java` from PATH, else a fresh winget/Temurin install (PATH of this window predates the install). */
-function findJava() {
-  const exe = process.platform === 'win32' ? 'java.exe' : 'java';
-  const dirs = [];
-  if (process.env.JAVA_HOME) dirs.push(process.env.JAVA_HOME);
-  if (process.platform === 'win32') {
-    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) {
-      if (!base) continue;
-      for (const vendor of ['Eclipse Adoptium', 'Java', 'Microsoft']) {
-        const root = path.join(base, vendor);
-        if (!fs.existsSync(root)) continue;
-        for (const d of fs.readdirSync(root).sort().reverse()) dirs.push(path.join(root, d));
-      }
-    }
-  }
-  for (const d of dirs) {
-    const candidate = path.join(d, 'bin', exe);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return 'java';
-}
-
-async function startLocalServer(quiet = false, onSpawn = () => {}) {
-  const ls = settings.local_server;
-  const dir = path.join(ROOT, ls.dir);
-  const jar = path.join(dir, ls.jar);
-  const { port } = settings.server;
-  if (!fs.existsSync(jar)) throw new Error(`${path.join(ls.dir, ls.jar)} not found. Run scripts/setup first.`);
-  if (await tcpOpen('127.0.0.1', port)) {
-    log(`something is already listening on 127.0.0.1:${port}; reusing it (it will not be stopped).`);
-    return null;
-  }
-  fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
-  const out = fs.createWriteStream(path.join(ROOT, 'logs', 'local_server.log'));
-  const args = [...ls.java_args, '-jar', ls.jar, '--nogui'];
-  log(`starting local server: java ${args.join(' ')}`);
-  const child = spawn(findJava(), args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], ...HELPER });
-  onSpawn(child);
-  child.stdin.on('error', () => {});
-  let sawDone = false;
-  const onData = (d) => {
-    out.write(d);
-    if (/Done \(/.test(d.toString())) sawDone = true;
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  child.on('error', (e) => log(`could not start java: ${e.message} (install Java 21: https://adoptium.net)`));
-
-  const deadline = Date.now() + ls.ready_timeout_s * 1000;
-  if (!quiet) process.stdout.write(`[launcher] waiting for 127.0.0.1:${port} (first start generates the world)`);
+async function pickBrain(models, ask, label, { allowNew = false, allowNone = false } = {}) {
+  const brains = models.brains();
+  const sel = models.selection();
+  if (brains.length) {
+    console.log(`\nBrains in models/ (no size or count limit):`);
+    brains.forEach((b, i) => console.log(fmtBrain(b, i)));
+  } else console.log('\nNo brains yet - a new one is created automatically.');
+  const hint = [`number or name`, allowNew ? 'N = new brain' : '', allowNone ? 'Enter = none' : `Enter = ${sel.active}`].filter(Boolean).join(', ');
   for (;;) {
-    if (state.aborting) {
-      process.stdout.write('\n');
-      throw Object.assign(new Error('cancelled with Ctrl+C'), { server: child });
-    }
-    if (child.exitCode !== null) throw new Error(`local server exited early (code ${child.exitCode}); see logs/local_server.log`);
-    if (sawDone && (await tcpOpen('127.0.0.1', port))) break;
-    if (Date.now() > deadline) {
-      child.kill();
-      throw new Error(`local server not ready after ${ls.ready_timeout_s}s; see logs/local_server.log`);
-    }
-    if (!quiet) process.stdout.write('.');
-    await sleep(1000);
-  }
-  if (!quiet) process.stdout.write('\n');
-  log(`local server ready on 127.0.0.1:${port}`);
-  return child;
-}
-
-// Bot-server log lines worth showing in this console (the rest stays in the log file).
-const ECHO = /Dashboard:|Host PIN|Share Online|could not reach the Minecraft server|Microsoft login: open/;
-
-function startBot(botArgs, botLog) {
-  const file = botLog && botLog !== 'none' ? path.resolve(ROOT, botLog) : null;
-  let out = null;
-  if (file) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    out = fs.createWriteStream(file);
-  }
-  log(`starting bot server: node bot/index.js ${botArgs.join(' ')}`);
-  const child = spawn(process.execPath, [path.join('bot', 'index.js'), ...botArgs], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...HELPER });
-  let partial = '';
-  const onData = (d) => {
-    if (out) out.write(d);
-    const lines = (partial + d.toString()).split(/\r?\n/);
-    partial = lines.pop();
-    for (const line of lines) if (ECHO.test(line)) console.log(`[bot] ${line.replace(/^\[\d\d:\d\d:\d\d\]\s+(WARN\s+|ERROR\s+)?/, '')}`);
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  child.once('exit', () => out && out.end());
-  return child;
-}
-
-/** Windows: TerminateProcess skips Node's exit handlers, so kill the whole tree (cloudflared included). */
-function killTree(child) {
-  if (process.platform === 'win32' && child.pid) {
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  } else {
-    child.kill('SIGTERM');
+    const a = await ask(`${label} (${hint}): `, allowNone ? '' : sel.active);
+    if (allowNew && /^n$/i.test(a)) return { create: await newName(models, ask) };
+    if (allowNone && !a) return { name: null };
+    const name = resolveBrain(models, a, sel.active);
+    if (name) return { name };
+    console.log('  not a brain in the list, try again');
   }
 }
 
-async function stopChild(child, name, softMs, stopFn) {
-  if (!child || child.exitCode !== null) return;
-  log(`stopping ${name}...`);
-  try {
-    stopFn(child);
-  } catch (_) {
-    /* already gone */
+async function newName(models, ask) {
+  for (;;) {
+    const name = await ask('Name for the new brain (letters, digits, _ - .): ', 'my_brain');
+    if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name) && !['trash_backups', 'backup_pre_refactor', 'backups'].includes(name.toLowerCase())) {
+      if (models.has(name)) console.log('  that brain already exists - pick it from the list instead');
+      else return name;
+    } else console.log('  use letters, digits, _ - . (max 64 characters)');
   }
-  await Promise.race([exited(child), sleep(softMs)]);
-  if (child.exitCode === null) {
-    log(`${name} did not stop in ${softMs / 1000}s, killing it`);
-    child.kill('SIGKILL');
-    await Promise.race([exited(child), sleep(3000)]);
+}
+
+function parseServer(text) {
+  const raw = String(text || '').trim();
+  const m = /^([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?$/.exec(raw);
+  const port = m && m[2] ? Number(m[2]) : 25565;
+  if (!m || port < 1 || port > 65535) throw new Error(`"${raw}" is not a server address (example: play.example.net:25565)`);
+  return { host: m[1], port };
+}
+
+/** The mode request for rl.hub and the supervisor flags for the chosen menu entry. */
+function buildPlan(choice, opts, settings) {
+  const port = settings.server.port;
+  if (choice === 1) return { request: { mode: 'train' }, text: 'Training starts as soon as the local server is up.' };
+  if (choice === 2) return { request: { mode: 'play', bots: 1, kit: 'sword', host: '127.0.0.1', port }, text: `Join 127.0.0.1:${port} in Minecraft 1.21.11 (Multiplayer > Direct Connection) to duel the bot.` };
+  if (choice === 4) {
+    const { host, port: p } = parseServer(opts.server);
+    const request = { mode: 'play', bots: 1, kit: 'sword', host, port: p, ...(opts.microsoft ? { microsoft: true } : {}) };
+    return { request, text: `The bot joins ${host}:${p}${opts.microsoft ? ' with your Microsoft login (a sign-in code is shown here)' : ' in offline mode'}.` };
   }
+  return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains to switch the active / sparring brain live.' };
+}
+
+function supervisorCommand(request) {
+  const py = findPython();
+  return [
+    process.execPath,
+    [path.join('scripts', 'supervisor.js'), '--local-server', '--bot-early', '--bot', '--mode idle', '--bot-log', path.join('logs', 'bot.log'), '--', py, '-m', 'rl.hub', '--request', JSON.stringify(request)],
+  ];
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  let server = null;
-  let bot = null;
-  let cmd = null;
-  let code = 1;
-  let interrupts = 0;
+  const settings = load();
+  const models = new Models(settings);
+  fs.mkdirSync(models.dir, { recursive: true });
+  migrate(models);
 
-  const cleanup = async () => {
-    await stopChild(bot, 'bot server', 10000, killTree);
-    await stopChild(server, 'local server', 60000, (c) => c.stdin.write('stop\n'));
-  };
-  const hardKill = () => {
-    for (const c of [cmd, bot, server]) {
-      try {
-        if (c && c.exitCode === null) c.kill('SIGKILL');
-      } catch (_) {
-        /* already gone */
-      }
-    }
-  };
+  const interactive = process.stdin.isTTY && opts.choice === undefined;
+  const { ask, close } = interactive ? makeAsk() : { ask: async (q, f) => f, close: () => {} };
 
-  process.on('SIGINT', () => {
-    interrupts += 1;
-    const running = cmd && cmd.exitCode === null;
-    if (interrupts >= 3 || (!running && interrupts >= 2)) {
-      log('forced exit: killing the trainer, bot server and local server');
-      hardKill();
-      process.exit(130);
+  let choice = Number(opts.choice);
+  if (interactive) {
+    console.log('\n  MC-PvP-RL-Bot\n  -------------');
+    for (const [k, v] of Object.entries(CHOICES)) console.log(`  ${k}) ${v}`);
+    for (;;) {
+      choice = Number(await ask('\nWhat do you want to do? (1-4): ', '3'));
+      if (CHOICES[choice]) break;
+      console.log('  please type 1, 2, 3 or 4');
     }
-    if (running) {
-      // The trainer saw the same Ctrl+C: it saves checkpoint_latest.zip and exits; we clean up after it.
-      if (interrupts === 1) log('Ctrl+C: letting Python finish (training saves checkpoint_latest.zip), then stopping the servers (Ctrl+C x3 = kill all)');
+  } else if (!CHOICES[choice]) choice = 3;
+
+  if (choice !== 3) {
+    // Brain choice: flags in scripts, prompts when interactive, otherwise the remembered active brain.
+    let pick = { name: opts.brain || models.selection().active };
+    if (opts.newBrain) pick = { create: opts.newBrain };
+    else if (interactive) pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain to fight' : 'Brain to deploy', { allowNew: choice === 1 });
+    if (pick.create) {
+      fs.writeFileSync(path.join(models.dir, '.active.json'), `${JSON.stringify({ active: pick.create, opponent: null, new: true }, null, 2)}\n`);
     } else {
-      state.aborting = true;
-      log('Ctrl+C: stopping the servers cleanly (press again to kill them)');
+      if (!models.has(pick.name)) throw new Error(`brain "${pick.name}" not found in models/ (create it with --new-brain, or train once first)`);
+      models.select({ active: pick.name });
     }
+    if (choice === 1) {
+      let opp = { name: opts.opponent || null };
+      if (interactive && models.names().filter((n) => n !== models.selection().active).length) {
+        opp = await pickBrain(models, ask, 'Sparring opponent brain, optional', { allowNone: true });
+      }
+      if (opp.name && !models.has(opp.name)) throw new Error(`opponent brain "${opp.name}" not found in models/`);
+      models.select({ opponent: opp.name || null });
+    } else models.select({ opponent: null });
+  }
+  if (choice === 4 && !opts.server && interactive) {
+    opts.server = await ask('Server address (host or host:port): ', '');
+    opts.microsoft = /^y/i.test(await ask('Sign in with a Microsoft account? (y/N): ', 'n'));
+  }
+  close();
+
+  const plan = buildPlan(choice, opts, settings);
+  const sel = models.selection();
+  console.log(`\n${CHOICES[choice]}${choice === 3 ? '' : ` - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}`}\n${plan.text}\nDashboard: http://localhost:${settings.viewer.port}\n`);
+
+  const [cmd, args] = supervisorCommand(plan.request);
+  if (opts.dryRun) {
+    console.log([cmd, ...args].join(' '));
+    return;
+  }
+  fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
+  const child = spawn(cmd, args, { cwd: ROOT, stdio: 'inherit' });
+  process.on('SIGINT', () => {}); // Ctrl+C reaches the supervisor too; it does the two-stage clean shutdown
+  child.on('error', (e) => {
+    console.error(`could not start: ${e.message}`);
+    process.exit(1);
   });
-  for (const sig of ['SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => {
-      if (cmd && cmd.exitCode === null) cmd.kill('SIGTERM');
-      else state.aborting = true;
-    });
-  }
-
-  try {
-    if (opts.botEarly) {
-      // Dashboard first: the bot server waits for Paper itself (--wait-server).
-      if (opts.bot) bot = startBot([...opts.bot, '--wait-server'], opts.botLog);
-      if (opts.localServer) {
-        log('starting the local Minecraft server in the background (first start generates the world, ~1 min)');
-        startLocalServer(true, (child) => {
-          server = child;
-        })
-          .then((child) => {
-            if (child) server = child;
-            if (!state.aborting) log('local server ready');
-          })
-          .catch((err) => {
-            if (err.server) server = err.server;
-            log(err.message);
-          });
-      }
-    } else {
-      if (opts.localServer) server = await startLocalServer();
-      if (opts.bot && !state.aborting) bot = startBot(opts.bot, opts.botLog);
-    }
-    if (!state.aborting) {
-      cmd = spawn(opts.cmd[0], opts.cmd.slice(1), { cwd: ROOT, stdio: 'inherit' });
-      cmd.on('error', (e) => log(`could not run ${opts.cmd[0]}: ${e.message}`));
-      code = await new Promise((resolve) => cmd.once('exit', (c) => resolve(c === null ? 1 : c)));
-    } else {
-      code = 130;
-    }
-  } catch (err) {
-    if (err.server) server = err.server;
-    console.error(`[launcher] ${err.message}`);
-  } finally {
-    await cleanup();
-  }
-  process.exit(code);
+  child.once('exit', (code) => process.exit(code === null ? 1 : code));
 }
 
-main();
+main().catch((err) => {
+  console.error(`[launcher] ${err.message}`);
+  process.exit(1);
+});

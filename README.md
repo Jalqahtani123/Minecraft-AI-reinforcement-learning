@@ -14,16 +14,18 @@ Pro PvP game sense, **no Mace**:
 * **Melee and movement:** sprint-crits (`vy < −0.08`), W-tap / S-tap sprint resets, jump-resets on damage ticks, hit-selecting and A/D strafing.
 * **Items and healing:** axe shield-stuns, wind charges, cobwebs, ender pearls, bow / crossbow, and smart golden apple / splash potion healing (below 12 HP; healing at 18 HP or more is penalised).
 * **Teams:** `TeamA` vs `TeamB` with `friendlyFire false`, 1v1 up to 10v10, all stepped in **one batched call per 50 ms tick**.
-* **Tiny on disk:** at most **2 checkpoints / 10 MB** in `models/`. Rollouts and the opponent pool (2 snapshots) stay in RAM.
+* **Self-contained brains:** every brain is a plain folder `models/<name>/` with `weights.pt`, `metadata.json` and `rewards_snapshot.json`. No `.zip`, no size cap, no folder-count cap. Rollouts and the opponent pool (2 snapshots) stay in RAM.
 
 > MC-PvP-RL-Bot is not affiliated with Mojang Studios or Microsoft. Use it at your own risk: see [section 6](#6-license-non-affiliation-and-disclaimer).
 
 **Repository layout:**
 ```
-START.bat   double-click entry point            viewer/   dashboard (index.html, style.css, app.js, vendor/three r187)
+START.bat / start.sh  interactive launcher        viewer/   dashboard (index.html, style.css, app.js, vendor/three r187)
+update-repository.bat / .sh  one-click updater
 bot/        Node: referee, arenas, fighters     rl/       Python: environment, PPO training, device selector, screen control
-config/     settings.json, rewards.json         models/   your brains (.zip checkpoints)
-scripts/    setup + launcher used by START.bat  LICENSE   MIT
+config/     *.default.json (tracked) + your      models/   your brains (one folder each)
+            settings.json / rewards.json
+scripts/    setup, launcher, supervisor, updater LICENSE   MIT
 ```
 
 ---
@@ -39,10 +41,16 @@ scripts/    setup + launcher used by START.bat  LICENSE   MIT
 | Minecraft Java 1.21.11 | to fight the bot yourself | Not needed for training. |
 
 1. Download and unzip the project, then double-click **`START.bat`**. The first run installs everything (a few minutes): Java 21, a `.venv` with the right PyTorch for your GPU, the Node packages, and a local PaperMC 1.21.11 server in `local_server/`.
-2. Your browser opens **http://localhost:3001** with three cards: **1. Start Learning Cycle**, **2. Fight Bot [1v1 - 10v10]**, **3. Control My Screen [F8 Stop]**. The card window closes by itself as soon as a mode starts.
+2. The window asks what to do and which brain to use (Elo and steps are listed for each):
+   1. **Train / Continue Learning** - pick the active brain (or `N` for a new one) and, optionally, a sparring opponent brain.
+   2. **Fight Against a Brain** - a 1v1 duel against the chosen brain on the local server (`127.0.0.1:25565`).
+   3. **Control / Live Dashboard** - opens the viewer; active / sparring brains can be switched live under **Brains**.
+   4. **Deploy to Server** - connects the chosen brain to an external 1.21.11 server (`host:port`, optional Microsoft login).
+
+   The browser opens **http://localhost:3001**. On Linux / macOS use `./start.sh`. For scripts: `node scripts/launcher.js --choice 1 --brain my_bot`.
 3. Keep the black START.bat window open. Press **Ctrl+C** there to save the brain and stop everything cleanly.
 
-A small warm-up brain, `models/checkpoint_starter.zip` (≈ 0.9 MB), ships with the project so **Fight Bot** works right away. It is only a 2,500-step warm-up and does not land hits yet; real skill comes from the learning cycle.
+A small warm-up checkpoint, `models/checkpoint_starter.zip` (≈ 0.9 MB), ships with the project. On first start it is converted into the folder `models/default_brain/` (old `checkpoint_latest.zip` / `checkpoint_<tag>.zip` files from earlier versions are converted too; the originals and a SHA-256-verified copy in `models/backup_pre_refactor/` are kept), so **Fight Bot** works right away. It is only a 2,500-step warm-up and does not land hits yet; real skill comes from the learning cycle.
 
 ### Compute hardware (5 options)
 
@@ -79,7 +87,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 ### Reading the dashboard
 
-* **Top bar (56 px):** `PVP RL`, status pills (Hardware, Mode, Elo, Steps/s, Win %), **Start Learning**, **Fight Bot**, **Screen Control [F8]**, **Pause**, **Save**, **Brains (.zip)** and **Rewards & Hardware**. **Stop** appears while a mode runs.
+* **Top bar (56 px):** `PVP RL`, status pills (Hardware, Mode, Elo, Steps/s, Win %), **Start Learning**, **Fight Bot**, **Screen Control [F8]**, **Pause**, **Save**, **Brains** and **Rewards & Hardware**. **Stop** appears while a mode runs.
 * **Arena strip (40 px):** pick `Arena 01 … N` to watch.
 * **Fighter rigs:** each player is an articulated wireframe humanoid: head with a glowing visor, tapered torso, shoulder-pivot arms, hip-pivot legs. **TeamA is red `#ff4757`** (accent `#ff8fa3`), **TeamB is blue `#38bdf8`** (accent `#7dd3fc`), and the rig **flashes white** when hurt.
   * Legs stride with horizontal speed, and the torso leans forward while sprinting.
@@ -96,22 +104,26 @@ Commands work from the dashboard buttons, typed in the black window, or in Minec
 
 | Command | Effect |
 |---|---|
-| `save [tag]` | writes `models/checkpoint_latest.zip` (or `models/checkpoint_<tag>.zip`). Max 2 files / 10 MB; the oldest is pruned first. |
+| `save [tag]` | writes the active brain folder `models/<brain>/` (or a new folder `models/<tag>/`). No size or count limit. |
 | `pause` / `resume` | holds training; every bot releases all keys |
 | `duel` / `train` | `deterministic=True` evaluation (learns nothing) / back to training |
 | `watch N`, `kit sword\|axe\|utility`, `team K`, `status` | arena to watch, kit, KvK rebuild, full status |
-| **Ctrl+C** (once) | releases all keys, saves `checkpoint_latest.zip`, stops the Minecraft server cleanly |
+| **Ctrl+C** (once) | releases all keys, saves the active brain folder, stops the Minecraft server cleanly |
 | **Ctrl+C** (twice) | forces the exit |
 
-### Moving a brain between PCs (.zip transfer)
+### Brains: self-contained folders
 
-Click **Brains (.zip)** in the top bar:
+```
+models/<name>/weights.pt             policy + optimizer state + RunningMeanStd (uncompressed, saved with map_location="cpu")
+models/<name>/metadata.json          name, Elo, total steps, kit preset, timestamps, tensor-shape signature
+models/<name>/rewards_snapshot.json  reward weights used for that brain
+```
 
-* **Download:** every `.zip` in `models/` has a one-click **Download** button.
-* **Import:** choose a `.zip` brain (smaller than 15 MB) and press **Import brain**. It is saved as `models/checkpoint_<name>.zip`, and the oldest file is removed if that would break the 2-file / 10 MB cap (a brain bigger than 10 MB is refused).
-* **Use this brain:** copies it over `checkpoint_latest.zip` and loads it into the running training or fight **immediately**. A brain trained with a different observation layout is rejected with a message.
+Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. Click **Brains** in the top bar to **Use** a brain (switches live; the outgoing brain is saved first), pick a **Spar against** opponent (a frozen copy; Team B plays it instead of your own past selves) or **Delete**. Delete is a soft delete into `models/trash_backups/<name>_<timestamp>/` and the **Recently deleted** list has a one-click **Restore**. A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. API: `GET /api/models`, `POST /api/models/select {name?, opponent?}`, `/api/models/delete {name}`, `/api/models/restore {id}`.
 
-You can also copy `.zip` files into `models/` by hand. API: `GET /api/models`, `GET /api/models/download/<name>.zip`, `POST /api/models/upload`, `POST /api/models/select`.
+### Updating
+
+Double-click **`update-repository.bat`** (Windows) or run `./update-repository.sh`. It backs up `models/*/`, `config/*.json` and `skills/custom_*.py` into `backups/pre_update_<timestamp>/`, runs `git pull --ff-only`, merges keys that are new in `config/settings.default.json` / `rewards.default.json` into your `config/*.json` without changing your values, runs `npm install` / `pip install -r rl/requirements.txt` only if those files changed, and checks that every brain still loads. Your brains, `config/settings.json`, `config/rewards.json`, `backups/` and `skills/custom_*.py` are git-ignored and never overwritten.
 
 ---
 
@@ -161,22 +173,22 @@ You can also copy `.zip` files into `models/` by hand. API: `GET /api/models`, `
 
 | Change… | Edit | Notes |
 |---|---|---|
-| Reward weights | `config/rewards.json` or the sliders | Hot-reloaded. Keys, labels and presets are in `bot/rewards.js` and must match `rl/rewards.py`. |
-| Training, arenas, aim, curriculum, disk cap, hardware | `config/settings.json` | `parallel_arenas`, `team_size`, `humanize_aim`, `reaction_delay_ticks`, `combat.min_attack_cooldown` (0.88), `combat.crit_fall_vy` (−0.08), `curriculum.stages`, `storage.max_checkpoints` (2) / `max_total_mb` (10), `compute_device`, `custom_device`, `training.*`. |
-| Dashboard | `viewer/index.html`, `viewer/style.css`, `viewer/app.js` (Three.js rigs), `viewer/errors.js` | Served by `bot/viewer.js`; brain transfer is in `bot/models.js`. |
+| Reward weights | `config/rewards.json` (created from `rewards.default.json`) or the sliders | Hot-reloaded. Keys, labels and presets are in `bot/rewards.js` and must match `rl/rewards.py`. |
+| Training, arenas, aim, curriculum, hardware | `config/settings.json` (created from `settings.default.json`) | `parallel_arenas`, `team_size`, `humanize_aim`, `reaction_delay_ticks`, `combat.min_attack_cooldown` (0.88), `combat.crit_fall_vy` (−0.08), `curriculum.stages`, `storage.checkpoint_every_steps`, `compute_device`, `custom_device`, `training.*`. |
+| Dashboard | `viewer/index.html`, `viewer/style.css`, `viewer/app.js` (Three.js rigs), `viewer/errors.js` | Served by `bot/viewer.js`; brain folders are managed by `bot/models.js` (Node) and `rl/brains.py` (Python). |
 | How a bot fights | `bot/agent.js` | Actions, aim (`bot/aim.js`), mechanics (`bot/mechanics.js`), items, observations (`bot/obs.js`); rounds and teams in `bot/arena.js`, `bot/referee.js`. |
 | The RL environment | `rl/env.py` | One batched `step_all` per tick, rewards. Training: `rl/train.py`; curriculum: `rl/curriculum.py`; hardware: `rl/device.py`; screen control: `rl/screen_control.py`. |
 | Kits | `bot/kit.js` | Sword, Axe+Shield, Full Utility. |
 
 ```
- local_server/paper.jar  127.0.0.1:25565   (PaperMC 1.21.11, started / stopped by scripts/launcher.js)
+ local_server/paper.jar  127.0.0.1:25565   (PaperMC 1.21.11, started / stopped by scripts/supervisor.js)
         ▲ Minecraft protocol
  Node.js  bot/   Referee (TeamA / TeamB, friendlyFire off) · N arenas × (K vs K) · dashboard :3001
         ▲ ws://127.0.0.1:8765 - ONE step_all per 50 ms tick with every bot's action and observation
  Python   rl/    ArenaVecEnv → reaction delay → VecFrameStack(4) → PPO on xpu / cuda / mps / cpu (float32)
 ```
 
-The observation has 43 values per tick (4 ticks stacked). If you change its layout, delete `models/*.zip` and train from scratch: the shipped starter brain depends on it.
+The observation has 43 values per tick (4 ticks stacked). If you change its layout, start a new brain (`N` in the launcher) and train from scratch: the shipped starter brain depends on it.
 
 **Checking your edits:** `npm test` runs `node --check` on every JavaScript file and `py_compile` on every Python file. There is no test suite; start the dashboard to try a change.
 

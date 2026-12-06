@@ -37,8 +37,9 @@ class OpponentPool:
         self.fraction = float(fraction)
         self.history: deque = deque(maxlen=max(0, int(size)))
         self.nets: dict = {}
-        self._template = policy
+        self._template = copy.deepcopy(policy)  # architecture only (taken before training builds autograd state)
         self.latest_sd: dict | None = None
+        self.pinned_sd: dict | None = None  # frozen sparring brain (optional)
 
     def _net(self, key: str, sd: dict):
         net = self.nets.get(key)
@@ -53,12 +54,26 @@ class OpponentPool:
 
     def refresh(self, policy) -> None:
         """New frozen opponent; the previous one moves into the history pool."""
+        if self.pinned_sd is not None:  # a sparring brain stays the opponent; nothing is rotated
+            self.latest_sd = self.pinned_sd
+            self._net("latest", self.latest_sd)
+            return
         if self.latest_sd is not None and self.history.maxlen:
             self.history.append(self.latest_sd)
         self.latest_sd = snapshot(policy)
         self._net("latest", self.latest_sd)
         for j, sd in enumerate(self.history):
             self._net(f"pool{j}", sd)
+
+    def pin(self, state_dict: dict) -> None:
+        """Use `state_dict` (CPU tensors of another brain) as the fixed opponent; the history pool is not used."""
+        self.pinned_sd = {k: v.detach().to("cpu", copy=True) for k, v in state_dict.items()}
+        self.history.clear()
+        self.latest_sd = self.pinned_sd
+        self._net("latest", self.latest_sd)
+
+    def unpin(self) -> None:
+        self.pinned_sd = None
 
     def to(self, device) -> None:
         """Live hardware switch: frozen opponents follow the learner to the new device."""

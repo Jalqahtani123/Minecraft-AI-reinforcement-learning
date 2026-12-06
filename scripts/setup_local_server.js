@@ -117,7 +117,7 @@ async function downloadPaper(dir, version, jarName = 'paper.jar', force = false)
 }
 
 async function main() {
-  const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.json'), 'utf8'));
+  const settings = require('../bot/config').load();
   const ls = settings.local_server;
   const dir = path.join(ROOT, ls.dir);
   writeServerFiles(dir, settings);

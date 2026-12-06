@@ -23,10 +23,9 @@ import time
 
 import numpy as np
 import torch
-from stable_baselines3 import PPO
 
 from rl.bridge import BridgeError
-from rl.checkpoints import RollingCheckpoints, load_weights
+from rl.brains import build_inference_model, ensure_brains
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay
@@ -59,10 +58,10 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     mode = "screen" if request.get("mode") == "screen" else "play"
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     s, env_cfg = settings["storage"], settings["env"]
-    ckpts = RollingCheckpoints(ROOT / s["model_dir"], "checkpoint", s["max_checkpoints"], s["max_total_mb"])
-    ckpt = ckpts.latest()  # newest checkpoint: checkpoint_latest.zip, a tagged save, or the shipped checkpoint_starter.zip
-    if ckpt is None:
-        print("No trained model found in models/. Run scripts/train first. Pausing.")
+    ckpts = ensure_brains(settings)  # also migrates legacy .zip checkpoints once
+    ckpt = ckpts.selection()["active"]  # brain folder name: models/<name>/
+    if not ckpts.exists(ckpt):
+        print("No trained brain found in models/. Start the learning cycle first. Pausing.")
         _notice(bridge, "No trained model found in models/ - click Start Learning Cycle first.")
         return {"mode": "idle"}
     screen = None
@@ -98,7 +97,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
 
     # Read-only load: weights go to the device; the unused rollout buffer is dropped so no
     # experience can ever be stored.
-    model = PPO.load(str(ckpt), device=device, print_system_info=False)
+    try:
+        model = build_inference_model(ckpts, ckpt, device, settings["training"]["net_arch"])
+    except ValueError as exc:
+        print(f"\n{exc}")
+        _notice(bridge, f"Could not load brain '{ckpt}': {exc}")
+        return {"mode": "idle"}
     model.rollout_buffer = None
     policy = model.policy
     policy.set_training_mode(False)
@@ -106,7 +110,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     obs_dim = env_cfg["obs_dim"]
     flat = int(model.observation_space.shape[0])
     if flat % obs_dim:
-        print(f"{ckpt.name} was trained with a different observation layout. Retrain with scripts/train.")
+        print(f"Brain {ckpt} was trained with a different observation layout. Retrain it.")
         return {"mode": "idle"}
     n_stack = flat // obs_dim
     k = 1 if screen is not None else max(1, int(ack.get("bots") or request.get("bots") or 1))
@@ -120,9 +124,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     actions = [list(neutral) for _ in range(k)]
     deterministic = True
     paused = False
-    meta = ckpts.read_meta()  # read-only
+    meta = ckpts.read_meta(ckpt)  # read-only
     gpu = device_label(device)
-    print(f"Loaded {ckpt.name} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
+    print(f"Loaded brain {ckpt} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
           f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
     if screen is not None:
         print(f"SCREEN CONTROL for {request.get('player')}: click into your Minecraft window within "
@@ -150,10 +154,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if ev.get("type") == "skill":
                 value = [sk.set_skill(ev.get("value", 10)) for sk in skills][0]
                 print(f"\nSkill set to {value}/10")
-            if ev.get("type") == "brain":  # dashboard "Use this brain": read-only reload of checkpoint_latest.zip
+            if ev.get("type") == "brain":  # dashboard "Use this brain": read-only reload of the active brain folder
                 try:
-                    load_weights(model, ckpts.latest_path)
-                    print(f"\n[brain] loaded {ckpts.latest_path.name}")
+                    ckpt = ckpts.selection()["active"]
+                    ckpts.load_into(model, ckpt, optimizer=False)
+                    meta = ckpts.read_meta(ckpt)
+                    print(f"\n[brain] loaded {ckpt}")
                 except Exception as exc:
                     _notice(bridge, f"Could not load that brain: {exc}")
             if ev.get("type") == "device":  # Compute Hardware Selector: move the policy live
@@ -190,7 +196,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             elif cmd == "watch":
                 print("\n[watch] the dashboard follows the PvpBot bots in play mode")
             elif cmd == "status":
-                print(f"\n{k} PvpBot bot(s) | {ckpt.name} | skill {skills[0].skill}/10 | deterministic={deterministic}"
+                print(f"\n{k} PvpBot bot(s) | {ckpt} | skill {skills[0].skill}/10 | deterministic={deterministic}"
                       f"{' | PAUSED' if paused else ''} | Elo {meta.get('elo', '--')} | 0 B collected")
             hud()
 

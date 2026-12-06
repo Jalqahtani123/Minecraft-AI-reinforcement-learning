@@ -842,69 +842,60 @@ $('rewards-reset').addEventListener('click', async () => {
   }
 });
 
-// ---- AI brain (.zip) transfer ---------------------------------------------------------------------------------
-const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+// ---- AI brains: self-contained folders in models/ ---------------------------------------------------------------
+const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+function brainButton(label, title, run) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.title = title;
+  b.addEventListener('click', async () => {
+    try {
+      status('brains-status', (await run()).message, 'ok');
+      await loadBrains();
+    } catch (e) {
+      status('brains-status', e.message, 'err');
+    }
+  });
+  return b;
+}
+function brainRow(text, meta, cls, buttons) {
+  const li = document.createElement('li');
+  li.className = cls;
+  li.innerHTML = '<div><div class="nm"></div><div class="meta"></div></div><div class="btns"></div>';
+  li.querySelector('.nm').textContent = text;
+  li.querySelector('.meta').textContent = meta;
+  for (const b of buttons) li.querySelector('.btns').appendChild(b);
+  return li;
+}
 async function loadBrains() {
   const r = await fetch('/api/models', { cache: 'no-store' });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-  $('brains-info').textContent = `Cap: ${d.max_files} files / ${d.max_total_mb} MB. Importing a brain removes the oldest one if the cap is exceeded.`;
   const list = $('brain-list');
   list.innerHTML = '';
-  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Start the learning cycle, or import a .zip.</span></li>';
+  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Click Train and the first one is saved automatically.</span></li>';
   for (const m of d.models) {
-    const li = document.createElement('li');
-    li.className = m.active ? 'active' : '';
-    li.innerHTML = `<div><div class="nm"></div><div class="meta">${fmtSize(m.size)} - ${new Date(m.mtime).toLocaleString()}${m.active ? ' - IN USE' : ''}</div></div><div class="btns"></div>`;
-    li.querySelector('.nm').textContent = m.name;
-    const dl = document.createElement('a');
-    dl.className = 'dl';
-    dl.textContent = 'Download';
-    dl.href = `/api/models/download/${encodeURIComponent(m.name)}`;
-    dl.download = m.name;
-    li.querySelector('.btns').appendChild(dl);
-    if (!m.active) {
-      const use = document.createElement('button');
-      use.textContent = 'Use this brain';
-      use.title = 'Copies it over checkpoint_latest.zip and loads it right away';
-      use.addEventListener('click', async () => {
-        try {
-          status('brains-status', (await post('/api/models/select', { name: m.name })).message, 'ok');
-          await loadBrains();
-        } catch (e) {
-          status('brains-status', e.message, 'err');
-        }
-      });
-      li.querySelector('.btns').appendChild(use);
-    }
-    list.appendChild(li);
+    const tags = [m.active ? 'IN USE' : '', m.opponent ? 'SPARRING' : ''].filter(Boolean).join(' - ');
+    const meta = `Elo ${m.elo === null ? '--' : Math.round(m.elo)} - ${Number(m.total_steps).toLocaleString()} steps - ${fmtSize(m.size)}${tags ? ` - ${tags}` : ''}`;
+    const btns = [];
+    if (!m.active) btns.push(brainButton('Use', 'Make this the brain that trains / fights (switches live)', () => post('/api/models/select', { name: m.name })));
+    btns.push(m.opponent
+      ? brainButton('Stop sparring', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
+      : brainButton('Spar against', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
+    btns.push(brainButton('Delete', 'Moves the folder to models/trash_backups/ - it can be restored', () => post('/api/models/delete', { name: m.name })));
+    list.appendChild(brainRow(m.name, meta, m.active ? 'active' : '', btns));
+  }
+  const trash = $('trash-list');
+  trash.innerHTML = '';
+  $('trash-title').hidden = !d.trash.length;
+  for (const t of d.trash) {
+    trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()}`, '', [brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id }))]));
   }
 }
 $('btn-brains').addEventListener('click', async () => {
   $('brains').hidden = false;
   status('brains-status', '');
   try {
-    await loadBrains();
-  } catch (e) {
-    status('brains-status', e.message, 'err');
-  }
-});
-$('brain-file').addEventListener('change', () => {
-  const f = $('brain-file').files[0];
-  $('brain-upload').disabled = !f;
-  if (f && f.size > 15 * 1048576) status('brains-status', 'That file is 15 MB or bigger - brain files must be smaller.', 'err');
-});
-$('brain-upload').addEventListener('click', async () => {
-  const f = $('brain-file').files[0];
-  if (!f) return;
-  status('brains-status', 'importing...');
-  try {
-    const res = await fetch('/api/models/upload', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) }, body: f });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
-    status('brains-status', `${d.message}. Click "Use this brain" to switch to it.`, 'ok');
-    $('brain-file').value = '';
-    $('brain-upload').disabled = true;
     await loadBrains();
   } catch (e) {
     status('brains-status', e.message, 'err');

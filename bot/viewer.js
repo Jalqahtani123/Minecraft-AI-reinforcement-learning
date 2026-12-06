@@ -9,7 +9,7 @@
 //   GET  /api/ping, /api/state, /api/rewards, /api/settings
 //   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
 //   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
-//   GET  /api/models, /api/models/download/<name>.zip     POST /api/models/upload (raw .zip, X-Filename), /api/models/select {name}
+//   GET  /api/models                                       POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -24,7 +24,7 @@ const { ROOT } = require('./config');
 const { validateCount, validateTeamSize } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
-const { Models, readRaw, MAX_UPLOAD_BYTES } = require('./models');
+const { Models } = require('./models');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
@@ -329,17 +329,9 @@ class Viewer {
       }
       if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
       if (p === '/api/settings') return send(res, 200, this.hardware());
-      if (p === '/api/models' || p.startsWith('/api/models/download/')) {
-        if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brain files.' });
-        try {
-          if (p === '/api/models') return send(res, 200, this.models.list());
-          const name = decodeURIComponent(p.slice('/api/models/download/'.length));
-          const file = this.models.filePath(name);
-          res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(file).size, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
-          return fs.createReadStream(file).pipe(res);
-        } catch (e) {
-          return send(res, e.status || 400, { error: e.message });
-        }
+      if (p === '/api/models') {
+        if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
+        return send(res, 200, this.models.list());
       }
       return res.writeHead(404).end();
     }
@@ -357,11 +349,6 @@ class Viewer {
       return send(res, 403, { error: 'Spectator mode: you can watch, but only the host (or someone with the 4-digit Host PIN) can control the bot.' });
     }
     try {
-      if (p === '/api/models/upload') {
-        const buf = await readRaw(req, MAX_UPLOAD_BYTES);
-        const r = this.models.importZip(decodeURIComponent(String(req.headers['x-filename'] || 'imported.zip')), buf);
-        return send(res, 200, { ok: true, imported: r.name, removed: r.removed, ...this.models.list(), message: `Imported ${r.name}${r.removed.length ? ` (removed ${r.removed.join(', ')} to stay inside the disk cap)` : ''}` });
-      }
       const body = await readBody(req);
       return send(res, 200, { ok: true, ...(await this._post(p, body, req)) });
     } catch (e) {
@@ -389,9 +376,22 @@ class Viewer {
         };
       }
       case '/api/models/select': {
-        const list = this.models.select(String(body.name || ''));
+        const pick = {};
+        if (body.name !== undefined) pick.active = String(body.name);
+        if (body.opponent !== undefined) pick.opponent = body.opponent === null || body.opponent === '' ? null : String(body.opponent);
+        const list = this.models.select(pick);
         const live = m.push({ type: 'brain', source: 'dashboard' });
-        return { ...list, message: live ? `Now using ${body.name} - loaded into the running brain` : `Now using ${body.name} - loaded when the AI brain starts` };
+        const what = pick.active ? `Now using ${pick.active}` : pick.opponent ? `Sparring against ${pick.opponent}` : 'No sparring brain';
+        return { ...list, message: live ? `${what} - applied to the running brain` : `${what} - applied when the AI brain starts` };
+      }
+      case '/api/models/delete': {
+        const id = this.models.softDelete(String(body.name || ''));
+        m.push({ type: 'brain', source: 'dashboard' });
+        return { ...this.models.list(), message: `Moved ${body.name} to models/trash_backups/${id} - you can restore it` };
+      }
+      case '/api/models/restore': {
+        const name = this.models.restore(String(body.id || ''));
+        return { ...this.models.list(), message: `Restored ${name}` };
       }
       case '/api/watch':
         await m.watch(parseInt(body.arena, 10));
