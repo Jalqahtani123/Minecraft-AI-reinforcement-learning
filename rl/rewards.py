@@ -7,39 +7,14 @@ bot/rewards.js.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from rl.config import CONFIG_DIR
 from rl.skills import SkillSet
 
-DEFAULTS = {
-    "hit_landed": 1.0,
-    "sprint_crit_bonus": 1.5,
-    "w_tap_combo_bonus": 0.7,
-    "jump_reset_bonus": 0.6,
-    "hit_select_bonus": 0.5,
-    "strafe_switch_bonus": 0.05,
-    "shield_disable_bonus": 1.4,
-    "shield_block_bonus": 0.3,
-    "wind_charge_play_bonus": 0.8,
-    "pearl_play_bonus": 0.5,
-    "cobweb_trap_bonus": 0.6,
-    "bow_hit_bonus": 0.6,
-    "smart_heal_bonus": 1.0,
-    "wasted_heal_penalty": -0.5,
-    "outnumbered_retreat_bonus": 0.4,
-    "kill_win": 10.0,
-    "death_loss": -10.0,
-    "damage_taken": -0.8,
-    "ring_out_penalty": -5.0,
-    "missed_swing": -0.25,
-    "early_swing_penalty": -0.25,
-    "optimal_spacing_per_tick": 0.003,
-    "facing_away_per_tick": -0.05,
-    "spacing_min": 2.5,
-    "spacing_max": 3.0,
-    "facing_away_angle_deg": 45.0,
-}
+# config/rewards.default.json is the single source of the default weights (the dashboard reads the same file).
+DEFAULTS = {k: float(v) for k, v in json.loads((CONFIG_DIR / "rewards.default.json").read_text(encoding="utf-8")).items()}
 
 # event flag (bot/arena.js) -> reward weight
 EVENT_REWARD = {
@@ -86,7 +61,7 @@ class RewardCalculator:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             merged = dict(DEFAULTS)
-            merged.update({k: float(v) for k, v in data.items() if k in DEFAULTS})
+            merged.update({k: float(v) for k, v in data.items() if k in DEFAULTS and math.isfinite(float(v))})  # NaN / inf never reach the reward
         except (ValueError, TypeError, OSError) as exc:
             print(f"WARNING: could not read {self.path.name}: {exc}; keeping previous values")
             return False

@@ -8,8 +8,7 @@
   "rewards": [
     "sprint_crit_bonus",
     "w_tap_combo_bonus",
-    "hit_select_bonus",
-    "early_swing_penalty"
+    "hit_select_bonus"
   ],
   "items": [
     "sword"
@@ -32,10 +31,6 @@
     },
     {
       "name": "hit_select_bonus",
-      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
-    },
-    {
-      "name": "early_swing_penalty",
       "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     }
   ]

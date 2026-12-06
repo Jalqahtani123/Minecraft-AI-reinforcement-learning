@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux / WSL setup helper (Windows 11 users: use scripts/setup.bat).
+# Linux / WSL setup helper (Windows 11 users: run START.bat).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

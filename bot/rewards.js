@@ -7,34 +7,36 @@
 const fs = require('fs');
 const path = require('path');
 
-// [default, min, max, step, flash label (null = no flash), group]
+const DEFAULT_REWARDS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'rewards.default.json'), 'utf8'));
+
+// [min, max, step, flash label (null = no flash), group]. The default VALUES live only in config/rewards.default.json.
 const SPEC = {
-  hit_landed: [1.0, 0, 5, 0.05, 'HIT', 'Melee'],
-  sprint_crit_bonus: [1.5, 0, 5, 0.05, 'SPRINT CRIT', 'Melee'],
-  w_tap_combo_bonus: [0.7, 0, 3, 0.05, 'W-TAP COMBO', 'Melee'],
-  jump_reset_bonus: [0.6, 0, 3, 0.05, 'JUMP RESET', 'Movement'],
-  hit_select_bonus: [0.5, 0, 3, 0.05, 'HIT SELECT', 'Melee'],
-  strafe_switch_bonus: [0.05, 0, 0.5, 0.01, null, 'Movement'],
-  shield_disable_bonus: [1.4, 0, 5, 0.05, 'SHIELD STUN', 'Abilities'],
-  shield_block_bonus: [0.3, 0, 2, 0.05, 'BLOCK', 'Abilities'],
-  wind_charge_play_bonus: [0.8, 0, 3, 0.05, 'WIND PLAY', 'Abilities'],
-  pearl_play_bonus: [0.5, 0, 3, 0.05, 'PEARL', 'Abilities'],
-  cobweb_trap_bonus: [0.6, 0, 3, 0.05, 'WEB TRAP', 'Abilities'],
-  bow_hit_bonus: [0.6, 0, 3, 0.05, 'BOW HIT', 'Abilities'],
-  smart_heal_bonus: [1.0, 0, 3, 0.05, 'SMART HEAL', 'Healing'],
-  wasted_heal_penalty: [-0.5, -3, 0, 0.05, 'WASTED HEAL', 'Healing'],
-  outnumbered_retreat_bonus: [0.4, 0, 2, 0.05, 'RETREAT', 'Team'],
-  kill_win: [10.0, 0, 50, 0.5, 'WIN', 'Outcome'],
-  death_loss: [-10.0, -50, 0, 0.5, 'DEATH', 'Outcome'],
-  damage_taken: [-0.8, -5, 0, 0.05, 'HURT', 'Outcome'],
-  ring_out_penalty: [-5.0, -30, 0, 0.5, 'RING OUT', 'Outcome'],
-  missed_swing: [-0.25, -2, 0, 0.01, 'MISS', 'Shaping'],
-  early_swing_penalty: [-0.25, -2, 0, 0.01, 'EARLY SWING', 'Melee'],
-  optimal_spacing_per_tick: [0.003, 0, 0.2, 0.001, null, 'Shaping'],
-  facing_away_per_tick: [-0.05, -0.2, 0, 0.005, null, 'Shaping'],
-  spacing_min: [2.5, 0, 6, 0.1, null, 'Shaping'],
-  spacing_max: [3.0, 0, 6, 0.1, null, 'Shaping'],
-  facing_away_angle_deg: [45, 0, 180, 1, null, 'Shaping'],
+  hit_landed: [0, 5, 0.05, 'HIT', 'Melee'],
+  sprint_crit_bonus: [0, 5, 0.05, 'SPRINT CRIT', 'Melee'],
+  w_tap_combo_bonus: [0, 3, 0.05, 'W-TAP COMBO', 'Melee'],
+  jump_reset_bonus: [0, 3, 0.05, 'JUMP RESET', 'Movement'],
+  hit_select_bonus: [0, 3, 0.05, 'HIT SELECT', 'Melee'],
+  strafe_switch_bonus: [0, 0.5, 0.01, null, 'Movement'],
+  shield_disable_bonus: [0, 5, 0.05, 'SHIELD STUN', 'Abilities'],
+  shield_block_bonus: [0, 2, 0.05, 'BLOCK', 'Abilities'],
+  wind_charge_play_bonus: [0, 3, 0.05, 'WIND PLAY', 'Abilities'],
+  pearl_play_bonus: [0, 3, 0.05, 'PEARL', 'Abilities'],
+  cobweb_trap_bonus: [0, 3, 0.05, 'WEB TRAP', 'Abilities'],
+  bow_hit_bonus: [0, 3, 0.05, 'BOW HIT', 'Abilities'],
+  smart_heal_bonus: [0, 3, 0.05, 'SMART HEAL', 'Healing'],
+  wasted_heal_penalty: [-3, 0, 0.05, 'WASTED HEAL', 'Healing'],
+  outnumbered_retreat_bonus: [0, 2, 0.05, 'RETREAT', 'Team'],
+  kill_win: [0, 50, 0.5, 'WIN', 'Outcome'],
+  death_loss: [-50, 0, 0.5, 'DEATH', 'Outcome'],
+  damage_taken: [-5, 0, 0.05, 'HURT', 'Outcome'],
+  ring_out_penalty: [-30, 0, 0.5, 'RING OUT', 'Outcome'],
+  missed_swing: [-2, 0, 0.01, 'MISS', 'Shaping'],
+  early_swing_penalty: [-2, 0, 0.01, 'EARLY SWING', 'Melee'],
+  optimal_spacing_per_tick: [0, 0.2, 0.001, null, 'Shaping'],
+  facing_away_per_tick: [-0.2, 0, 0.005, null, 'Shaping'],
+  spacing_min: [0, 6, 0.1, null, 'Shaping'],
+  spacing_max: [0, 6, 0.1, null, 'Shaping'],
+  facing_away_angle_deg: [0, 180, 1, null, 'Shaping'],
 };
 
 // Plain-English slider labels for the dashboard's "Brain & Rewards" drawer.
@@ -67,9 +69,8 @@ const LABELS = {
   facing_away_angle_deg: '"Looking away" starts at this angle (degrees)',
 };
 
-const DEFAULT_REWARDS = Object.fromEntries(Object.entries(SPEC).map(([k, s]) => [k, s[0]]));
 const REWARD_META = Object.fromEntries(
-  Object.entries(SPEC).map(([k, [def, min, max, step, flash, group]]) => [k, { default: def, min, max, step, flash, group, label: LABELS[k] || k }])
+  Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k }])
 );
 
 // One-click presets (dashboard "Brain & Rewards" drawer). Each is the defaults plus a few overrides.
@@ -147,7 +148,8 @@ function mergeRewards(current, update) {
     if (!(k in SPEC)) throw new Error(`unknown reward "${k}"`);
     const v = Number(raw);
     if (!Number.isFinite(v)) throw new Error(`"${k}" must be a number`);
-    if (Math.abs(v) > 1000) throw new Error(`"${k}" is out of range`);
+    const [min, max] = SPEC[k];
+    if (v < min || v > max) throw new Error(`"${k}" must be between ${min} and ${max}`);
     out[k] = v;
   }
   return out;

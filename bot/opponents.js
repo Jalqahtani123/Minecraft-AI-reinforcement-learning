@@ -1,11 +1,45 @@
 'use strict';
 
-// Curriculum stage 3 opponent: an imperfect scripted fighter that already uses some human
-// techniques (strafe switching, W-taps after hits, shield blocks, low-HP apples).
+// Scripted opponents for the first curriculum stages.
+//   Mannequin       practice target (stage 1-2): never attacks; stands, strafes or jumps.
+//   ScriptedFighter imperfect fighter (stage 3) that already uses some human techniques (strafe switching, W-taps
+//                   after hits, shield blocks, low-HP apples).
 
 const { geometry, clamp, neutralControls, RAD2DEG } = require('./obs');
 
+const VARIANTS = ['stand', 'strafe', 'jump'];
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+
+class Mannequin {
+  constructor(variant = 'stand') {
+    this.setVariant(variant);
+  }
+
+  setVariant(variant) {
+    this.variant = VARIANTS.includes(variant) ? variant : 'stand';
+    this.reset();
+  }
+
+  reset() {
+    this.dir = Math.random() < 0.5 ? 'left' : 'right';
+    this.hold = randInt(5, 12);
+  }
+
+  /** Controls for the next tick, same shape as obs.decodeAction output. */
+  next() {
+    const c = neutralControls();
+    if (this.variant === 'strafe') {
+      if (--this.hold <= 0) {
+        this.dir = this.dir === 'left' ? 'right' : 'left';
+        this.hold = randInt(8, 24);
+      }
+      c[this.dir] = true;
+    } else if (this.variant === 'jump') {
+      c.jump = true;
+    }
+    return c;
+  }
+}
 
 class ScriptedFighter {
   constructor() {
@@ -56,4 +90,4 @@ class ScriptedFighter {
   }
 }
 
-module.exports = { ScriptedFighter };
+module.exports = { Mannequin, ScriptedFighter, VARIANTS };

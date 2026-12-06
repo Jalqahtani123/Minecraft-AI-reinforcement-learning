@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { DEFAULT_REWARDS } = require('../../bot/rewards');
+const { DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, mergeRewards } = require('../../bot/rewards');
 const { javaMajor, pythonVersion, report, MESSAGES } = require('../setup');
 const { buildPlan, parseServer, parseArenas, parseArgs } = require('../launcher');
 const { validateCount } = require('../../bot/counts');
@@ -34,14 +34,22 @@ test('the repository root stays clean: only the allowed entries, no .zip anywher
   assert.deepStrictEqual(strays.map((f) => path.relative(ROOT, f)), []);
 });
 
-test('anti-pacifist reward defaults are identical in config/rewards.default.json and bot/rewards.js', () => {
+test('rewards: one source of defaults (rewards.default.json), anti-pacifist values pinned, JS / Python / events / presets agree', () => {
   const want = { optimal_spacing_per_tick: 0.003, facing_away_per_tick: -0.05, missed_swing: -0.25, early_swing_penalty: -0.25 };
   const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'rewards.default.json'), 'utf8'));
   for (const [k, v] of Object.entries(want)) {
     assert.strictEqual(shipped[k], v, `rewards.default.json ${k}`);
     assert.strictEqual(DEFAULT_REWARDS[k], v, `bot/rewards.js ${k}`);
   }
-  assert.deepStrictEqual(Object.keys(DEFAULT_REWARDS).sort(), Object.keys(shipped).sort());
+  const keys = Object.keys(shipped).sort();
+  assert.deepStrictEqual(Object.keys(REWARD_META).sort(), keys, 'every default has a slider spec and vice versa');
+  const py = require('child_process').spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', 'import json;from rl.rewards import DEFAULTS;print(json.dumps(DEFAULTS))'], { cwd: ROOT, encoding: 'utf8' });
+  if (py.status === 0) assert.deepStrictEqual(JSON.parse(py.stdout), shipped, 'Python trainer uses the same defaults');
+  for (const key of Object.values(EVENT_REWARD)) assert.ok(key in shipped, `event reward ${key} exists`);
+  for (const [id, p] of Object.entries(REWARD_PRESETS)) for (const [k, v] of Object.entries(p.values)) assert.ok(v >= REWARD_META[k].min && v <= REWARD_META[k].max, `preset ${id}.${k} within slider range`);
+  assert.deepStrictEqual(REWARD_PRESETS.balanced_pro.values, shipped, 'Balanced Pro == the defaults');
+  assert.throws(() => mergeRewards({}, { missed_swing: 3 }), /between/, 'a positive missed_swing (rewarding air swings) is refused');
+  assert.throws(() => mergeRewards({}, { nope: 1 }), /unknown reward/);
 });
 
 test('Java / Python version parsing and the combined missing-requirements message', () => {
@@ -87,7 +95,7 @@ test('START.bat: runs from its own folder, checks Node first, quotes paths, paus
   assert.match(bat, /pause/);
   assert.ok(bat.includes('\r\n'), 'CRLF line endings');
   for (const m of bat.matchAll(/%~dp0([\w\\.]+)/g)) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', m[1].replace(/\\/g, '/'))), `START.bat references missing ${m[1]}`);
-  for (const gone of ['bootstrap.bat', 'open_when_ready.bat', 'start.bat']) assert.ok(!fs.existsSync(path.join(__dirname, '..', gone)), `${gone} was folded into the launcher`);
+  for (const gone of ['bootstrap.bat', 'open_when_ready.bat', 'start.bat', 'setup.bat']) assert.ok(!fs.existsSync(path.join(__dirname, '..', gone)), `${gone} was folded into the launcher`);
 });
 
 test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, unknown choice falls back to dashboard-only', () => {

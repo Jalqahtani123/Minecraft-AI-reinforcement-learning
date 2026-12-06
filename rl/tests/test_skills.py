@@ -104,3 +104,45 @@ class DefaultsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RewardTests(unittest.TestCase):
+    """Anti-pacifist defaults and the single-source reward file."""
+
+    def calc(self, values=None):
+        import json
+        import tempfile
+
+        from rl.rewards import RewardCalculator
+
+        f = Path(tempfile.mkdtemp()) / "rewards.json"
+        f.write_text(json.dumps(values or {}))
+        return RewardCalculator(f)
+
+    def test_defaults_come_from_the_shipped_json_and_are_anti_pacifist(self):
+        import json
+
+        from rl.config import CONFIG_DIR
+
+        shipped = json.loads((CONFIG_DIR / "rewards.default.json").read_text())
+        self.assertEqual(DEFAULTS, shipped)
+        for k, v in {"optimal_spacing_per_tick": 0.003, "facing_away_per_tick": -0.05, "missed_swing": -0.25, "early_swing_penalty": -0.25}.items():
+            self.assertEqual(DEFAULTS[k], v)
+
+    def test_each_tick_rule_is_applied(self):
+        c = self.calc()
+        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.7}), 0.003)
+        self.assertAlmostEqual(c.compute({"angle_deg": 90, "dist": 2.7}), -0.05)
+        self.assertAlmostEqual(c.compute({"miss": True}), -0.25)
+        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.25)
+
+    def test_anti_spam_penalty_cannot_be_switched_off_with_a_weapon_skill(self):
+        c = self.calc()
+        c.skills = skills.SkillSet(modes={s: "off" for s in skills.discover()})
+        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.25)
+        self.assertAlmostEqual(c.compute({"miss": True}), -0.25)
+
+    def test_non_finite_values_in_the_file_are_ignored(self):
+        c = self.calc({"missed_swing": float("nan"), "kill_win": float("inf")})
+        self.assertEqual(c.values["missed_swing"], DEFAULTS["missed_swing"])
+        self.assertEqual(c.values["kill_win"], DEFAULTS["kill_win"])

@@ -89,4 +89,8 @@ test('skills API persists to settings.json and the active brain, and Reset to De
   const rewards = JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.json')));
   assert.deepStrictEqual([rewards.missed_swing, rewards.hit_landed, rewards.early_swing_penalty, rewards.optimal_spacing_per_tick, rewards.facing_away_per_tick], [-0.25, 1, -0.25, 0.003, -0.05]);
   assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile)).combat.min_attack_cooldown, 0.88);
+  assert.deepStrictEqual(rewards, JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.default.json'))), 'Reset to Defaults == config/rewards.default.json');
+  // Save & Apply is all-or-nothing: one bad value (a rewarded air swing) writes nothing.
+  await assert.rejects(post('/api/tuning', { rewards: { hit_landed: 2, missed_swing: 1 } }), /between/);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.json'))), rewards);
 });

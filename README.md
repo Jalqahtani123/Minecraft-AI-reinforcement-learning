@@ -75,7 +75,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 **Portable brains.** `weights.pt` is always written from CPU tensors and read with `map_location="cpu"`, so a brain trained on an Intel Arc / Core Ultra iGPU (`xpu`) loads on `cuda` or `cpu` and vice versa. `metadata.json` records which backend saved it last.
 
-**Requirement check.** Before installing anything, `scripts/setup.ps1`, `scripts/setup.bat`, `scripts/setup.sh` and `node scripts/setup.js` verify Java 21+ (both `21.x` and `1.x` version strings are understood), Python 3.10+ (`py -3`, `python3`, `python` and the standard install folders; the Microsoft Store stub that exits with 9009 is ignored) and Node.js 18+ with a working `npm`. Java is installed with `winget` when it is available (never fatal if it is not). Everything still missing is listed together with its download URL and `winget` command, followed by "The project will not work until the requirement(s) above are installed.", and the script exits with a non-zero code and no stack trace.
+**Requirement check.** Before installing anything, `scripts/setup.ps1`, `scripts/setup.sh` and `node scripts/setup.js` verify Java 21+ (both `21.x` and `1.x` version strings are understood), Python 3.10+ (`py -3`, `python3`, `python` and the standard install folders; the Microsoft Store stub that exits with 9009 is ignored) and Node.js 18+ with a working `npm`. Java is installed with `winget` when it is available (never fatal if it is not). Everything still missing is listed together with its download URL and `winget` command, followed by "The project will not work until the requirement(s) above are installed.", and the script exits with a non-zero code and no stack trace.
 
 **First-time installer.** `scripts/setup.ps1` detects your GPU and installs the matching PyTorch: NVIDIA (`nvidia-smi`) → CUDA, Intel Arc / Iris → XPU, anything else → CPU. `scripts/setup.sh` adds AMD ROCm and macOS (MPS). Force a build with the `MCPVP_TORCH` environment variable (`cu128`, `cu126`, `xpu`, `cpu`; Linux also `rocm6.4`, `default`), delete `.venv` and run START.bat again. `.venv\Scripts\python -m rl.device` shows what each option would use. AMD on Windows: `.venv\Scripts\pip install torch-directml`, then pick **Other GPU** (experimental).
 
@@ -95,6 +95,10 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 | 4 | `scripted_pvp_bot` | rule-based fighter | trading hits, shields, healing |
 | 5 | `parallel_selfplay` | itself, 1v1 (latest snapshot + 2 older ones in 20 % of arenas) | real PvP |
 | 6 | `team_selfplay` | itself, **TeamA vs TeamB** (2v2 or bigger) | allies, focus fire, retreating when outnumbered |
+
+### Rewards: one source of truth
+
+`config/rewards.default.json` holds every default weight; the Python trainer and the dashboard both read it (the dashboard adds only slider ranges and labels). `config/rewards.json` is your editable copy: **Save & Apply** writes it atomically (all-or-nothing, values outside the slider range, such as a *positive* `missed_swing`, are refused) and **Reset to Defaults** restores it from the default file; the trainer picks it up at the next rollout. The anti-pacifist defaults are `optimal_spacing_per_tick` 0.003, `facing_away_per_tick` -0.05, `missed_swing` -0.25, `early_swing_penalty` -0.25, and no skill claims them, so they stay on in every skill mode. If your old `config/rewards.json` still has pre-update values, press **Reset to Defaults**.
 
 ### Reading the dashboard
 

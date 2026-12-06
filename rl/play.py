@@ -28,11 +28,10 @@ from rl.bridge import BridgeError
 from rl.brains import build_inference_model, ensure_brains
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
-from rl.delay import FrameStacker, ObsDelay
+from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.netinfo import dashboard_banner
 from rl.screen_control import ScreenError, make_screen_controller
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
-from rl.skill import SkillController
 from rl.terminal import HELP, Terminal
 
 

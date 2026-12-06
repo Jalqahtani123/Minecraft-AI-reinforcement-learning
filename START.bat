@@ -9,8 +9,9 @@ title Vexbot
 
 where node >nul 2>nul
 if errorlevel 1 (
-    rem Node.js is the launcher's own runtime: the setup helper lists everything that is missing (Java, Python, Node).
-    call "%~dp0scripts\setup.bat"
+    rem Node.js is the launcher's own runtime: setup.ps1 lists everything that is missing (Java, Python, Node).
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1"
+    pause
     exit /b 1
 )
 

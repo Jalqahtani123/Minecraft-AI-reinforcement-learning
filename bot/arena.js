@@ -1,8 +1,7 @@
 'use strict';
 
 const { Agent } = require('./agent');
-const { Mannequin } = require('./mannequin');
-const { ScriptedFighter } = require('./scripted');
+const { Mannequin, ScriptedFighter } = require('./opponents');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const log = require('./log');
