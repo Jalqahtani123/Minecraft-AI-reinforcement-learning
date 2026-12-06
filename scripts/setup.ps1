@@ -1,27 +1,41 @@
 # Minecraft RL PvP bot - Windows 10/11 setup. Detects the GPU and installs the matching PyTorch build:
 #   NVIDIA (nvidia-smi) -> CUDA wheels | Intel Arc / Iris -> XPU wheels | anything else -> CPU wheels.
 # Override with the MCPVP_TORCH environment variable: cu128, cu126, xpu or cpu.
+#
+# Step 0 (before anything else): Java 21+, Python 3.10+ and Node.js 18+ (with npm) are checked together.
+# Anything missing is listed at once with download links, and the script exits cleanly (no stack trace).
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+
+# Any unexpected error ends in one readable line instead of a raw PowerShell error block.
+trap {
+    Write-Host ""
+    Write-Host "Setup stopped: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
 
 function Run([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE): $Exe $($Arguments -join ' ')" }
 }
 
-Write-Host "== Minecraft RL PvP Bot setup ==" -ForegroundColor Cyan
-foreach ($tool in "python", "node", "npm") {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "'$tool' was not found on PATH. Install Python 3.10-3.14 and Node.js 18+ first."
-    }
+# Runs "exe args" through cmd so stderr text never becomes a PowerShell error; returns @{ Code; Text }.
+function Invoke-Quiet([string]$CommandLine) {
+    $text = ""
+    try { $text = (& cmd /c "$CommandLine 2>&1" | Out-String).Trim() } catch { $text = "" }
+    return @{ Code = $LASTEXITCODE; Text = $text }
 }
 
-# Java 21+ is needed by the local Paper server; install it first if it is missing.
+function Update-SessionPath {
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+}
+
+# ---- Requirement checks ----------------------------------------------------------------------------
 function Get-JavaMajor {
     if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return 0 }
-    $line = (& cmd /c "java -version 2>&1" | Select-Object -First 1)
-    if ($line -match '"(\d+)(\.(\d+))?') {
+    $r = Invoke-Quiet "java -version"
+    if ($r.Text -match 'version "(\d+)(\.(\d+))?') {
         $major = [int]$Matches[1]
         if ($major -eq 1 -and $Matches[3]) { $major = [int]$Matches[3] }
         return $major
@@ -29,24 +43,81 @@ function Get-JavaMajor {
     return 0
 }
 
-if ((Get-JavaMajor) -lt 21) {
-    Write-Host "Java 21+ not found - installing Eclipse Temurin 21 JRE with winget..." -ForegroundColor Cyan
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        throw "winget is not available. Install Java 21 manually from https://adoptium.net and run again."
+# Finds a REAL Python 3.10+. The Microsoft Store "python.exe" stub in ...\WindowsApps is ignored (it exits with 9009
+# or opens the Store). Tries the "py -3" launcher first, then a genuine "python". Returns @{ Exe; Args } or $null.
+function Find-Python {
+    $candidates = @()
+    if (Get-Command py -ErrorAction SilentlyContinue) { $candidates += , @{ Exe = "py"; Args = @("-3"); Line = "py -3 --version" } }
+    $python = Get-Command python -ErrorAction SilentlyContinue
+    if ($python -and ($python.Source -notmatch '\\WindowsApps\\' -or $python.Source -match 'PythonSoftwareFoundation')) {
+        $candidates += , @{ Exe = "python"; Args = @(); Line = "python --version" }
     }
-    & winget install --id EclipseAdoptium.Temurin.21.JRE -e --accept-source-agreements --accept-package-agreements
-    # winget can return non-zero when the package is already current, so verify by looking for java instead
-    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
-    if ((Get-JavaMajor) -lt 21) {
-        $found = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium" -Filter java.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if (-not $found) { throw "Java 21 install failed. Install it manually from https://adoptium.net and run again." }
+    foreach ($c in $candidates) {
+        $r = Invoke-Quiet $c.Line
+        if ($r.Code -eq 9009 -or $r.Code -ne 0) { continue }
+        if ($r.Text -match 'Python (\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 10))) { return $c }
     }
+    return $null
 }
-Write-Host "Java OK." -ForegroundColor Green
+
+function Test-NodeNpm {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue) -or -not (Get-Command npm -ErrorAction SilentlyContinue)) { return $false }
+    $n = Invoke-Quiet "node -v"
+    if ($n.Code -ne 0 -or $n.Text -notmatch '^v(\d+)' -or [int]$Matches[1] -lt 18) { return $false }
+    $m = Invoke-Quiet "npm -v"
+    return ($m.Code -eq 0 -and $m.Text -match '^\d+\.')
+}
+
+Write-Host "== Minecraft RL PvP Bot setup ==" -ForegroundColor Cyan
+Write-Host "Checking requirements (Java 21+, Python 3.10+, Node.js 18+)..."
+
+$missing = @()
+
+if ((Get-JavaMajor) -lt 21) {
+    # Try an automatic install first; a cancelled or failed install falls through to the [MISSING] message.
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Write-Host "Java 21+ not found - installing Eclipse Temurin 21 JRE with winget..." -ForegroundColor Cyan
+        try { & winget install --id EclipseAdoptium.Temurin.21.JRE -e --accept-source-agreements --accept-package-agreements } catch { }
+        # winget can return non-zero when the package is already current, so verify by looking for java instead
+        Update-SessionPath
+        if ((Get-JavaMajor) -lt 21) {
+            $jre = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium" -Filter java.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($jre) { $env:Path = "$($jre.DirectoryName);$env:Path" }
+        }
+    }
+    if ((Get-JavaMajor) -lt 21) { $missing += "java" }
+}
+
+$Python = Find-Python
+if (-not $Python) { $missing += "python" }
+if (-not (Test-NodeNpm)) { $missing += "node" }
+
+if ($missing.Count -gt 0) {
+    Write-Host ""
+    if ($missing -contains "java") {
+        Write-Host "[MISSING] Java 21 is required " -NoNewline -ForegroundColor Red; Write-Host ([string][char]0x2014 + " the local Minecraft server will not work without it.")
+        Write-Host "Download: https://adoptium.net  |  Or run: winget install -e --id EclipseAdoptium.Temurin.21.JRE"
+        Write-Host ""
+    }
+    if ($missing -contains "python") {
+        Write-Host "[MISSING] Python 3.10+ is required " -NoNewline -ForegroundColor Red; Write-Host ([string][char]0x2014 + " the AI trainer will not work without it.")
+        Write-Host 'Download: https://www.python.org/downloads/ (check "Add python.exe to PATH")  |  Or run: winget install -e --id Python.Python.3.12'
+        Write-Host ""
+    }
+    if ($missing -contains "node") {
+        Write-Host "[MISSING] Node.js 18+ is required " -NoNewline -ForegroundColor Red; Write-Host ([string][char]0x2014 + " the dashboard and bot bridge will not work without it.")
+        Write-Host "Download LTS: https://nodejs.org  |  Or run: winget install -e --id OpenJS.NodeJS.LTS"
+        Write-Host ""
+    }
+    Write-Host "The project will not work until the requirement(s) above are installed." -ForegroundColor Yellow
+    Write-Host "After installing, CLOSE this window, open a new terminal (so it sees the new PATH), and run this again." -ForegroundColor Yellow
+    exit 2
+}
+Write-Host "Java, Python and Node.js OK." -ForegroundColor Green
 
 if (-not (Test-Path ".venv")) {
     Write-Host "Creating virtual environment (.venv)..."
-    Run "python" @("-m", "venv", ".venv")
+    Run $Python.Exe ($Python.Args + @("-m", "venv", ".venv"))
 }
 $py = Join-Path $Root ".venv\Scripts\python.exe"
 

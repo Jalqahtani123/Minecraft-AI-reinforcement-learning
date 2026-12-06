@@ -12,7 +12,13 @@ echo.
 echo First run detected: installing everything needed. This takes several minutes and needs internet.
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1"
-if errorlevel 1 (
+set SETUPCODE=%errorlevel%
+if "%SETUPCODE%"=="2" (
+    echo.
+    pause
+    exit /b 1
+)
+if not "%SETUPCODE%"=="0" (
     echo.
     echo Setup failed - see the messages above. Fix the problem and start this script again.
     pause

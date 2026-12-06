@@ -66,6 +66,8 @@ Choose where the brain runs in **Rewards & Hardware → Compute Hardware**. It i
 
 If the chosen hardware is not available, the bot **falls back to the CPU** (never crashes) and a banner explains what to install.
 
+**Requirement check.** Before installing anything, `scripts/setup.ps1`, `scripts/setup.sh` (also `setup.bat` / `setup.sh` in the project root) and `node scripts/setup.js` verify Java 21+, Python 3.10+ (the Microsoft Store `python.exe` stub is ignored) and Node.js 18+ with npm, list everything that is missing with download links, and stop cleanly; install what they name, reopen the terminal and run again.
+
 **First-time installer.** `scripts/setup.ps1` detects your GPU and installs the matching PyTorch: NVIDIA (`nvidia-smi`) → CUDA, Intel Arc / Iris → XPU, anything else → CPU. `scripts/setup.sh` adds AMD ROCm and macOS (MPS). Force a build with the `MCPVP_TORCH` environment variable (`cu128`, `cu126`, `xpu`, `cpu`; Linux also `rocm6.4`, `default`), delete `.venv` and run START.bat again. `.venv\Scripts\python -m rl.device` shows what each option would use. AMD on Windows: `.venv\Scripts\pip install torch-directml`, then pick **Other GPU** (experimental).
 
 ---
