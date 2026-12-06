@@ -85,14 +85,18 @@ class FrozenGuard:
                 for h, (po, pc) in enumerate(pairs):
                     if heads is None or h in heads:
                         loss = loss + kl_divergence(po, pc).mean()
+            if not torch.is_tensor(loss):  # none of the skill's heads exist in this policy: nothing to preserve
+                break
             loss = self.coef * loss
+            if not bool(torch.isfinite(loss)):  # KL against a (near) zero probability: skip, never feed NaN into the optimizer
+                continue
             model.policy.optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.policy.parameters(), 0.5)
             model.policy.optimizer.step()
             total += float(loss.detach()) / self.coef
             n += 1
-        self.last_kl = total / max(n, 1)
+        self.last_kl = total / n if n else None
         return self.last_kl
 
 
@@ -104,4 +108,7 @@ class GuardedPPO(PPO):
     def train(self) -> None:
         super().train()
         if self.guard is not None:
-            self.guard.preserve(self)
+            try:
+                self.guard.preserve(self)
+            except Exception as exc:  # protection problems must never stop training
+                print(f"\n[skills] frozen-skill protection skipped this update: {exc}")

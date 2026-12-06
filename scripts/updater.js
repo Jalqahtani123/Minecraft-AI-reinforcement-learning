@@ -1,7 +1,8 @@
 'use strict';
 
 // One-click repository updater (update-repository.bat / update-repository.sh).
-//   node scripts/updater.js [--dry-run] [--no-pull]
+//   node scripts/updater.js [--dry-run] [--no-pull] [--force]
+// 0. refuses to run while the bot server / trainer is running (it autosaves brains and would race the file checks); --force skips that check
 // 1. fingerprints and backs up models/<brain>/ folders (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/),
 //    legacy models/*.zip checkpoints, models/.active.json, config/*.json and the whole skills/ folder into
 //    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean)
@@ -21,12 +22,13 @@ const path = require('path');
 const { ROOT, CONFIG_DIR, ensureLocalConfig } = require('../bot/config');
 
 const isWin = process.platform === 'win32';
-const opts = { dryRun: process.argv.includes('--dry-run'), noPull: process.argv.includes('--no-pull') };
+const opts = { dryRun: process.argv.includes('--dry-run'), noPull: process.argv.includes('--no-pull'), force: process.argv.includes('--force') };
 const say = (m) => console.log(`[update] ${m}`);
 const run = (cmd, args, extra = {}) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', shell: isWin && cmd === 'npm', ...extra });
 const git = (...args) => run('git', args);
 
 const SKIP_DIRS = new Set(['trash_backups', 'backup_pre_refactor']);
+const SHIPPED_ZIP = 'checkpoint_starter.zip'; // the old shipped warm-up checkpoint: not user data, never restored or backed up (no starter models are kept)
 const BACKUP_ROOT = path.join(ROOT, 'models', 'trash_backups', 'update_backups');
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
@@ -38,7 +40,7 @@ function backupItems() {
     for (const e of fs.readdirSync(models, { withFileTypes: true })) {
       if (e.isDirectory() && !SKIP_DIRS.has(e.name) && !e.name.startsWith('.')) items.push(path.join('models', e.name));
     }
-    for (const e of fs.readdirSync(models, { withFileTypes: true })) if (e.isFile() && /\.zip$/i.test(e.name)) items.push(path.join('models', e.name)); // legacy checkpoints
+    for (const e of fs.readdirSync(models, { withFileTypes: true })) if (e.isFile() && /\.zip$/i.test(e.name) && e.name !== SHIPPED_ZIP) items.push(path.join('models', e.name)); // legacy checkpoints
     for (const f of ['.active.json', '.migrated.json']) if (fs.existsSync(path.join(models, f))) items.push(path.join('models', f));
   }
   if (fs.existsSync(CONFIG_DIR)) for (const f of fs.readdirSync(CONFIG_DIR)) if (f.endsWith('.json')) items.push(path.join('config', f));
@@ -114,7 +116,7 @@ function restoreModels(backupDir) {
   };
   const root = path.join(backupDir, 'models');
   if (!fs.existsSync(root)) return restored;
-  for (const n of fs.readdirSync(root)) if (n !== '.migrated.json') walk(path.join('models', n));
+  for (const n of fs.readdirSync(root)) if (n !== '.migrated.json' && n !== SHIPPED_ZIP) walk(path.join('models', n));
   return restored;
 }
 
@@ -185,7 +187,22 @@ function verifyBrains() {
   return r.status === 0;
 }
 
+/** True when something listens on the bridge port: the bot server / trainer is up and autosaves brains. */
+function botRunning() {
+  let port = 8765;
+  try {
+    port = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, 'settings.json'), 'utf8')).bridge.port || port;
+  } catch (_) {
+    /* defaults */
+  }
+  const probe = `const s=require('net').connect(${Number(port)},'127.0.0.1');s.on('connect',()=>{process.stdout.write('1');process.exit(0)});s.on('error',()=>process.exit(0));setTimeout(()=>process.exit(0),1500)`;
+  return (spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8', timeout: 4000 }).stdout || '').trim() === '1';
+}
+
 function main() {
+  if (!opts.dryRun && !opts.force && botRunning()) {
+    throw new Error('the bot server / trainer is running (it autosaves your brains while the update copies and checks them). Stop it first (Ctrl+C in its window), then update again. Nothing was changed. (--force skips this check.)');
+  }
   const before = {};
   for (const rel of modelItems()) fingerprint(path.join(ROOT, rel), before);
   const { dest } = backup();

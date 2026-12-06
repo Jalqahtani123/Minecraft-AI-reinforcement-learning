@@ -53,7 +53,7 @@ class Curriculum:
             self.enabled
             and not self.is_final
             and win_rate is not None
-            and episodes >= self.cfg["min_episodes"]
+            and episodes >= min(int(self.cfg["min_episodes"]), int(self.cfg.get("window", self.cfg["min_episodes"])))  # the rolling window never holds more than `window` rounds
             and win_rate > self.cfg["promote_win_rate"]
         )
 

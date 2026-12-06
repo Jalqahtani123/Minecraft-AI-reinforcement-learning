@@ -7,6 +7,8 @@
 * Every write is atomic (temp file, then rename), so a crash never leaves a half-written brain.
 * Brains dropped into models/ are discovered automatically. Legacy .zip checkpoints are converted once into
   models/default_brain/ (or models/<tag>/) and the zip itself is moved to models/trash_backups/legacy_zips/.
+  The old shipped checkpoint_starter.zip is NOT converted: no starter / pre-trained brain is ever created for you, so the
+  first training run always starts from a freshly initialised model.
 * models/<name>/frozen_skills/<skill_id>/{policy.pt, skill_snapshot.json} hold the protected behaviour of a frozen skill
   (see rl/frozen.py). They survive switching the skill off and are only removed by `reset_skill`.
 * Deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ and can be restored.
@@ -32,10 +34,9 @@ TRASH, BACKUP = "trash_backups", "backup_pre_refactor"
 LEGACY_ZIPS, UPDATE_BACKUPS = "legacy_zips", "update_backups"  # folders inside models/trash_backups/ (never listed as brains)
 ACTIVE_FILE, MIGRATED_FILE = ".active.json", ".migrated.json"
 DEFAULT_BRAIN = "default_brain"
-LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"
+LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"  # the starter zip was shipped, never user progress
 RESERVED = {TRASH, BACKUP, "backups"}
 FROZEN_DIR, SNAPSHOT_META, SNAPSHOT_POLICY = "frozen_skills", "skill_snapshot.json", "policy.pt"
-STARTER_DIR = ROOT / "rl" / "starter_brain"  # shipped warm-up brain (folder format), seeded once as models/default_brain/
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -211,6 +212,25 @@ class BrainStore:
         if sel.get("new") and sel["active"] == name:  # the pending brain now exists
             write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": sel["opponent"]})
         return folder
+
+    def unique_name(self, base) -> str:
+        """`base`, or `base-2`, `base-3`... : the first folder name that does not exist yet (never reuses a brain's folder)."""
+        base = clean_name(base)
+        name, n = base, 1
+        while (self.dir / name).exists():
+            n += 1
+            name = f"{base}-{n}"
+        return name
+
+    def mark_pending(self, name) -> None:
+        """`name` is the active brain but does not exist yet: the trainer creates it at its first save."""
+        write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": self.selection()["opponent"], "new": True})
+
+    def start_new(self, base) -> str:
+        """Make a brand-new (pending) brain the active one, so a fresh model never overwrites an existing brain."""
+        name = self.unique_name(base)
+        self.mark_pending(name)
+        return name
 
     def create_fresh(self, name, settings: dict, display_name=None, skills=None, rewards=None) -> Path:
         """A genuinely new, untrained brain: randomly initialised weights, 0 steps. Never a copy of another brain."""
@@ -472,9 +492,9 @@ class BrainStore:
     def migrate_legacy(self, rewards=None, kit=None) -> list[str]:
         """Convert old checkpoint_*.zip files into brain folders, then move each converted zip out of models/.
 
-        checkpoint_latest.zip -> models/default_brain/, checkpoint_starter.zip -> models/default_brain/ (or
-        models/starter_brain/ when a latest checkpoint exists too), checkpoint_<tag>.zip -> models/<tag>/. The zips end
-        up in models/trash_backups/legacy_zips/ so nothing is lost and no .zip stays in the active models list.
+        checkpoint_latest.zip -> models/default_brain/, checkpoint_<tag>.zip -> models/<tag>/. The shipped
+        checkpoint_starter.zip is only moved aside (never turned into a brain). The zips end up in
+        models/trash_backups/legacy_zips/ so nothing is lost and no .zip stays in the active models list.
         A zip that cannot be converted right now (e.g. PyTorch not installed yet) stays put and is retried later."""
         if not self.dir.is_dir():
             return []
@@ -485,16 +505,14 @@ class BrainStore:
         if not zips:
             return []
         legacy = read_json(self.dir / "meta.json", {}) or {}
-        has_latest = (self.dir / LEGACY_LATEST).is_file()
         migrated = []
         for z in zips:
-            if z.name == LEGACY_LATEST:
-                name = DEFAULT_BRAIN
-            elif z.name == LEGACY_STARTER:
-                name = "starter_brain" if has_latest else DEFAULT_BRAIN
-            else:
-                name = clean_name(z.stem.removeprefix("checkpoint_"))
             try:
+                if z.name == LEGACY_STARTER:  # the shipped warm-up checkpoint: set aside, never loaded as a brain
+                    where = self._move_to_legacy(z)
+                    migrated.append(f"{z.name} set aside in models/{TRASH}/{LEGACY_ZIPS}/{where.name} (no starter brain is created)")
+                    continue
+                name = DEFAULT_BRAIN if z.name == LEGACY_LATEST else clean_name(z.stem.removeprefix("checkpoint_"))
                 if not (self.dir / name / WEIGHTS).is_file():
                     self._convert_zip(z, name, legacy if name == DEFAULT_BRAIN else {}, rewards, kit)
                 where = self._move_to_legacy(z)
@@ -511,23 +529,6 @@ class BrainStore:
 
         model = PPO.load(str(zpath), device="cpu", print_system_info=False)
         self.save(model, name, elo=legacy_meta.get("elo"), stage=legacy_meta.get("stage"), kit=kit, rewards=rewards, device="cpu")
-
-    def seed_starter(self, starter=STARTER_DIR) -> bool:
-        """First start only: copy the shipped warm-up brain (rl/starter_brain/) to models/default_brain/.
-
-        Done once (recorded in models/.migrated.json) and only when models/ holds no brain at all, so deleting every
-        brain later never brings an old starter back, and a brain you create is always genuinely fresh."""
-        done = read_json(self.dir / MIGRATED_FILE, {}) or {}
-        if done.get("starter") or self.names() or not (Path(starter) / WEIGHTS).is_file():
-            return False
-        shutil.copytree(starter, self.dir / DEFAULT_BRAIN)
-        meta = read_json(self.dir / DEFAULT_BRAIN / META, {}) or {}
-        now = now_iso()
-        meta.update({"model_name": DEFAULT_BRAIN, "display_name": DEFAULT_BRAIN, "created_at": now, "last_updated": now})
-        write_json_atomic(self.dir / DEFAULT_BRAIN / META, meta)
-        done["starter"] = True
-        write_json_atomic(self.dir / MIGRATED_FILE, done)
-        return True
 
 
 def _spaces_env(obs_shape, action_dims):
@@ -575,7 +576,7 @@ def build_inference_model(store: BrainStore, name: str, device, fallback_arch=No
 
 
 def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
-    """Open the store, migrate legacy zips once, seed the shipped starter and self-heal the folder. Safe at every start."""
+    """Open the store and migrate legacy zips once. Safe at every start. Never creates a brain: training starts fresh."""
     from rl.config import CONFIG_DIR
 
     root = Path(root) if root else ROOT
@@ -587,8 +588,6 @@ def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
     try:
         for line in store.migrate_legacy(rewards, kit):
             print(f"[brains] migrated {line}")
-        if store.seed_starter():
-            print(f"[brains] created models/{DEFAULT_BRAIN}/ from the shipped starter brain")
     except Exception as exc:
         print(f"[brains] migration skipped: {exc}")
     return store

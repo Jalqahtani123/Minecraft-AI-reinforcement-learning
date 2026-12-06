@@ -152,6 +152,7 @@ function mergeRewards(current, update) {
     if (v < min || v > max) throw new Error(`"${k}" must be between ${min} and ${max}`);
     out[k] = v;
   }
+  if (('spacing_min' in update || 'spacing_max' in update) && out.spacing_min > out.spacing_max) throw new Error('"spacing_min" must not be larger than "spacing_max"');
   return out;
 }
 

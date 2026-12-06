@@ -18,6 +18,14 @@ from stable_baselines3.common.vec_env import VecEnv
 from rl.delay import FrameStacker, ObsDelay
 from rl.rewards import RewardCalculator
 
+OBS_LIMIT = 10.0  # matches the observation space bounds
+REWARD_LIMIT = 100.0  # no single tick may pay or cost more than this (a bad custom hook / edited file cannot blow up the value loss)
+
+
+def clean_obs(obs: np.ndarray) -> np.ndarray:
+    """NaN / inf / out-of-range observations would turn into NaN gradients: replace them and clip to the space bounds."""
+    return np.clip(np.nan_to_num(obs, nan=0.0, posinf=OBS_LIMIT, neginf=-OBS_LIMIT), -OBS_LIMIT, OBS_LIMIT).astype(np.float32, copy=False)
+
 
 class ArenaVecEnv(VecEnv):
     def __init__(self, bridge, settings: dict, n_arenas: int, team_size: int, stats=None):
@@ -73,7 +81,7 @@ class ArenaVecEnv(VecEnv):
                     blue_obs[j] = b["obs"]
                 bots.append(r)
                 blues.append(b)
-        return red_obs, blue_obs, bots, blues
+        return clean_obs(red_obs), clean_obs(blue_obs), bots, blues
 
     def _blue_actions(self):
         if not self.selfplay:
@@ -129,11 +137,12 @@ class ArenaVecEnv(VecEnv):
             ev = b.get("events") or {}
             events.append(ev if ready else {})
             if ready:
-                rewards[j] = self.rewards.compute(ev)
+                rewards[j] = self.rewards.compute(ev, j)
             if ready and not self._ready[j]:
                 fresh.append(j)  # a new round started for this bot
             if bool(b.get("done")):
                 dones[j] = True
+                self.rewards.end_round(j)
                 infos[j]["TimeLimit.truncated"] = res[j // self.team_size].get("reason") in ("timeout", "stalemate")
             infos[j]["ev"] = ev
             self._ready[j] = ready and not dones[j]
@@ -141,6 +150,9 @@ class ArenaVecEnv(VecEnv):
             if bl.get("done") or not bl.get("ready"):
                 blue_fresh.append(j)
 
+        for j in fresh:
+            self.rewards.end_round(j)  # a new round: the per-round shaping budget starts over
+        rewards = np.clip(np.nan_to_num(rewards, nan=0.0, posinf=REWARD_LIMIT, neginf=-REWARD_LIMIT), -REWARD_LIMIT, REWARD_LIMIT)
         if fresh:
             self.delay.reset_rows(fresh, red_obs[fresh])
         seen = self.delay.push(red_obs)

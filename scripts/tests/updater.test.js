@@ -60,8 +60,8 @@ test('updating keeps every models/<name>/ folder (weights, metadata, rewards sna
   assert.ok(fs.existsSync(path.join(clone, 'README.md')), 'the pull happened');
 
   for (const [rel, text] of Object.entries(brains)) assert.strictEqual(fs.readFileSync(path.join(clone, rel), 'utf8'), text, `${rel} unchanged in place`);
-  // git deleted the tracked starter zip: it is back (kept as a legacy checkpoint), never silently lost
-  assert.strictEqual(fs.readFileSync(path.join(clone, 'models', 'checkpoint_starter.zip'), 'utf8'), 'OLD TRACKED STARTER');
+  // git deleted the shipped starter zip on purpose: it is NOT put back (no starter models / zips are kept), unlike the user's own zip
+  assert.ok(!fs.existsSync(path.join(clone, 'models', 'checkpoint_starter.zip')), 'the shipped starter zip stays gone');
   assert.ok(fs.existsSync(path.join(clone, 'models', 'checkpoint_latest.zip')));
   // nothing stranded: the backup holds config / skills only, no copies of brains
   const backups = path.join(clone, 'models', 'trash_backups', 'update_backups');
@@ -97,4 +97,36 @@ test('if files of a brain vanish during the update, they are restored from the p
   assert.strictEqual(fs.readFileSync(path.join(clone, 'models', 'oldbrain', 'weights.pt'), 'utf8'), 'TRACKED W');
   assert.strictEqual(fs.readFileSync(path.join(clone, 'models', 'oldbrain', 'metadata.json'), 'utf8'), '{"elo":900}');
   assert.ok(fs.existsSync(path.join(clone, 'models', 'oldbrain', 'frozen_skills', 'sword_pvp', 'policy.pt')));
+});
+
+test('the updater refuses to run while the bot server / trainer is up (it autosaves brains), and --force overrides', async () => {
+  const net = require('net');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vexbot-upd3-'));
+  fs.mkdirSync(path.join(dir, 'config'));
+  for (const f of ['settings.default.json', 'rewards.default.json']) fs.copyFileSync(path.join(REAL, 'config', f), path.join(dir, 'config', f));
+  put(dir, 'models/mine/weights.pt', 'W');
+  const server = net.createServer((s) => s.destroy());
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const settings = JSON.parse(fs.readFileSync(path.join(REAL, 'config', 'settings.default.json'), 'utf8'));
+  settings.bridge.port = server.address().port;
+  put(dir, 'config/settings.json', JSON.stringify(settings));
+  const run = (...args) =>
+    new Promise((resolve) => {
+      const p = require('child_process').spawn(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), ...args], { cwd: dir, env: { ...process.env, VEXBOT_ROOT: dir } });
+      let out = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (out += d));
+      p.on('close', (code) => resolve({ code, out }));
+    });
+  try {
+    const blocked = await run('--no-pull');
+    assert.strictEqual(blocked.code, 1, blocked.out);
+    assert.match(blocked.out, /trainer is running/);
+    assert.ok(!fs.existsSync(path.join(dir, 'models', 'trash_backups')), 'nothing was touched');
+    const forced = await run('--no-pull', '--force');
+    assert.strictEqual(forced.code, 0, forced.out);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'models', 'mine', 'weights.pt'), 'utf8'), 'W');
+  } finally {
+    server.close();
+  }
 });

@@ -24,7 +24,7 @@ START.bat / start.sh                    interactive launcher (menu)
 update-repository.bat / .sh             one-click updater (keeps your brains, config and custom skills)
 README.md  LICENSE  .gitignore
 bot/        Node: referee, arenas, fighters, dashboard server, brain / skill managers
-rl/         Python: environment, PPO training, device selector, brain folders, skills, screen control (+ rl/tests, rl/starter_brain)
+rl/         Python: environment, PPO training, device selector, brain folders, skills, screen control (+ rl/tests)
 viewer/     dashboard (index.html, style.css, app.js, vendor/three r187)
 config/     settings.default.json + rewards.default.json (tracked)  |  settings.json + rewards.json (yours, git-ignored)
 models/     your brains, one folder each (git-ignored)  |  models/trash_backups/ (soft deletes, legacy zips, update backups)
@@ -57,7 +57,7 @@ The launcher and every setup script check **all three upfront**, before creating
    For scripts: `node scripts/launcher.js --choice 1 --brain my_bot --arenas 40`, `--choice 2 --server host:25565 [--microsoft]`, `--choice 2 --screen --player MyName --server 127.0.0.1:25565`, `--choice 3`, `--choice 4` (`--choice 5` = duel, `--choice 6` = dashboard only); add `--dry-run` to only print what would run.
 3. Keep the window open. **Ctrl+C** (SIGINT) or SIGTERM saves the active brain (`weights.pt`, `metadata.json`, `rewards_snapshot.json` and its `frozen_skills/` snapshots, then prints `Saved models/<name>/ ... N steps, Elo E` and shows it in the dashboard banner) and stops the trainer, the bot bridge and the Minecraft server, so no process or port is left behind.
 
-A small warm-up brain ships in `rl/starter_brain/` (folder format, about 0.9 MB). On the very first start it is copied to `models/default_brain/` (once: deleting every brain later never brings it back, and **Create New Brain** always starts from scratch). Old `checkpoint_*.zip` files from earlier versions are converted into brain folders automatically and the original `.zip` is moved to `models/trash_backups/legacy_zips/`. The starter is only a 2,500-step warm-up and does not land hits yet; real skill comes from training.
+No starter or pre-trained brain ships with the repository and no `.zip` is ever kept in `models/`: the first training run starts from a freshly initialised model and creates `models/default_brain/` at its first save. **Create New Brain** and `--no-resume` always start from scratch too (`--no-resume` writes a new `<brain>-fresh` folder, it never overwrites a trained brain). Old `checkpoint_*.zip` files from earlier versions are converted into brain folders automatically and the original `.zip` is moved to `models/trash_backups/legacy_zips/`; the old shipped `checkpoint_starter.zip` is only set aside, never turned into a brain.
 
 ### Compute hardware (5 options)
 
@@ -209,7 +209,7 @@ Positive engagement rewards: `hit_landed`, `sprint_crit_bonus`, `w_tap_combo_bon
 
 ### Updating
 
-Double-click **`update-repository.bat`** (Windows), run `./update-repository.sh`, or choose **4) Update Repository** in the launcher. It backs up `models/*/`, `config/*.json` and the whole `skills/` folder into `models/trash_backups/update_backups/pre_update_<timestamp>/`, runs `git pull --ff-only` (a failed pull changes nothing), merges keys that are new in `config/*.default.json` into your `config/*.json` without changing your values, runs `npm install` / `pip install -r rl/requirements.txt` only if those files changed, and checks that every brain still loads. **Brains are never lost:** `git pull` deletes files the new version no longer tracks (for example the old tracked `models/checkpoint_starter.zip`), so before pulling the updater fingerprints every `models/<name>/` file (`weights.pt`, `metadata.json`, `rewards_snapshot.json`, `frozen_skills/`), every legacy `models/*.zip` and `.active.json`; afterwards it copies back anything that went missing, converts legacy zips into brain folders, and verifies each file is byte-identical. Only then are the redundant brain copies removed from the backup (it keeps config and skills), so nothing is left stranded in a backup folder; if verification fails, the full backup is kept and named in the output. Your brains, `config/settings.json` and `config/rewards.json` are git-ignored and never overwritten.
+Double-click **`update-repository.bat`** (Windows), run `./update-repository.sh`, or choose **4) Update Repository** in the launcher. It backs up `models/*/`, `config/*.json` and the whole `skills/` folder into `models/trash_backups/update_backups/pre_update_<timestamp>/`, runs `git pull --ff-only` (a failed pull changes nothing), merges keys that are new in `config/*.default.json` into your `config/*.json` without changing your values, runs `npm install` / `pip install -r rl/requirements.txt` only if those files changed, and checks that every brain still loads. It refuses to run while the bot server / trainer is up (the trainer autosaves brains; `--force` overrides). **Brains are never lost:** `git pull` deletes files the new version no longer tracks (for example the old tracked `models/checkpoint_starter.zip`, which is shipped content and deliberately not restored), so before pulling the updater fingerprints every `models/<name>/` file (`weights.pt`, `metadata.json`, `rewards_snapshot.json`, `frozen_skills/`), every legacy `models/*.zip` and `.active.json`; afterwards it copies back anything that went missing, converts legacy zips into brain folders, and verifies each file is byte-identical. Only then are the redundant brain copies removed from the backup (it keeps config and skills), so nothing is left stranded in a backup folder; if verification fails, the full backup is kept and named in the output. Your brains, `config/settings.json` and `config/rewards.json` are git-ignored and never overwritten.
 
 ---
 
@@ -275,7 +275,7 @@ Double-click **`update-repository.bat`** (Windows), run `./update-repository.sh`
  Python   rl/    ArenaVecEnv → reaction delay → VecFrameStack(4) → PPO on xpu / cuda / mps / cpu (float32)
 ```
 
-The observation has 43 values per tick (4 ticks stacked). If you change its layout, start a new brain (`N` in the launcher) and train from scratch: the shipped starter brain depends on it.
+The observation has 43 values per tick (4 ticks stacked). If you change its layout, start a new brain (`N` in the launcher) and train from scratch: saved brains depend on it.
 
 **Checking your edits:** `npm test` syntax-checks every JavaScript, Python, shell and JSON file (including each `skills/*/skill.json`) and runs the unit tests: `node --test scripts/tests` (brain folders, skills, repository cleanliness, launcher plans, prerequisite messages, reward defaults) and `python -m unittest discover -s rl/tests -t .` (brain save / load / create / rename / duplicate / trash / legacy migration, skills, reward gating; the PyTorch tests skip themselves if PyTorch is missing).
 

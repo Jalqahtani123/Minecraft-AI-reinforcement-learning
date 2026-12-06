@@ -41,12 +41,19 @@ EVENT_REWARD = {
 }
 
 
+VALUE_LIMIT = 100.0  # a hand-edited config/rewards.json can never put a bigger weight than this into the loss
+# Per-tick shaping must never cost more than dying: otherwise ending the round early (dying / ringing out) is the
+# "best" move for a policy that mostly faces away. The facing-away penalty is capped per round at this share of |death_loss|.
+FACING_AWAY_BUDGET = 0.4
+
+
 class RewardCalculator:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path else CONFIG_DIR / "rewards.json"
         self.values = dict(DEFAULTS)
         self.skills = SkillSet()  # skills/ + config/settings.json: switched-off skills do not pay their rewards
         self._mtime: float | None = None
+        self._away: dict = {}  # slot -> facing-away penalty paid so far this round
         self.reload(force=True)
 
     def reload(self, force: bool = False) -> bool:
@@ -61,7 +68,9 @@ class RewardCalculator:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             merged = dict(DEFAULTS)
-            merged.update({k: float(v) for k, v in data.items() if k in DEFAULTS and math.isfinite(float(v))})  # NaN / inf never reach the reward
+            merged.update({k: max(-VALUE_LIMIT, min(VALUE_LIMIT, float(v))) for k, v in data.items() if k in DEFAULTS and math.isfinite(float(v))})  # NaN / inf never reach the reward
+            if merged["spacing_min"] > merged["spacing_max"]:  # an inverted band would never pay (or always pay by accident)
+                merged["spacing_min"], merged["spacing_max"] = merged["spacing_max"], merged["spacing_min"]
         except (ValueError, TypeError, OSError) as exc:
             print(f"WARNING: could not read {self.path.name}: {exc}; keeping previous values")
             return False
@@ -69,8 +78,12 @@ class RewardCalculator:
         self._mtime = mtime
         return True
 
-    def compute(self, ev: dict) -> float:
-        """Reward for one bot for one tick, from the events reported by the bot server."""
+    def end_round(self, slot) -> None:
+        """A round ended / started for this bot: its per-round shaping budget is refilled."""
+        self._away.pop(slot, None)
+
+    def compute(self, ev: dict, slot=None) -> float:
+        """Reward for one bot for one tick, from the events reported by the bot server (`slot` = the bot's env index)."""
         v = self.values
         ok = self.skills.reward_allowed
         r = 0.0
@@ -84,7 +97,12 @@ class RewardCalculator:
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 if ok("facing_away_per_tick"):
-                    r += v["facing_away_per_tick"]
+                    pay = v["facing_away_per_tick"]
+                    if slot is not None and pay < 0:  # cap the round total (see FACING_AWAY_BUDGET)
+                        room = FACING_AWAY_BUDGET * abs(v["death_loss"]) + self._away.get(slot, 0.0)
+                        pay = max(pay, -max(room, 0.0))
+                        self._away[slot] = self._away.get(slot, 0.0) + pay
+                    r += pay
             elif v["spacing_min"] <= dist <= v["spacing_max"] and ok("optimal_spacing_per_tick"):
                 r += v["optimal_spacing_per_tick"]
         return self.skills.adjust_reward(ev, r, v)

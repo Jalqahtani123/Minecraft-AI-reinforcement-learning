@@ -54,7 +54,7 @@ class Session:
         self.deterministic = False
         self.next_request = None
         self.dash = None
-        self.max_steps = None  # rl.starter: stop after this many env steps
+        self.max_steps = None  # optional: stop after this many env steps
         self.gpu = None  # "Intel(R) Arc(TM) 140V GPU (xpu)", "CPU", ... for the dashboard badge
         self.device = "cpu"
         self.episodes_base = 0  # rounds played by the loaded brain before this session (metadata.json "episodes")
@@ -165,13 +165,18 @@ class Session:
         sel = self.ckpts.selection()
         if sel["active"] != self.loaded_name:
             try:
+                if not self.ckpts.exists(sel["active"]):  # e.g. the active brain was deleted and no other one exists
+                    raise ValueError(f"brain '{sel['active']}' does not exist")
                 if self.ckpts.exists(self.loaded_name):  # (a brain deleted from the dashboard is not re-created)
                     self.save()  # progress made on the outgoing brain is kept in its own folder
                 self.ckpts.load_into(self.model, sel["active"])
-            except Exception as exc:  # bad / incompatible brain: keep training with the current one
+            except Exception as exc:  # bad / incompatible / missing brain: keep training with the current one
                 print(f"\n[brain] {exc}")
                 self.bridge.notify({"type": "notice", "level": "error", "text": f"Could not load that brain: {exc}"})
-                self.ckpts.select(active=self.loaded_name)
+                if self.ckpts.exists(self.loaded_name):
+                    self.ckpts.select(active=self.loaded_name)
+                else:  # the live brain's folder is gone: it stays the (pending) active brain and is saved again
+                    self.ckpts.mark_pending(self.loaded_name)
                 return
             self.loaded_name = sel["active"]
             meta = self.ckpts.read_meta(sel["active"])
@@ -484,8 +489,9 @@ def _make_model(env, settings, n_envs, device, ckpts, resume):
             ckpts.load_into(model, name)
             print(f"Resumed from brain '{name}' ({model.num_timesteps:,} steps)")
         except Exception as exc:  # e.g. the observation layout changed: a half-loaded model is discarded
-            print(f"Could not resume from brain '{name}': {exc}\nStarting a fresh model.")
             model, batch = _fresh_model(env, settings, n_envs, device)
+            new = ckpts.start_new(f"{name}-fresh")  # the unreadable brain is left exactly as it is, never overwritten
+            print(f"Could not resume from brain '{name}': {exc}\nStarting a fresh model as new brain '{new}' ('{name}' is untouched).")
     return model, batch
 
 
@@ -497,6 +503,10 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     team = validate_team_size(request.get("team_size") or settings["team_size"])
     ckpts = ensure_brains(settings)
     active = ckpts.selection()["active"]
+    if not (resume or request.get("resume", False)) and ckpts.exists(active):
+        # "start fresh" must never overwrite a trained brain: the fresh model gets a new brain folder of its own
+        active = ckpts.start_new(f"{active}-fresh")
+        print(f"Starting a fresh model as new brain '{active}' (your existing brain is untouched).")
     meta = ckpts.read_meta(active) if ckpts.exists(active) else {}
 
     if request["mode"] == "mannequin":
@@ -530,6 +540,9 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     sess.device = str(device)
     model, batch = _make_model(top, settings, n_bots, device, ckpts, resume or request.get("resume", False))
     sess.model = model
+    if sess.loaded_name != ckpts.selection()["active"]:  # a failed resume moved training to a new brain folder
+        sess.loaded_name = ckpts.selection()["active"]
+        sess.episodes_base = 0
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
     venv.opponents = sess.pool
     sess.pin_sparring()

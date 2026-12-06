@@ -11,6 +11,7 @@ const pad2 = (n) => String(n).padStart(2, '0');
 const rnd = (a, b) => a + Math.random() * (b - a);
 const f2 = (v) => v.toFixed(2);
 const NEAR_BLOCKS = 8;
+const MAX_RETREAT_REWARDS = 4; // outnumbered-retreat bonuses per bot per round
 
 const blankEvents = () => ({
   swing: false,
@@ -73,6 +74,7 @@ class Arena {
     this.lastDamageAt = Date.now();
     this.prevNearest = new Map();
     this.lastRetreat = new Map();
+    this.retreatCount = new Map();
     this.lastObs = new Map();
 
     for (const agent of this.agents()) agent.on('end', () => this._scheduleReconnect(agent, 3000));
@@ -209,6 +211,7 @@ class Arena {
       this.scripted.forEach((s) => s.reset());
       this.prevNearest.clear();
       this.lastRetreat.clear();
+      this.retreatCount.clear();
       this.lastObs.clear();
       this.steps = 0;
       this.lastDamageAt = Date.now();
@@ -407,10 +410,12 @@ class Arena {
           // retreating while outnumbered (e.g. 1v2) is good team play, rewarded at most once a second
           const prev = this.prevNearest.get(a.username);
           this.prevNearest.set(a.username, o.geo.dist);
+          // capped per round: otherwise stepping in and out every second would farm the bonus for free
           if (ctx.enemies > ctx.allies + 1 && prev !== undefined && o.geo.dist > prev + 0.05) {
-            if (now - (this.lastRetreat.get(a.username) || 0) >= 1000) {
+            if (now - (this.lastRetreat.get(a.username) || 0) >= 1000 && (this.retreatCount.get(a.username) || 0) < MAX_RETREAT_REWARDS) {
               ev.outnumbered_retreat = true;
               this.lastRetreat.set(a.username, now);
+              this.retreatCount.set(a.username, (this.retreatCount.get(a.username) || 0) + 1);
             }
           }
         }

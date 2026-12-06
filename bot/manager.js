@@ -258,6 +258,12 @@ class Manager {
     return !!(this.bridge && this.bridge.pushToControl(msg));
   }
 
+  /** Is a trainer (Python) connected right now? */
+  hasTrainer() {
+    const c = this.bridge && this.bridge.control;
+    return !!(c && c.readyState === 1);
+  }
+
   /** Create / start / stop arenas so exactly `n` arenas of `teamSize`v`teamSize` are online. */
   async ensureArenas(n, teamSize) {
     if (this.arenas.length && this.arenas[0].teamSize !== teamSize) this.shutdownArenas(); // rebuild teams

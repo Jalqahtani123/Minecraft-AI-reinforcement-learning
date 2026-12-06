@@ -131,9 +131,8 @@ class Access {
   static sameOrigin(req) {
     const h = req.headers || {};
     const type = String(h['content-type'] || '').toLowerCase();
-    // JSON, or a raw .zip brain upload: the custom X-Filename header forces a CORS preflight, so other sites cannot send it.
-    const upload = type.startsWith('application/octet-stream') && !!h['x-filename'];
-    if (!type.startsWith('application/json') && !upload) return false;
+    // JSON only (brains are folders, there is no upload route): other sites cannot send it without a CORS preflight.
+    if (!type.startsWith('application/json')) return false;
     if (!h.origin) return true;
     try {
       return new URL(h.origin).host.toLowerCase() === String(h.host || '').toLowerCase();

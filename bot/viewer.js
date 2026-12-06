@@ -531,6 +531,9 @@ class Viewer {
         return { ...list, message: live ? `${what} - applied to the running brain` : `${what} - applied when the AI brain starts` };
       }
       case '/api/models/delete': {
+        if (m.hasTrainer && m.hasTrainer() && this.models.selection().active === String(body.name || '')) {
+          throw fail(409, 'This brain is being trained right now: set another brain active first (training would just re-create it).');
+        }
         const id = this.models.softDelete(String(body.name || ''));
         m.push({ type: 'brain', source: 'dashboard' });
         return { ...this.models.list(), message: `Moved ${body.name} to models/trash_backups/${id} - you can restore it` };
@@ -543,6 +546,9 @@ class Viewer {
         return { ...list, message: `Created a fresh, untrained brain "${name}" and made it active${live ? '' : ' - used when the AI brain starts'}` };
       }
       case '/api/models/rename': {
+        if (m.hasTrainer && m.hasTrainer() && this.models.selection().active === String(body.name || '')) {
+          throw fail(409, 'This brain is being trained right now: set another brain active first (its live progress would be saved under the old name).');
+        }
         const to = this.models.rename(String(body.name || ''), String(body.to || ''));
         m.push({ type: 'brain', source: 'dashboard' });
         return { ...this.models.list(), message: `Renamed ${body.name} to ${to}` };

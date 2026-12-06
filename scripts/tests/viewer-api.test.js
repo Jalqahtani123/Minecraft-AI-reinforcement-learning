@@ -94,3 +94,19 @@ test('skills API persists to settings.json and the active brain, and Reset to De
   await assert.rejects(post('/api/tuning', { rewards: { hit_landed: 2, missed_swing: 1 } }), /between/);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.json'))), rewards);
 });
+
+test('the brain being trained cannot be deleted or renamed under the trainer; inverted spacing is refused', async () => {
+  const { viewer, models } = setup();
+  const post = (p, b) => viewer._post(p, b, {});
+  await post('/api/models/create', { name: 'live' });
+  await post('/api/models/create', { name: 'idle' });
+  await post('/api/models/select', { name: 'live' });
+  viewer.manager.hasTrainer = () => true;
+  await assert.rejects(post('/api/models/delete', { name: 'live' }), /being trained/);
+  await assert.rejects(post('/api/models/rename', { name: 'live', to: 'moved' }), /being trained/);
+  assert.ok(models.has('live'), 'still there');
+  await post('/api/models/delete', { name: 'idle' }); // other brains are fine
+  viewer.manager.hasTrainer = () => false;
+  await post('/api/models/rename', { name: 'live', to: 'moved' }); // no trainer: allowed
+  await assert.rejects(post('/api/rewards', { spacing_min: 5, spacing_max: 3 }), /spacing_min/);
+});

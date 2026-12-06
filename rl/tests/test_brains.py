@@ -93,20 +93,28 @@ class BrainFolderTests(unittest.TestCase):
         self.assertTrue((Path(self.tmp.name) / TRASH / LEGACY_ZIPS / "backup_pre_refactor" / "old.json").is_file())
         self.assertEqual([t for t in self.store.trash()], [], "legacy_zips is not a restorable brain")
 
-    def test_starter_is_seeded_once_only(self):
-        starter = Path(__file__).resolve().parents[1] / "starter_brain"
-        self.assertTrue(self.store.seed_starter(starter))
-        self.assertTrue(self.store.exists("default_brain"))
-        self.store.soft_delete("default_brain")
-        self.assertFalse(self.store.seed_starter(starter), "deleting every brain must not resurrect the starter")
+    def test_no_starter_brain_is_ever_created(self):
+        from rl.brains import ensure_brains
 
-    def test_shipped_starter_brain_loads(self):
-        starter = BrainStore(Path(__file__).resolve().parents[1])
-        shutil_dir = Path(self.tmp.name) / "default_brain"
-        import shutil
+        self.assertFalse(hasattr(BrainStore, "seed_starter"))
+        self.assertFalse((Path(__file__).resolve().parents[1] / "starter_brain").exists(), "no starter brain ships with the repo")
+        store = ensure_brains({"storage": {"model_dir": "models"}}, root=self.tmp.name)
+        self.assertEqual(store.names(), [], "the first start has no brain: training starts from a fresh model")
 
-        shutil.copytree(starter.dir / "starter_brain", shutil_dir)
-        self.store.load_into(self.model, "default_brain", optimizer=False)
+    def test_shipped_starter_zip_is_never_converted_into_a_brain(self):
+        zpath = Path(self.tmp.name) / "checkpoint_starter.zip"
+        self.model.save(str(zpath))
+        self.store.migrate_legacy()
+        self.assertEqual(self.store.names(), [])
+        self.assertEqual([p for p in Path(self.tmp.name).glob("*.zip")], [], "the zip leaves models/")
+
+    def test_new_brain_never_reuses_an_existing_folder(self):
+        self.store.save(self.model, "default_brain")
+        name = self.store.start_new("default_brain")
+        self.assertEqual(name, "default_brain-2")
+        sel = self.store.selection()
+        self.assertEqual((sel["active"], sel.get("new")), ("default_brain-2", True))
+        self.assertTrue(self.store.exists("default_brain"), "the trained brain is untouched")
 
     def test_clean_name(self):
         self.assertEqual(clean_name("../evil name"), "evil-name")
