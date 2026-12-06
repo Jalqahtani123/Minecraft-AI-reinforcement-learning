@@ -55,6 +55,7 @@ class Session:
         self.max_steps = None  # rl.starter: stop after this many env steps
         self.gpu = None  # "Intel(R) Arc(TM) 140V GPU (xpu)", "CPU", ... for the dashboard badge
         self.device = "cpu"
+        self.episodes_base = 0  # rounds played by the loaded brain before this session (metadata.json "episodes")
         self.pending_settings = False
         self.pending_device = None  # (compute_device, custom_device) from the dashboard, applied between rollouts
         self.hw = None  # ResolvedDevice of the last dashboard switch
@@ -94,7 +95,9 @@ class Session:
         """Autosave overwrites only the active brain folder; `save <tag>` writes a new brain folder."""
         name = clean_name(tag) if tag else self.loaded_name
         return self.ckpts.save(self.model, name, elo=self.stats.elo, stage=None if self.fixed else self.cur.stage,
-                               kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None))
+                               kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None),
+                               episodes=self.episodes_base + self.stats.episodes, device=self.device,
+                               skills=self.venv.rewards.skills.enabled)
 
     def storage_line(self) -> str:
         names = ", ".join(self.ckpts.names()) or "none"
@@ -134,6 +137,10 @@ class Session:
                 self.ckpts.select(active=self.loaded_name)
                 return
             self.loaded_name = sel["active"]
+            meta = self.ckpts.read_meta(sel["active"])
+            if meta.get("elo") is not None:
+                self.stats.elo = float(meta["elo"])  # each brain keeps its own rating
+            self.episodes_base = int(meta.get("episodes", 0)) - self.stats.episodes
             print(f"\n[brain] switched to {sel['active']}")
         if self.pool is not None:
             self.pool.refresh(self.model.policy)
@@ -472,11 +479,12 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         print(f"WARNING: {n} arena(s) x {team}v{team} need {player_slots_needed(n, team)} player slots but the local "
               f"server allows max-players={slots}. Use fewer arenas or re-run setup (max-players=250).")
     stats = TrainingStats(
-        n_bots, win_window=cc["window"], elo_start=meta.get("elo", settings["elo"]["start"]), elo_k=settings["elo"]["k"]
+        n_bots, win_window=cc["window"], elo_start=meta["elo"] if meta.get("elo") is not None else settings["elo"]["start"], elo_k=settings["elo"]["k"]
     )
     venv = ArenaVecEnv(bridge, settings, n, team, stats)
     top = VecFrameStack(venv, n_stack=settings["env"]["frame_stack"])
     sess = Session(bridge, settings, venv, top, stats, cur, n, team, node, variant, stage, fixed, ckpts, terminal)
+    sess.episodes_base = int(meta.get("episodes", 0))
     if request.get("kit"):
         sess.kit = request["kit"]
     sess.max_steps = request.get("max_steps")

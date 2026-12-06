@@ -50,7 +50,10 @@
       <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Experimental: sets the local server tick rate (20 x preset). Bot physics stays at 20 Hz, so cooldown timing can drift at 5x and above.">
         <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20">20x+</button>
       </div>
-      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="64" step="1" value="8"><output id="arena-out">--</output></label>
+      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="8"><output id="arena-out">--</output></label>
+      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first)">Brain <select id="brain-select" aria-label="Active brain"></select></label>
+      <label class="slider" title="One-click reward style: sets the combat rewards (all of them stay editable in Advanced mode)">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="">Current</option></select></label>
+      <button id="btn-manage" title="Create, rename, duplicate or delete brains and switch skills on / off">Brains &amp; Skills</button>
       <label class="slider">Kit
         <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option></select>
       </label>
@@ -118,9 +121,9 @@
           <form id="combat" autocomplete="off"></form>
           <form id="rewards" autocomplete="off"></form>
           <div class="buttons sticky">
-            <button type="button" id="tuning-save" class="primary" disabled>Save</button>
+            <button type="button" id="tuning-save" class="primary" disabled title="Writes config/rewards.json + config/settings.json and applies them from the next rollout">Save &amp; Apply</button>
             <button type="button" id="tuning-revert" disabled>Revert</button>
-            <button type="button" id="rewards-reset">Reset rewards to defaults</button>
+            <button type="button" id="rewards-reset" title="Restores config/rewards.json and the combat settings from config/*.default.json">Reset to Defaults</button>
           </div>
           <div id="rewards-status" class="status"></div>
           <h3>Team Size</h3>
@@ -274,9 +277,16 @@
     <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
     <div class="tabs" role="tablist">
       <button role="tab" data-btab="brains" class="on">Brains</button>
+      <button role="tab" data-btab="skills">Skills</button>
       <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
     </div>
+    <form id="brain-new" class="inline" autocomplete="off">
+      <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
+      <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
+    </form>
     <ul id="brain-list" class="rows"></ul>
+    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. Switching one off stops its rewards and its item action for the active brain. Saved per brain (metadata.json) and in config/settings.json.</p>
+    <ul id="skill-list" class="rows" hidden></ul>
     <ul id="trash-list" class="rows" hidden></ul>
     <div id="brains-status" class="status"></div>
   </div>

@@ -1,0 +1,20 @@
+{
+  "id": "jump_reset",
+  "name": "Jump Reset",
+  "description": "Jumping on the damage tick to cut knockback.",
+  "category": "movement",
+  "enabled_by_default": true,
+  "version": "1.0.0",
+  "rewards": [
+    "jump_reset_bonus"
+  ],
+  "items": [],
+  "observation_hooks": [],
+  "action_hooks": [],
+  "reward_hooks": [
+    {
+      "name": "jump_reset_bonus",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    }
+  ]
+}

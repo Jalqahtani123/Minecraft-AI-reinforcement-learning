@@ -1,4 +1,4 @@
-# MC-PvP-RL-Bot
+# MC-PvP-RL-Bot (Vexbot)
 
 **A human-like Minecraft 1.21.11 PvP AI that you train yourself, 100 % locally, on an Intel Arc laptop, an NVIDIA gaming PC, a Mac or any plain CPU.**
 
@@ -16,41 +16,48 @@ Pro PvP game sense, **no Mace**:
 * **Teams:** `TeamA` vs `TeamB` with `friendlyFire false`, 1v1 up to 10v10, all stepped in **one batched call per 50 ms tick**.
 * **Self-contained brains:** every brain is a plain folder `models/<name>/` with `weights.pt`, `metadata.json` and `rewards_snapshot.json`. No `.zip`, no size cap, no folder-count cap. Rollouts and the opponent pool (2 snapshots) stay in RAM.
 
-> MC-PvP-RL-Bot is not affiliated with Mojang Studios or Microsoft. Use it at your own risk: see [section 6](#6-license-non-affiliation-and-disclaimer).
+> **License:** released under the **MIT License**, see [`LICENSE`](LICENSE). **Responsible use:** MC-PvP-RL-Bot (Vexbot) is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
 
-**Repository layout:**
+**Repository layout** (the root holds only the launchers, `README.md`, `LICENSE`, `.gitignore`, and `package.json` / `package-lock.json`, which npm needs there):
 ```
-START.bat / start.sh  interactive launcher        viewer/   dashboard (index.html, style.css, app.js, vendor/three r187)
-update-repository.bat / .sh  one-click updater
-bot/        Node: referee, arenas, fighters     rl/       Python: environment, PPO training, device selector, screen control
-config/     *.default.json (tracked) + your      models/   your brains (one folder each)
-            settings.json / rewards.json
-scripts/    setup, launcher, supervisor, updater LICENSE   MIT
+START.bat / start.sh                    interactive launcher (menu)
+update-repository.bat / .sh             one-click updater (keeps your brains, config and custom skills)
+README.md  LICENSE  .gitignore
+bot/        Node: referee, arenas, fighters, dashboard server, brain / skill managers
+rl/         Python: environment, PPO training, device selector, brain folders, skills, screen control (+ rl/tests, rl/starter_brain)
+viewer/     dashboard (index.html, style.css, app.js, vendor/three r187)
+config/     settings.default.json + rewards.default.json (tracked)  |  settings.json + rewards.json (yours, git-ignored)
+models/     your brains, one folder each (git-ignored)  |  models/trash_backups/ (soft deletes, legacy zips, update backups)
+skills/     one folder per skill: skill.json (+ optional hooks.py)
+scripts/    setup (.ps1 / .sh / .bat / .js), launcher, supervisor, updater, tests
 ```
 
 ---
 
 ## 1. Quick Start and setup
 
-| You need | Version | Notes |
-|---|---|---|
-| Windows 10/11 | current graphics driver | Intel Arc, NVIDIA, or none (CPU). Linux / macOS: `scripts/setup.sh`. |
-| **Python** | **3.10 – 3.14** | Tick "Add python.exe to PATH" in the installer. |
-| **Node.js** | **18 or newer** (LTS recommended) | Tested with Node.js 22. Newer versions such as v26 should work but were not tested. |
-| **Java 21** | installed **automatically** | START.bat installs Temurin 21 with `winget` if `java` is missing. |
-| Minecraft Java 1.21.11 | to fight the bot yourself | Not needed for training. |
+| You need | Version | Why | Install |
+|---|---|---|---|
+| **Java** | **21 or newer** | runs the local Minecraft (PaperMC) server | Windows: `winget install -e --id EclipseAdoptium.Temurin.21.JRE` (the setup tries this for you when `winget` exists) or https://adoptium.net. macOS: `brew install --cask temurin@21`. Linux: `sudo apt install openjdk-21-jre` |
+| **Python** | **3.10 or newer** (3.10 - 3.14) | the reinforcement-learning trainer | Windows: `winget install -e --id Python.Python.3.12` or https://www.python.org/downloads/ (**tick "Add python.exe to PATH"**; the Microsoft Store `python.exe` stub is ignored). macOS: `brew install python`. Linux: `sudo apt install python3 python3-venv` |
+| **Node.js + npm** | **Node 18 or newer** (LTS) | launcher, web dashboard, Mineflayer bot bridge | Windows: `winget install -e --id OpenJS.NodeJS.LTS` or https://nodejs.org/en/download. macOS: `brew install node`. Linux: your package manager or nodejs.org |
+| Minecraft Java 1.21.11 | to fight the bot yourself | not needed for training | |
 
-1. Download and unzip the project, then double-click **`START.bat`**. The first run installs everything (a few minutes): Java 21, a `.venv` with the right PyTorch for your GPU, the Node packages, and a local PaperMC 1.21.11 server in `local_server/`.
-2. The window asks what to do and which brain to use (Elo and steps are listed for each):
-   1. **Train / Continue Learning** - pick the active brain (or `N` for a new one) and, optionally, a sparring opponent brain.
-   2. **Fight Against a Brain** - a 1v1 duel against the chosen brain on the local server (`127.0.0.1:25565`).
-   3. **Control / Live Dashboard** - opens the viewer; active / sparring brains can be switched live under **Brains**.
-   4. **Deploy to Server** - connects the chosen brain to an external 1.21.11 server (`host:port`, optional Microsoft login).
+The launcher and every setup script check **all three upfront**, before creating a virtual environment, downloading anything or starting a service. Everything that is missing is listed together; after installing, **close the terminal completely, open a new one** (so the new `PATH` is loaded) and run it again.
 
-   The browser opens **http://localhost:3001**. On Linux / macOS use `./start.sh`. For scripts: `node scripts/launcher.js --choice 1 --brain my_bot`.
-3. Keep the black START.bat window open. Press **Ctrl+C** there to save the brain and stop everything cleanly.
+1. Download the project (or `git clone` it), then double-click **`START.bat`** (Windows) or run **`./start.sh`** (Linux / macOS). The first run sets everything up (a few minutes): a `.venv` with the right PyTorch for your GPU, the Node packages and a local PaperMC 1.21.11 server in `local_server/`.
+2. The menu:
+   1. **Start Training** - starts the local server, the bot bridge, the multi-arena environment (1 - 60 arenas) and the PPO trainer, and opens the dashboard at **http://localhost:3001**. Pick a brain (or `N` for a brand-new, untrained one) and an optional sparring brain.
+   2. **Live Server / Screen Control Mode** - choose a brain from `models/<name>/`, then either **join a target Minecraft server** with the bot (`host:port`, optional Microsoft login) or **screen control**, where the brain plays in your own Minecraft window (5 s countdown, **F8** stops it instantly, Ctrl+C also stops it).
+   3. **Setup / Repair Environment** - re-runs the prerequisite check, `.venv`, the PyTorch build for your hardware, the Python packages and the Node packages.
+   4. **Update Repository** - the same as `update-repository.bat` / `.sh` (below).
+   5. **Fight Against a Brain** - a 1v1 duel against a brain on the local server (`127.0.0.1:25565`).
+   6. **Dashboard only** - opens the viewer; brains and modes are chosen live in the browser.
 
-A small warm-up checkpoint, `models/checkpoint_starter.zip` (≈ 0.9 MB), ships with the project. On first start it is converted into the folder `models/default_brain/` (old `checkpoint_latest.zip` / `checkpoint_<tag>.zip` files from earlier versions are converted too; the originals and a SHA-256-verified copy in `models/backup_pre_refactor/` are kept), so **Fight Bot** works right away. It is only a 2,500-step warm-up and does not land hits yet; real skill comes from the learning cycle.
+   For scripts: `node scripts/launcher.js --choice 1 --brain my_bot --arenas 40`, `--choice 2 --server host:25565 [--microsoft]`, `--choice 2 --screen --player MyName --server 127.0.0.1:25565`, `--choice 3`, `--choice 4`; add `--dry-run` to only print what would run.
+3. Keep the window open. **Ctrl+C** (SIGINT) or SIGTERM saves the active brain and stops the trainer, the bot bridge and the Minecraft server, so no process or port is left behind.
+
+A small warm-up brain ships in `rl/starter_brain/` (folder format, about 0.9 MB). On the very first start it is copied to `models/default_brain/` (once: deleting every brain later never brings it back, and **Create New Brain** always starts from scratch). Old `checkpoint_*.zip` files from earlier versions are converted into brain folders automatically and the original `.zip` is moved to `models/trash_backups/legacy_zips/`. The starter is only a 2,500-step warm-up and does not land hits yet; real skill comes from training.
 
 ### Compute hardware (5 options)
 
@@ -66,7 +73,9 @@ Choose where the brain runs in **Rewards & Hardware → Compute Hardware**. It i
 
 If the chosen hardware is not available, the bot **falls back to the CPU** (never crashes) and a banner explains what to install.
 
-**Requirement check.** Before installing anything, `scripts/setup.ps1`, `scripts/setup.sh` (also `setup.bat` / `setup.sh` in the project root) and `node scripts/setup.js` verify Java 21+, Python 3.10+ (the Microsoft Store `python.exe` stub is ignored) and Node.js 18+ with npm, list everything that is missing with download links, and stop cleanly; install what they name, reopen the terminal and run again.
+**Portable brains.** `weights.pt` is always written from CPU tensors and read with `map_location="cpu"`, so a brain trained on an Intel Arc / Core Ultra iGPU (`xpu`) loads on `cuda` or `cpu` and vice versa. `metadata.json` records which backend saved it last.
+
+**Requirement check.** Before installing anything, `scripts/setup.ps1`, `scripts/setup.bat`, `scripts/setup.sh` and `node scripts/setup.js` verify Java 21+ (both `21.x` and `1.x` version strings are understood), Python 3.10+ (`py -3`, `python3`, `python` and the standard install folders; the Microsoft Store stub that exits with 9009 is ignored) and Node.js 18+ with a working `npm`. Java is installed with `winget` when it is available (never fatal if it is not). Everything still missing is listed together with its download URL and `winget` command, followed by "The project will not work until the requirement(s) above are installed.", and the script exits with a non-zero code and no stack trace.
 
 **First-time installer.** `scripts/setup.ps1` detects your GPU and installs the matching PyTorch: NVIDIA (`nvidia-smi`) → CUDA, Intel Arc / Iris → XPU, anything else → CPU. `scripts/setup.sh` adds AMD ROCm and macOS (MPS). Force a build with the `MCPVP_TORCH` environment variable (`cu128`, `cu126`, `xpu`, `cpu`; Linux also `rocm6.4`, `default`), delete `.venv` and run START.bat again. `.venv\Scripts\python -m rl.device` shows what each option would use. AMD on Windows: `.venv\Scripts\pip install torch-directml`, then pick **Other GPU** (experimental).
 
@@ -76,7 +85,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 ### The 6-stage curriculum
 
-**1. Start Learning Cycle** trains in parallel arenas (default 20) and climbs these stages when the rolling win rate is **above 75 % over at least 100 rounds**. It resumes where it left off (stage and Elo are in `models/meta.json`).
+**1. Start Learning Cycle** trains in parallel arenas (default 20) and climbs these stages when the rolling win rate is **above 75 % over at least 100 rounds**. It resumes where it left off (stage and Elo are in `models/<brain>/metadata.json`).
 
 | # | Stage | Opponent | What the bot learns |
 |---|---|---|---|
@@ -90,9 +99,9 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 ### Reading the dashboard
 
 * **Simple / Advanced toggle (top bar, remembered in your browser):**
-  * **Simple** (default): four KPI cards (**Elo**, **Hit %**, **Steps/s** with the measured speed vs. real time, **Active Arenas** `X/X`), **Start / Pause**, **Save Brain**, **Speed** `1x / 5x / 20x+`, an **Arenas** slider, a **Kit** selector, the live 3D arena and a **Deploy to Server** card. The speed preset sets the local server's `/tick rate` (20 x preset) and is experimental: bot physics stays at 20 Hz, so cooldown timing can drift at 5x and above.
-  * **Advanced** adds **Fight Bot**, **Screen Control [F8]**, **Stop**, **Brains** and the **Control Hub** drawer: *Tuning* (live reward sliders **and** combat settings: min swing charge, reaction delay, humanize aim, max steps, stalemate timeout, kit, aim presets; **Save** writes `config/rewards.json` and `config/settings.json` and Python reloads them at the next rollout without resetting the sliders), *Telemetry* (backend, precision, VRAM / RAM, per-arena worker health, PaperMC TPS), *Charts* (Elo, Steps/s, Win %, Hit % over the last 2 minutes) and *Share & View*.
-* **Arena strip (40 px):** pick `Arena 01 … N` to watch. Switching tabs clears every fighter, ring, arrow, label and floating text of the previous arena in the same frame.
+  * **Simple** (default): the live 3D arena with **Team A vs Team B** health, status and Elo, four KPI cards (**Elo**, **Hit %**, **Steps/s**, **Active Arenas**), **Start / Pause**, **Save Brain**, a **Brain** selector, a **Behavior** preset (Balanced Pro / Aggressive Combo / Smart Tactical), a **Brains & Skills** button (create, rename, duplicate, delete / restore brains and switch skills on or off), **Speed**, an **Arenas** slider, a **Kit** selector and the **Deploy to Server** card.
+  * **Advanced** adds the full telemetry, **Fight Bot**, **Screen Control [F8]**, **Stop** and the **Control Hub** drawer: the arena inspector (`Arena 1` - `60`), the **Compute Hardware** selector (`auto` / `xpu` / `cuda` / `cpu`), arena count and simulation speed, and every reward and combat slider (min swing charge, reaction delay, humanize aim, max steps, stalemate timeout, kit, aim presets). **Save & Apply** writes `config/rewards.json` and `config/settings.json` and hot-applies them at the next rollout; **Reset to Defaults** restores both from `config/rewards.default.json` / `settings.default.json`. Also: charts (Elo, Steps/s, Win %, Hit %) and Share & View.
+* **Arena strip (40 px):** pick `Arena 01 … N` to watch. Switching arenas immediately disposes every fighter mesh, health bar, label, ray, arrow and floating text of the previous arena (and ignores its late frames) before the new arena is drawn, so no ghost bots remain, even while the new arena is idle or resetting.
 * **Fighter rigs:** each player is an articulated wireframe humanoid: head with a glowing visor, tapered torso, shoulder-pivot arms, hip-pivot legs. **TeamA is red `#ff4757`** (accent `#ff8fa3`), **TeamB is blue `#38bdf8`** (accent `#7dd3fc`), and the rig **flashes white** when hurt.
   * Legs stride with horizontal speed, and the torso leans forward while sprinting.
   * An attack snaps the main arm forward with a glowing **slash arc**.
@@ -115,19 +124,70 @@ Commands work from the dashboard buttons, typed in the black window, or in Minec
 | **Ctrl+C** (once) | releases all keys, saves the active brain folder, stops the Minecraft server cleanly |
 | **Ctrl+C** (twice) | forces the exit |
 
-### Brains: self-contained folders
+### Brains: self-contained folders (never a `.zip`)
 
 ```
-models/<name>/weights.pt             policy + optimizer state + RunningMeanStd (uncompressed, saved with map_location="cpu")
-models/<name>/metadata.json          name, Elo, total steps, kit preset, timestamps, tensor-shape signature
-models/<name>/rewards_snapshot.json  reward weights used for that brain
+models/<name>/weights.pt             policy + optimizer state + RunningMeanStd (uncompressed, saved from CPU tensors, loaded with map_location="cpu")
+models/<name>/metadata.json          model_name, display_name, elo, total_steps, episodes, device (backend of the last save), skills (enabled skill ids),
+                                     kit_preset, stage, created_at, last_updated, tensor-shape signature
+models/<name>/rewards_snapshot.json  the exact reward configuration active when the checkpoint was saved
+models/trash_backups/<name>_<timestamp>/   brains you deleted (soft delete, restorable)
+models/trash_backups/legacy_zips/          old .zip checkpoints and the pre-refactor backup, moved out of the active list after migration
+models/trash_backups/update_backups/       what update-repository backed up before pulling
 ```
 
-Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. Click **Brains** in the top bar to **Use** a brain (switches live; the outgoing brain is saved first), pick a **Spar against** opponent (a frozen copy; Team B plays it instead of your own past selves) or **Delete**. Delete is a soft delete into `models/trash_backups/<name>_<timestamp>/` and the **Recently deleted** list has a one-click **Restore**. A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. API: `GET /api/models` (Brains modal: Set Active Brain / Set Sparring Opponent / Delete (Move to Trash) / Trash + Restore), `POST /api/models/select {name?, opponent?}`, `/api/models/delete {name}`, `/api/models/restore {id}`.
+Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. In the dashboard open **Brains & Skills** (Simple) or **Brains** (Advanced):
+
+* **Create New Brain** - a genuinely fresh, untrained policy (random weights, 0 steps). It never copies another brain.
+* **Duplicate** - clones `models/<source>/` into `models/<copy>/` (the only way to copy a brain).
+* **Rename** - renames the folder and updates `metadata.json` and the active / sparring selection.
+* **Set Active Brain** - switches live (the outgoing brain is saved first; each brain keeps its own Elo, rounds and skill set). **Set Sparring Opponent** makes Team B play a frozen copy.
+* **Delete (Move to Trash)** - soft delete into `models/trash_backups/`; the **Trash / Restore** tab has **Restore** (never overwrites a brain with the same name) and **Delete Forever** for one entry.
+
+A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. Command line: `python -m rl.brains list|create|rename|duplicate|delete|restore|purge|verify|migrate`. API: `GET /api/models`, `POST /api/models/select | create | rename | duplicate | delete | restore | purge`.
+
+### Skills: add your own in `skills/`
+
+Every folder in `skills/` with a valid `skill.json` is a toggleable skill. Skills are discovered at startup (and when the folder changes), with no hard-coded list. Shipped: `sword_pvp`, `strafe_spacing`, `jump_reset`, `shield_break`, `windburst` (wind charges), `ender_pearl`, `cobweb_trap`, `ranged_bow`, `smart_healing`, `team_tactics`.
+
+A skill **claims** reward keys (`config/rewards.json`) and item actions. While it is off, the rewards it claims are not paid and its items become "keep the current item", so you can train or deploy a brain with only the skills you want. Rewards and items that no skill claims (winning, dying, `hit_landed`, `damage_taken`, ...) stay on. Switch skills in **Brains & Skills → Skills**; the choice is stored per brain in `models/<name>/metadata.json` (`skills`) and as the session value in `config/settings.json` (`"skills": {"enabled": [...], "disabled": [...]}`). A skill in neither list uses its `enabled_by_default`.
+
+**Create a skill:** copy `skills/_template/` to `skills/<your_id>/` (lowercase letters, digits, `_`; the folder name must equal `id`) and edit `skill.json`:
+
+```json
+{
+  "id": "my_skill",
+  "name": "My Skill",
+  "description": "What it teaches",
+  "category": "combat",            // combat | movement | utility | team
+  "enabled_by_default": true,
+  "rewards": ["hit_select_bonus"],  // reward keys from config/rewards.default.json that this skill owns
+  "items": ["bow"],                 // sword, axe, bow, wind_charge, ender_pearl, cobweb, golden_apple, heal_potion, buff_potion
+  "observation_hooks": [], "action_hooks": [], "reward_hooks": [],   // optional documentation of what the skill touches
+  "hooks": { "python": "hooks.py" }  // optional
+}
+```
+
+`hooks.py` may define `adjust_reward(reward, ev, values)` (return the new reward) and `mask_action(actions)` (return a modified numpy copy); both are optional, only run while the skill is on, and an exception in them is reported once and skipped. Folders starting with `_` are ignored; an invalid `skill.json` is skipped and shown in the Skills tab. The updater backs up the whole `skills/` folder and never overwrites your own skill folders.
+
+### Rewards: anti-pacifist tuning
+
+`config/rewards.default.json` ships these combat defaults so the bot attacks instead of stalling:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `optimal_spacing_per_tick` | `0.003` | tiny reward per tick at the ideal 2.5 - 3 block distance (too small to farm by standing still) |
+| `facing_away_per_tick` | `-0.05` | penalty per tick for looking away from the enemy |
+| `missed_swing` | `-0.25` | penalty for swinging at nothing |
+| `early_swing_penalty` | `-0.25` | penalty for swinging before the weapon is 88 % charged |
+
+Positive engagement rewards: `hit_landed`, `sprint_crit_bonus`, `w_tap_combo_bonus`, `hit_select_bonus`, `jump_reset_bonus`, `kill_win`. Penalties: `damage_taken`, `death_loss`, `ring_out_penalty`, `missed_swing`, `early_swing_penalty`, `facing_away_per_tick`. All are sliders in Advanced mode (grouped Melee / Movement / Abilities / Healing / Team / Outcome / Shaping) and editable in `config/rewards.json`.
+
+**Defaults vs. your files.** `config/settings.default.json` and `config/rewards.default.json` are tracked. `config/settings.json` and `config/rewards.json` are your local copies (git-ignored): they are created from the defaults when missing, new default keys are merged in on start and after updates, your values are never overwritten, and **Reset to Defaults** restores them from the `.default.json` files.
 
 ### Updating
 
-Double-click **`update-repository.bat`** (Windows) or run `./update-repository.sh`. It backs up `models/*/`, `config/*.json` and `skills/custom_*.py` into `backups/pre_update_<timestamp>/`, runs `git pull --ff-only`, merges keys that are new in `config/settings.default.json` / `rewards.default.json` into your `config/*.json` without changing your values, runs `npm install` / `pip install -r rl/requirements.txt` only if those files changed, and checks that every brain still loads. Your brains, `config/settings.json`, `config/rewards.json`, `backups/` and `skills/custom_*.py` are git-ignored and never overwritten.
+Double-click **`update-repository.bat`** (Windows), run `./update-repository.sh`, or choose **4) Update Repository** in the launcher. It backs up `models/*/`, `config/*.json` and the whole `skills/` folder into `models/trash_backups/update_backups/pre_update_<timestamp>/`, runs `git pull --ff-only` (a failed pull changes nothing), merges keys that are new in `config/*.default.json` into your `config/*.json` without changing your values, runs `npm install` / `pip install -r rl/requirements.txt` only if those files changed, and checks that every brain still loads. Your brains, `config/settings.json` and `config/rewards.json` are git-ignored and never overwritten.
 
 ---
 
@@ -183,6 +243,7 @@ Double-click **`update-repository.bat`** (Windows) or run `./update-repository.s
 | How a bot fights | `bot/agent.js` | Actions, aim (`bot/aim.js`), mechanics (`bot/mechanics.js`), items, observations (`bot/obs.js`); rounds and teams in `bot/arena.js`, `bot/referee.js`. |
 | The RL environment | `rl/env.py` | One batched `step_all` per tick, rewards. Training: `rl/train.py`; curriculum: `rl/curriculum.py`; hardware: `rl/device.py`; screen control: `rl/screen_control.py`. |
 | Kits | `bot/kit.js` | Sword, Axe+Shield, Full Utility. |
+| Skills | `skills/<id>/skill.json`, `rl/skills.py`, `bot/skills.js` | Discovery, validation and gating; see [Skills](#skills-add-your-own-in-skills). |
 
 ```
  local_server/paper.jar  127.0.0.1:25565   (PaperMC 1.21.11, started / stopped by scripts/supervisor.js)
@@ -194,7 +255,7 @@ Double-click **`update-repository.bat`** (Windows) or run `./update-repository.s
 
 The observation has 43 values per tick (4 ticks stacked). If you change its layout, start a new brain (`N` in the launcher) and train from scratch: the shipped starter brain depends on it.
 
-**Checking your edits:** `npm test` runs `node --check` on every JavaScript file and `py_compile` on every Python file. There is no test suite; start the dashboard to try a change.
+**Checking your edits:** `npm test` syntax-checks every JavaScript, Python, shell and JSON file (including each `skills/*/skill.json`) and runs the unit tests: `node --test scripts/tests` (brain folders, skills, repository cleanliness, launcher plans, prerequisite messages, reward defaults) and `python -m unittest discover -s rl/tests -t .` (brain save / load / create / rename / duplicate / trash / legacy migration, skills, reward gating; the PyTorch tests skip themselves if PyTorch is missing).
 
 **Troubleshooting:**
 * **"Your chosen hardware isn't available":** update the graphics driver; if setup installed the wrong PyTorch, delete `.venv` and run START.bat again.
@@ -208,10 +269,10 @@ The observation has 43 values per tick (4 ticks stacked). If you change its layo
 
 ## 6. License, non-affiliation and disclaimer
 
-**MIT License, Copyright (c) 2026 MC-PvP-RL-Bot Contributors.** See [`LICENSE`](LICENSE). You may use, copy, modify, merge, publish and distribute this software, and you are welcome to submit improvements, as long as the copyright notice stays included.
+**MIT License, Copyright (c) 2026 Jassem / GGKJassem & Contributors.** See [`LICENSE`](LICENSE). You may use, copy, modify, merge, publish and distribute this software, and you are welcome to submit improvements, as long as the copyright notice stays included.
 
 **Non-affiliation.** MC-PvP-RL-Bot is **not affiliated with, endorsed by, sponsored by, or associated with Mojang Studios, Microsoft Corporation**, or any third-party server, server staff, or anti-cheat developer. "Minecraft" is a trademark of Mojang Studios / Microsoft.
 
-**Use at your own risk.** This software is for educational purposes, offline research and authorized testing on private servers. **Users are solely responsible for their own actions**, and the authors accept no liability for any account bans, server suspensions, IP blocks or other consequences of using it.
+**Use at your own risk.** This software is for educational purposes, offline research, local arena training and authorized testing on private servers. **Follow the rules and Terms of Service of every external server you connect to.** **Users are solely responsible for their own actions**, and the authors accept no liability for any account bans, server suspensions, IP blocks or other consequences of using it.
 
 Third-party parts keep their own licenses: Three.js (MIT, `viewer/vendor/three.LICENSE`) and the packages in `package.json` and `rl/requirements.txt`. PaperMC is downloaded on your PC by the setup script and is not part of this repository.

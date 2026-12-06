@@ -106,7 +106,8 @@ class ArenaVecEnv(VecEnv):
         return self.delay.push(red_obs)
 
     def step_async(self, actions):
-        self._actions = np.asarray(actions, dtype=np.int64).reshape(self.n_arenas, self.team_size, -1)
+        acts = np.asarray(actions, dtype=np.int64).reshape(self.n_arenas, self.team_size, -1)
+        self._actions = self.rewards.skills.mask_actions(acts)  # items of switched-off skills become "keep item"
 
     def step_wait(self):
         msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions()}

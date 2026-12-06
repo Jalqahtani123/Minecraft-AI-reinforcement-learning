@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 
+MAX_ARENAS = 60  # keep in sync with bot/counts.js
+
+
 def validate_arenas(n) -> int:
     try:
         n = int(n)
     except (TypeError, ValueError):
         raise ValueError(f"number of arenas must be an integer, got {n!r}")
-    if n < 1:
-        raise ValueError("number of arenas must be >= 1")
+    if not 1 <= n <= MAX_ARENAS:
+        raise ValueError(f"number of arenas must be 1-{MAX_ARENAS}")
     return n
 
 

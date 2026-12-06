@@ -3,21 +3,25 @@
 // Self-contained brain folders: models/<name>/{weights.pt, metadata.json, rewards_snapshot.json}.
 // No .zip files, no size cap and no folder-count cap. Brains dropped into models/ are discovered automatically;
 // deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ that can be restored.
-// Weights are read / written by Python (rl/brains.py); this module only lists, selects, deletes and restores.
+// Weights are read / written by Python (rl/brains.py); this module lists, selects, renames, duplicates, soft-deletes and
+// restores brain folders, and asks Python (create) to build a genuinely fresh, randomly initialised brain.
 
 const fs = require('fs');
 const path = require('path');
 const { ROOT, writeJsonAtomic, readJson } = require('./config');
+const { runPython } = require('./python');
 
 const WEIGHTS = 'weights.pt';
 const META = 'metadata.json';
 const TRASH = 'trash_backups';
 const RESERVED = new Set([TRASH, 'backup_pre_refactor', 'backups']);
+const TRASH_HOUSEKEEPING = new Set(['legacy_zips', 'update_backups']); // live inside trash_backups/ but are not brains
 const ACTIVE_FILE = '.active.json';
 const DEFAULT_BRAIN = 'default_brain';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const TRASH_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
+const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 class Models {
@@ -60,9 +64,20 @@ class Models {
         } catch (_) {
           /* vanished between readdir and stat */
         }
-        return { name, elo: m.elo === undefined ? null : m.elo, total_steps: m.total_steps || 0, kit_preset: m.kit_preset || null, updated_at: m.updated_at || null, size };
+        return {
+          name,
+          display_name: m.display_name || name,
+          elo: m.elo === undefined ? null : m.elo,
+          total_steps: m.total_steps || 0,
+          episodes: m.episodes || 0,
+          device: m.device || null,
+          skills: Array.isArray(m.skills) ? m.skills : null,
+          kit_preset: m.kit_preset || null,
+          last_updated: m.last_updated || m.updated_at || null,
+          size,
+        };
       })
-      .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')) || a.name.localeCompare(b.name));
+      .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || a.name.localeCompare(b.name));
   }
 
   selection() {
@@ -96,7 +111,7 @@ class Models {
     if (!fs.existsSync(root)) return [];
     return fs
       .readdirSync(root, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && TRASH_RE.test(e.name))
+      .filter((e) => e.isDirectory() && TRASH_RE.test(e.name) && !TRASH_HOUSEKEEPING.has(e.name))
       .map((e) => ({ id: e.name, name: e.name.replace(/_[^_]*$/, ''), deleted_at: new Date(fs.statSync(path.join(root, e.name)).mtimeMs).toISOString() }))
       .sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
   }
@@ -114,7 +129,7 @@ class Models {
 
   restore(id) {
     const tid = String(id || '');
-    if (!TRASH_RE.test(tid)) throw fail(400, 'not a valid trash id');
+    if (!TRASH_RE.test(tid) || TRASH_HOUSEKEEPING.has(tid)) throw fail(400, 'not a valid trash id');
     const src = path.join(this.dir, TRASH, tid);
     if (!fs.existsSync(src)) throw fail(404, `"${tid}" is not in ${TRASH}/`);
     const base = tid.replace(/_[^_]*$/, '');
@@ -122,6 +137,62 @@ class Models {
     for (let n = 2; fs.existsSync(path.join(this.dir, target)); n += 1) target = `${base}-restored${n > 2 ? n : ''}`; // never overwrite
     fs.renameSync(src, path.join(this.dir, target));
     return target;
+  }
+
+  /** Permanently removes ONE trashed brain (only the "Delete forever" button calls this). */
+  purge(id) {
+    const tid = String(id || '');
+    if (!TRASH_RE.test(tid) || TRASH_HOUSEKEEPING.has(tid)) throw fail(400, 'not a valid trash id');
+    const src = path.join(this.dir, TRASH, tid);
+    if (!fs.existsSync(src)) throw fail(404, `"${tid}" is not in ${TRASH}/`);
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+
+  /** Renames models/<old>/ -> models/<new>/; metadata.json and the active / sparring selection follow. */
+  rename(oldName, newName) {
+    const src = this.folder(oldName);
+    if (!this.has(oldName)) throw fail(404, `brain "${oldName}" does not exist`);
+    const dest = this.folder(newName);
+    if (fs.existsSync(dest)) throw fail(409, `a brain called "${newName}" already exists`);
+    fs.renameSync(src, dest);
+    const metaFile = path.join(dest, META);
+    const meta = readJson(metaFile, {}) || {};
+    if (!meta.display_name || meta.display_name === oldName) meta.display_name = newName;
+    meta.model_name = newName;
+    meta.last_updated = now();
+    writeJsonAtomic(metaFile, meta);
+    const sel = readJson(path.join(this.dir, ACTIVE_FILE), {}) || {};
+    for (const key of ['active', 'opponent']) if (sel[key] === oldName) sel[key] = newName;
+    writeJsonAtomic(path.join(this.dir, ACTIVE_FILE), sel);
+    return newName;
+  }
+
+  /** Copies models/<src>/ to a new, independent brain folder (same weights). */
+  duplicate(srcName, dstName) {
+    const src = this.folder(srcName);
+    if (!this.has(srcName)) throw fail(404, `brain "${srcName}" does not exist`);
+    let target = dstName ? String(dstName) : `${srcName}-copy`;
+    if (!dstName) for (let n = 2; fs.existsSync(path.join(this.dir, target)); n += 1) target = `${srcName}-copy${n}`;
+    const dest = this.folder(target);
+    if (fs.existsSync(dest)) throw fail(409, `a brain called "${target}" already exists`);
+    fs.cpSync(src, dest, { recursive: true });
+    const metaFile = path.join(dest, META);
+    const meta = readJson(metaFile, {}) || {};
+    Object.assign(meta, { model_name: target, display_name: target, created_at: now(), last_updated: now() });
+    writeJsonAtomic(metaFile, meta);
+    return target;
+  }
+
+  /** Creates a genuinely fresh (randomly initialised, 0 steps) brain via `python -m rl.brains create`. Never copies another brain. */
+  async create(name, run = runPython) {
+    const folder = this.folder(name);
+    if (fs.existsSync(folder)) throw fail(409, `a brain called "${name}" already exists`);
+    const r = await run(['-m', 'rl.brains', 'create', String(name)]);
+    if (r.code !== 0 || !this.has(name)) {
+      const why = (r.stderr || r.stdout || '').trim().split('\n').filter((l) => !/^Picked up|^\[brains\]/.test(l)).pop() || 'Python / PyTorch is not set up yet (run Setup / Repair Environment)';
+      throw fail(500, `could not create the brain: ${why}`);
+    }
+    return String(name);
   }
 
   list() {

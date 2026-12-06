@@ -4,11 +4,14 @@
 //
 //   node scripts/setup.js          prints every missing requirement at once; exit 0 = all present, 1 = something missing
 //   node scripts/setup.js --json   machine-readable result
+//   node scripts/setup.js --install  on Windows, first tries `winget` for a missing Java 21 (skipped quietly when winget is absent / declined)
 //
 // It never throws a stack trace for a missing tool. setup.ps1 / setup.sh run their own copy of the same checks
 // (Node itself may be the missing piece), so keep the wording of the messages below in sync with them.
 
 const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 
 const isWin = process.platform === 'win32';
 
@@ -58,10 +61,27 @@ function isStoreStub(exe) {
   return where.ok && where.text.split(/\r?\n/).some((p) => /\\WindowsApps\\/i.test(p) && !/\\PythonSoftwareFoundation\./i.test(p));
 }
 
+/** Python installs in the usual places that may not be on PATH (python.org installer defaults on Windows). */
+function standardPythonPaths() {
+  if (!isWin) return [];
+  const roots = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'), process.env.ProgramFiles, 'C:\\'].filter(Boolean);
+  const out = [];
+  for (const root of roots) {
+    try {
+      for (const e of fs.readdirSync(root)) if (/^Python3\d+$/i.test(e)) out.push(path.join(root, e, 'python.exe'));
+    } catch (_) {
+      /* folder does not exist */
+    }
+  }
+  return out.filter((f) => fs.existsSync(f));
+}
+
 function checkPython() {
-  const candidates = isWin ? [['py', ['-3', '--version']], ['python', ['--version']]] : [['python3', ['--version']], ['python', ['--version']]];
+  const candidates = isWin
+    ? [['py', ['-3', '--version']], ['python3', ['--version']], ['python', ['--version']], ...standardPythonPaths().map((f) => [f, ['--version']])]
+    : [['python3', ['--version']], ['python', ['--version']], ...['3.14', '3.13', '3.12', '3.11', '3.10'].map((v) => [`python${v}`, ['--version']])];
   for (const [cmd, args] of candidates) {
-    if (cmd === 'python' && isStoreStub(cmd)) continue;
+    if ((cmd === 'python' || cmd === 'python3') && isStoreStub(cmd)) continue;
     const r = probe(cmd, args);
     if (r.status === 9009 || !r.ok) continue;
     const v = pythonVersion(r.text);
@@ -76,7 +96,27 @@ function checkNode() {
   return { ok: major >= 18 && npm.ok && /^\d+\./.test(npm.text), found: process.versions.node, npm: npm.ok ? npm.text : null };
 }
 
-function checkAll() {
+/** Windows only: install Temurin 21 with winget when it is available. Never throws; returns true when winget ran. */
+function tryWingetJava() {
+  if (!isWin || !probe('winget', ['--version']).ok) return false;
+  console.log('Java 21+ not found - installing Eclipse Temurin 21 JRE with winget...');
+  const r = spawnSync('winget', ['install', '-e', '--id', 'EclipseAdoptium.Temurin.21.JRE', '--accept-source-agreements', '--accept-package-agreements'], { stdio: 'inherit', windowsHide: true });
+  if (r.error) return false;
+  // The installer updates PATH for NEW terminals only: look in the default install folder for this process.
+  const base = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Eclipse Adoptium');
+  try {
+    for (const e of fs.readdirSync(base)) {
+      const bin = path.join(base, e, 'bin');
+      if (fs.existsSync(path.join(bin, 'java.exe'))) process.env.PATH = `${bin};${process.env.PATH}`;
+    }
+  } catch (_) {
+    /* not installed */
+  }
+  return true;
+}
+
+function checkAll({ install = false } = {}) {
+  if (install && !checkJava().ok) tryWingetJava();
   return { java: checkJava(), python: checkPython(), node: checkNode() };
 }
 
@@ -93,7 +133,7 @@ function report(result) {
 }
 
 function main() {
-  const result = checkAll();
+  const result = checkAll({ install: process.argv.includes('--install') });
   const { missing, lines } = report(result);
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ ...result, missing }));
@@ -107,4 +147,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { checkAll, checkJava, checkPython, checkNode, javaMajor, pythonVersion, report, MESSAGES };
+module.exports = { checkAll, tryWingetJava, standardPythonPaths, checkJava, checkPython, checkNode, javaMajor, pythonVersion, report, MESSAGES };

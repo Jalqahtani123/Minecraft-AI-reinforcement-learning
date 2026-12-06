@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click updater: backs up your brains / config / custom skills, pulls the latest version, merges new
+# One-click updater: backs up your brains / config / custom skills (into models/trash_backups/update_backups/), pulls the latest version, merges new
 # config defaults and refreshes dependencies. Your own files are never overwritten.
 set -euo pipefail
 cd "$(dirname "$0")"

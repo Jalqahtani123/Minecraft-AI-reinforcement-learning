@@ -250,3 +250,10 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
   .team { width: 150px; }
   #keys { display: none; }
 }
+
+/* Brains & Skills manager */
+form.inline { display: flex; gap: 6px; margin: 8px 0; }
+form.inline input { flex: 1; min-width: 0; }
+#skill-list .cat { color: var(--cyan); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+#skill-list li.off .nm { color: var(--dim); }
+#skill-list label { display: flex; gap: 8px; align-items: center; cursor: pointer; }

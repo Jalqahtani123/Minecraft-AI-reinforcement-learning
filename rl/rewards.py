@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from rl.config import CONFIG_DIR
+from rl.skills import SkillSet
 
 DEFAULTS = {
     "hit_landed": 1.0,
@@ -31,10 +32,10 @@ DEFAULTS = {
     "death_loss": -10.0,
     "damage_taken": -0.8,
     "ring_out_penalty": -5.0,
-    "missed_swing": -0.1,
-    "early_swing_penalty": -0.3,
-    "optimal_spacing_per_tick": 0.02,
-    "facing_away_per_tick": -0.02,
+    "missed_swing": -0.25,
+    "early_swing_penalty": -0.25,
+    "optimal_spacing_per_tick": 0.003,
+    "facing_away_per_tick": -0.05,
     "spacing_min": 2.5,
     "spacing_max": 3.0,
     "facing_away_angle_deg": 45.0,
@@ -69,11 +70,13 @@ class RewardCalculator:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path else CONFIG_DIR / "rewards.json"
         self.values = dict(DEFAULTS)
+        self.skills = SkillSet()  # skills/ + config/settings.json: switched-off skills do not pay their rewards
         self._mtime: float | None = None
         self.reload(force=True)
 
     def reload(self, force: bool = False) -> bool:
         """Re-read the JSON when it changed on disk. Returns True if values were updated."""
+        self.skills.reload(force)
         try:
             mtime = self.path.stat().st_mtime
         except OSError:
@@ -94,9 +97,10 @@ class RewardCalculator:
     def compute(self, ev: dict) -> float:
         """Reward for one bot for one tick, from the events reported by the bot server."""
         v = self.values
+        ok = self.skills.reward_allowed
         r = 0.0
         for flag, key in EVENT_REWARD.items():
-            if ev.get(flag):
+            if ev.get(flag) and ok(key):
                 r += v[key]
         if ev.get("damage_taken", 0) > 0:
             r += v["damage_taken"]
@@ -104,7 +108,8 @@ class RewardCalculator:
         dist = ev.get("dist")
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
-                r += v["facing_away_per_tick"]
-            elif v["spacing_min"] <= dist <= v["spacing_max"]:
+                if ok("facing_away_per_tick"):
+                    r += v["facing_away_per_tick"]
+            elif v["spacing_min"] <= dist <= v["spacing_max"] and ok("optimal_spacing_per_tick"):
                 r += v["optimal_spacing_per_tick"]
-        return r
+        return self.skills.adjust_reward(ev, r, v)

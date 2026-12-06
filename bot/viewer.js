@@ -11,6 +11,9 @@
 //   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
 //   GET  /api/models                                       POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
 //   GET  /api/combat, /api/telemetry     POST /api/combat {key: value}, /api/tuning {rewards?, combat?}, /api/arenas {n}, /api/speed {preset}
+//   POST /api/models/create {name}, /api/models/rename {name, to}, /api/models/duplicate {name, to?}, /api/models/purge {id}
+//   GET  /api/skills                     POST /api/skills {id, enabled} | {enabled: [ids]}       (skills/<id>/skill.json)
+//   POST /api/tuning/reset               restores config/rewards.json + the combat settings from the *.default.json files
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -26,6 +29,7 @@ const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { Share } = require('./share');
 const { Models } = require('./models');
+const { SkillStore } = require('./skills');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
@@ -131,6 +135,7 @@ class Viewer {
     this.rewardsFile = opts.rewardsFile || REWARDS_FILE;
     this.settingsFile = opts.settingsFile || SETTINGS_FILE;
     this.models = opts.models || new Models(cfg);
+    this.skills = opts.skills || new SkillStore({ settingsFile: this.settingsFile, models: this.models });
     this.access = opts.access || new Access({ pin: opts.pin });
     this.share = opts.share || new Share({ port: this.v.port });
     this.share.pinHint = this.access.pin;
@@ -294,7 +299,7 @@ class Viewer {
     const rewards = this.rewards();
     for (const [side, list] of [['red', arena.red], ['blue', arena.blue]]) {
       result[side].forEach((bot, k) => {
-        for (const f of rewardFlashes(bot.events, rewards)) this.flashes.push({ name: list[k].username, side, ...f });
+        for (const f of rewardFlashes(bot.events, rewards, this.skills.blocked())) this.flashes.push({ name: list[k].username, side, ...f });
       });
     }
     if (this.flashes.length > 60) this.flashes.splice(0, this.flashes.length - 60);
@@ -418,6 +423,7 @@ class Viewer {
       if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
       if (p === '/api/settings') return send(res, 200, this.hardware());
       if (p === '/api/combat') return send(res, 200, this.combatState());
+      if (p === '/api/skills') return send(res, 200, this.skills.list());
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
@@ -463,6 +469,17 @@ class Viewer {
         const state = this.applyCombat(combatUpdate);
         return { rewards, ...state, message: 'Saved to config/rewards.json and config/settings.json - used from the next rollout' };
       }
+      case '/api/tuning/reset': {
+        // "Reset to Defaults": rewards.json and the combat keys of settings.json are restored from the shipped *.default.json.
+        const dir = (f) => path.dirname(f);
+        const rewards = writeRewardsAtomic(this.rewardsFile, readRewards(path.join(dir(this.rewardsFile), 'rewards.default.json')));
+        const state = this.applyCombat(combat.readCombat(path.join(dir(this.settingsFile), 'settings.default.json')));
+        return { rewards, ...state, message: 'Defaults restored from config/rewards.default.json and config/settings.default.json - used from the next rollout' };
+      }
+      case '/api/skills': {
+        const list = this.skills.set(body);
+        return { ...list, message: 'Skills saved to config/settings.json and the active brain - applied within about 20 seconds' };
+      }
       case '/api/arenas': {
         const n = validateCount(parseInt(body.n, 10));
         if (!m.push({ type: 'resize', n, source: 'dashboard' })) throw fail(409, NO_TRAINER);
@@ -490,6 +507,7 @@ class Viewer {
         if (body.name !== undefined) pick.active = String(body.name);
         if (body.opponent !== undefined) pick.opponent = body.opponent === null || body.opponent === '' ? null : String(body.opponent);
         const list = this.models.select(pick);
+        if (pick.active) this.skills.syncFromBrain(pick.active); // the brain's own skill set becomes the session's
         const live = m.push({ type: 'brain', source: 'dashboard' });
         const what = pick.active ? `Now using ${pick.active}` : pick.opponent ? `Sparring against ${pick.opponent}` : 'No sparring brain';
         return { ...list, message: live ? `${what} - applied to the running brain` : `${what} - applied when the AI brain starts` };
@@ -498,6 +516,26 @@ class Viewer {
         const id = this.models.softDelete(String(body.name || ''));
         m.push({ type: 'brain', source: 'dashboard' });
         return { ...this.models.list(), message: `Moved ${body.name} to models/trash_backups/${id} - you can restore it` };
+      }
+      case '/api/models/create': {
+        const name = await this.models.create(String(body.name || ''));
+        const list = this.models.select({ active: name });
+        this.skills.syncFromBrain(name);
+        const live = m.push({ type: 'brain', source: 'dashboard' });
+        return { ...list, message: `Created a fresh, untrained brain "${name}" and made it active${live ? '' : ' - used when the AI brain starts'}` };
+      }
+      case '/api/models/rename': {
+        const to = this.models.rename(String(body.name || ''), String(body.to || ''));
+        m.push({ type: 'brain', source: 'dashboard' });
+        return { ...this.models.list(), message: `Renamed ${body.name} to ${to}` };
+      }
+      case '/api/models/duplicate': {
+        const copy = this.models.duplicate(String(body.name || ''), body.to ? String(body.to) : undefined);
+        return { ...this.models.list(), message: `Duplicated ${body.name} to ${copy}` };
+      }
+      case '/api/models/purge': {
+        this.models.purge(String(body.id || ''));
+        return { ...this.models.list(), message: `Permanently removed ${body.id} from the trash` };
       }
       case '/api/models/restore': {
         const name = this.models.restore(String(body.id || ''));

@@ -625,7 +625,7 @@ function updateHero(fr) {
   $('btn-run').textContent = fr.mode === 'idle' ? 'Start' : fr.paused ? 'Resume' : 'Pause';
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === (fr.speed || 1)));
   const range = $('arena-range');
-  range.max = String(Math.min(fr.max_arenas || 64, 64));
+  range.max = String(Math.min(fr.max_arenas || 60, 60));
   if (document.activeElement !== range) range.value = String(fr.arenas || range.value);
   if (document.activeElement !== range) $('arena-out').textContent = String(fr.arenas || '--');
   sample(fr);
@@ -1171,14 +1171,21 @@ $('tuning-revert').addEventListener('click', () => {
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
   status('rewards-status', 'edits reverted', 'ok');
 });
-$('rewards-reset').addEventListener('click', () => {
-  for (const [key, m] of Object.entries(rewardMeta)) edit('rewards', key, m.default);
-  status('rewards-status', 'defaults filled in - press Save to use them', 'ok');
+$('rewards-reset').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/tuning/reset', {}); // restores config/rewards.json + combat settings from the *.default.json files
+    await loadTuning();
+    status('rewards-status', r.message, 'ok');
+    status('quick-status', 'Defaults restored', 'ok');
+  } catch (e) {
+    status('rewards-status', e.message, 'err');
+  }
 });
 
 // ---- Brains folder manager: self-contained folders in models/ + recoverable trash --------------------------------
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility' };
+const cancelled = (message) => Object.assign(new Error(message), { cancelled: true }); // a dismissed prompt is not an error
 function brainButton(label, title, run) {
   const b = document.createElement('button');
   b.textContent = label;
@@ -1188,7 +1195,7 @@ function brainButton(label, title, run) {
       status('brains-status', (await run()).message, 'ok');
       await loadBrains();
     } catch (e) {
-      status('brains-status', e.message, 'err');
+      status('brains-status', e.message, e.cancelled ? '' : 'err');
     }
   });
   return b;
@@ -1205,45 +1212,156 @@ function brainRow(text, meta, cls, buttons) {
 function showBrainTab(tab) {
   document.querySelectorAll('[data-btab]').forEach((b) => b.classList.toggle('on', b.dataset.btab === tab));
   $('brain-list').hidden = tab !== 'brains';
+  $('brain-new').hidden = tab !== 'brains';
+  $('skill-list').hidden = tab !== 'skills';
+  $('skills-info').hidden = tab !== 'skills';
   $('trash-list').hidden = tab !== 'trash';
 }
 document.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => showBrainTab(b.dataset.btab)));
-async function loadBrains() {
+/** The Simple-mode brain dropdown mirrors the brain list. */
+function fillBrainSelect(d) {
+  const sel = $('brain-select');
+  sel.replaceChildren(...d.models.map((m) => new Option(`${m.display_name || m.name} (Elo ${m.elo === null ? '--' : Math.round(m.elo)})`, m.name)));
+  sel.value = d.active;
+}
+async function fetchBrains() {
   const r = await fetch('/api/models', { cache: 'no-store' });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  return d;
+}
+async function loadBrains() {
+  const d = await fetchBrains();
+  fillBrainSelect(d);
   const list = $('brain-list');
   list.replaceChildren();
-  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Press Start and the first one is saved automatically.</span></li>';
+  if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Create one above, or press Start and the first one is saved automatically.</span></li>';
   for (const m of d.models) {
     const tags = [m.active ? 'ACTIVE' : '', m.opponent ? 'SPARRING' : ''].filter(Boolean).join(' + ');
-    const meta = [`Elo ${m.elo === null ? '--' : Math.round(m.elo)}`, `${Number(m.total_steps).toLocaleString()} steps`, m.kit_preset ? `kit ${KITS[m.kit_preset] || m.kit_preset}` : 'kit --', fmtSize(m.size), tags].filter(Boolean).join(' - ');
+    const meta = [
+      `Elo ${m.elo === null ? '--' : Math.round(m.elo)}`,
+      `${Number(m.total_steps).toLocaleString()} steps`,
+      `${Number(m.episodes || 0).toLocaleString()} rounds`,
+      m.device ? `trained on ${m.device}` : '',
+      m.kit_preset ? `kit ${KITS[m.kit_preset] || m.kit_preset}` : 'kit --',
+      fmtSize(m.size),
+      tags,
+    ].filter(Boolean).join(' - ');
     const btns = [];
     if (!m.active) btns.push(brainButton('Set Active Brain', 'Train / fight with this brain (switches live; the current one is saved first)', () => post('/api/models/select', { name: m.name })));
     btns.push(m.opponent
       ? brainButton('Clear Sparring Opponent', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
       : brainButton('Set Sparring Opponent', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
+    btns.push(brainButton('Rename', 'Renames the folder in models/', () => {
+      const to = prompt(`New name for "${m.name}" (letters, digits, _ - .)`, m.name);
+      if (!to || to === m.name) return Promise.reject(cancelled('rename cancelled'));
+      return post('/api/models/rename', { name: m.name, to: to.trim() });
+    }));
+    btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', () => {
+      const to = prompt(`Name for the copy of "${m.name}"`, `${m.name}-copy`);
+      if (!to) return Promise.reject(cancelled('duplicate cancelled'));
+      return post('/api/models/duplicate', { name: m.name, to: to.trim() });
+    }));
     btns.push(brainButton('Delete (Move to Trash)', 'Moves the folder to models/trash_backups/ - you can restore it', () => post('/api/models/delete', { name: m.name })));
-    list.appendChild(brainRow(m.name, meta, m.active ? 'active' : m.opponent ? 'sparring' : '', btns));
+    list.appendChild(brainRow(m.display_name || m.name, meta, m.active ? 'active' : m.opponent ? 'sparring' : '', btns));
   }
   const trash = $('trash-list');
   trash.replaceChildren();
   $('trash-count').textContent = d.trash.length ? `(${d.trash.length})` : '';
   if (!d.trash.length) trash.innerHTML = '<li><span class="meta">Trash is empty. Deleted brains wait here in models/trash_backups/ until you restore them.</span></li>';
   for (const t of d.trash) {
-    trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()} - models/trash_backups/${t.id}`, '', [brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id }))]));
+    trash.appendChild(brainRow(t.name, `deleted ${new Date(t.deleted_at).toLocaleString()} - models/trash_backups/${t.id}`, '', [
+      brainButton('Restore', 'Move it back into models/', () => post('/api/models/restore', { id: t.id })),
+      brainButton('Delete Forever', 'Permanently removes this one trashed brain (cannot be undone)', () => {
+        if (!confirm(`Permanently delete "${t.name}" from the trash? This cannot be undone.`)) return Promise.reject(cancelled('kept in trash'));
+        return post('/api/models/purge', { id: t.id });
+      }),
+    ]));
+  }
+  await loadSkills();
+}
+async function loadSkills() {
+  const d = await (await fetch('/api/skills', { cache: 'no-store' })).json();
+  const list = $('skill-list');
+  list.replaceChildren();
+  if (!d.skills.length) list.innerHTML = '<li><span class="meta">No skills found. Add a folder with a skill.json to skills/ (see the README).</span></li>';
+  for (const k of d.skills) {
+    const li = document.createElement('li');
+    li.className = k.enabled ? '' : 'off';
+    li.innerHTML = '<div><div class="nm"></div><div class="meta"></div></div><label><span class="cat"></span><input type="checkbox"></label>';
+    li.querySelector('.nm').textContent = k.name;
+    li.querySelector('.meta').textContent = [k.description, k.rewards.length ? `rewards: ${k.rewards.join(', ')}` : '', k.items.length ? `items: ${k.items.join(', ')}` : ''].filter(Boolean).join(' - ');
+    li.querySelector('.cat').textContent = k.category;
+    const cb = li.querySelector('input');
+    cb.checked = k.enabled;
+    cb.setAttribute('aria-label', `${k.name} on / off`);
+    cb.addEventListener('change', async () => {
+      try {
+        status('brains-status', (await post('/api/skills', { id: k.id, enabled: cb.checked })).message, 'ok');
+        li.className = cb.checked ? '' : 'off';
+      } catch (e) {
+        cb.checked = !cb.checked;
+        status('brains-status', e.message, 'err');
+      }
+    });
+    list.appendChild(li);
+  }
+  for (const p of d.problems || []) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="meta"></span>';
+    li.querySelector('.meta').textContent = `skills/${p.folder}: ${p.error} (skipped)`;
+    list.appendChild(li);
   }
 }
-$('btn-brains').addEventListener('click', async () => {
+$('brain-new').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('brain-new-name').value.trim();
+  status('brains-status', `creating "${name}"...`);
+  try {
+    status('brains-status', (await post('/api/models/create', { name })).message, 'ok');
+    $('brain-new-name').value = '';
+    await loadBrains();
+  } catch (err) {
+    status('brains-status', err.message, 'err');
+  }
+});
+$('brain-select').addEventListener('change', async () => {
+  try {
+    status('quick-status', (await post('/api/models/select', { name: $('brain-select').value })).message, 'ok');
+    await loadBrains();
+  } catch (e) {
+    status('quick-status', e.message, 'err');
+    loadBrains().catch(() => {});
+  }
+});
+async function loadPresets() {
+  const rw = await (await fetch('/api/rewards', { cache: 'no-store' })).json();
+  const sel = $('preset-select');
+  sel.replaceChildren(new Option('Current', ''), ...Object.entries(rw.presets || {}).map(([id, p]) => new Option(p.label, id)));
+  sel.onchange = async () => {
+    const p = (rw.presets || {})[sel.value];
+    if (!p) return;
+    try {
+      const r = await post('/api/rewards', p.values);
+      adoptSaved('rewards', r.values || {});
+      status('quick-status', `${p.label}: ${p.about}`, 'ok');
+    } catch (e) {
+      status('quick-status', e.message, 'err');
+    }
+  };
+}
+async function openBrains(tab) {
   $('brains').hidden = false;
-  showBrainTab('brains');
+  showBrainTab(tab);
   status('brains-status', '');
   try {
     await loadBrains();
   } catch (e) {
     status('brains-status', e.message, 'err');
   }
-});
+}
+$('btn-manage').addEventListener('click', () => openBrains('brains'));
+$('btn-brains').addEventListener('click', () => openBrains('brains'));
 
 // ---- telemetry socket + boot --------------------------------------------------------------------------------
 function connect() {
@@ -1267,6 +1385,8 @@ async function boot() {
   }
   loadTuning().catch((e) => status('rewards-status', e.message, 'err'));
   loadHardware().catch((e) => status('hw-status', e.message, 'err'));
+  fetchBrains().then(fillBrainSelect).catch(() => {}); // spectators cannot list brains; the dropdown stays empty for them
+  loadPresets().catch(() => {});
   connect();
 }
 

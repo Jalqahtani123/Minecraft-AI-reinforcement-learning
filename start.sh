@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Linux / macOS counterpart of START.bat: first-run setup, then the interactive brain / mode launcher.
+# Linux / macOS counterpart of START.bat: the interactive launcher (Start Training, Live Server / Screen Control,
+# Setup / Repair, Update Repository). The launcher checks Java 21+, Python 3.10+ and Node.js 18+ first and guides
+# through setup on a first run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if [ ! -d .venv ] || [ ! -d node_modules ]; then
-  echo "First run detected: installing everything needed (several minutes, needs internet)."
-  bash scripts/setup.sh
-fi
-[ -f local_server/paper.jar ] || echo "local_server/paper.jar is missing - run: node scripts/setup_local_server.js" >&2
+# Node.js runs the launcher itself; without it, setup.sh prints every missing requirement and exits cleanly.
+command -v node >/dev/null 2>&1 || exec bash scripts/setup.sh
 
 # Open the dashboard once it answers (best effort; ignored when no opener exists).
 (
@@ -20,8 +19,4 @@ fi
   done
 ) &
 
-echo
-echo "  MC-PvP-RL-Bot: pick a brain and a mode below. Dashboard: http://localhost:3001"
-echo "  Ctrl+C stops everything (the active brain is saved first)."
-echo
 exec node scripts/launcher.js "$@"

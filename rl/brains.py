@@ -5,8 +5,11 @@
   observation RunningMeanStd (when a VecNormalize wrapper is used) and the step counter. It is always
   written and read with map_location="cpu", so a brain trained on a GPU loads anywhere.
 * Every write is atomic (temp file, then rename), so a crash never leaves a half-written brain.
-* Brains dropped into models/ are discovered automatically; legacy .zip checkpoints are migrated once.
+* Brains dropped into models/ are discovered automatically. Legacy .zip checkpoints are converted once into
+  models/default_brain/ (or models/<tag>/) and the zip itself is moved to models/trash_backups/legacy_zips/.
 * Deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ and can be restored.
+* metadata.json: model_name, display_name, elo, total_steps, episodes, device (backend of the last save), skills
+  (enabled skill ids), kit_preset, stage, created_at, last_updated, shape_signature.
 
 `models/.active.json` remembers the active brain and the optional sparring opponent brain.
 """
@@ -20,12 +23,16 @@ import tempfile
 import time
 from pathlib import Path
 
+from rl.config import ROOT
+
 WEIGHTS, META, REWARDS = "weights.pt", "metadata.json", "rewards_snapshot.json"
 TRASH, BACKUP = "trash_backups", "backup_pre_refactor"
+LEGACY_ZIPS, UPDATE_BACKUPS = "legacy_zips", "update_backups"  # folders inside models/trash_backups/ (never listed as brains)
 ACTIVE_FILE, MIGRATED_FILE = ".active.json", ".migrated.json"
 DEFAULT_BRAIN = "default_brain"
 LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"
 RESERVED = {TRASH, BACKUP, "backups"}
+STARTER_DIR = ROOT / "rl" / "starter_brain"  # shipped warm-up brain (folder format), seeded once as models/default_brain/
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -128,7 +135,10 @@ class BrainStore:
             m = self.read_meta(name)
             out.append({"name": name, "elo": m.get("elo"), "total_steps": m.get("total_steps", 0),
                         "kit_preset": m.get("kit_preset"), "created_at": m.get("created_at"),
-                        "updated_at": m.get("updated_at"), "size": (self.path(name) / WEIGHTS).stat().st_size})
+                        "display_name": m.get("display_name") or name, "episodes": m.get("episodes", 0),
+                        "device": m.get("device"), "skills": m.get("skills"),
+                        "last_updated": m.get("last_updated") or m.get("updated_at"),
+                        "size": (self.path(name) / WEIGHTS).stat().st_size})
         return out
 
     # ---- active / opponent selection -------------------------------------------------------------
@@ -159,20 +169,25 @@ class BrainStore:
         return sel
 
     # ---- save / load -----------------------------------------------------------------------------
-    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None) -> Path:
+    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None) -> Path:
         """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain."""
         name = name or self.selection()["active"]
         folder = self.path(name)
         folder.mkdir(parents=True, exist_ok=True)
         old = read_json(folder / META, {}) or {}
+        now = now_iso()
         meta = {
             "model_name": name,
+            "display_name": old.get("display_name") or name,
             "elo": round(float(elo), 1) if elo is not None else old.get("elo"),
             "total_steps": int(model.num_timesteps),
+            "episodes": int(episodes) if episodes is not None else int(old.get("episodes", 0)),
+            "device": str(device) if device is not None else old.get("device"),
+            "skills": list(skills) if skills is not None else old.get("skills"),
             "kit_preset": kit or old.get("kit_preset"),
             "stage": stage or old.get("stage"),
-            "created_at": old.get("created_at") or now_iso(),
-            "updated_at": now_iso(),
+            "created_at": old.get("created_at") or now,
+            "last_updated": now,
             "shape_signature": signature_of(model),
         }
         self._write_weights(model, folder / WEIGHTS)
@@ -183,6 +198,65 @@ class BrainStore:
         if sel.get("new") and sel["active"] == name:  # the pending brain now exists
             write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": sel["opponent"]})
         return folder
+
+    def create_fresh(self, name, settings: dict, display_name=None, skills=None, rewards=None) -> Path:
+        """A genuinely new, untrained brain: randomly initialised weights, 0 steps. Never a copy of another brain."""
+        name = clean_name(name)
+        if self.exists(name) or (self.dir / name).exists():
+            raise ValueError(f"a brain called '{name}' already exists")
+        model = fresh_model(settings, seed=None)
+        folder = self.save(model, name, elo=(settings.get("elo") or {}).get("start", 1000), kit=(settings.get("kit") or {}).get("preset"),
+                           rewards=rewards, episodes=0, device="cpu", skills=skills)
+        if display_name:
+            meta = self.read_meta(name)
+            meta["display_name"] = str(display_name)[:80]
+            write_json_atomic(folder / META, meta)
+        return folder
+
+    # ---- rename / duplicate ------------------------------------------------------------------------
+    def rename(self, old, new) -> str:
+        """models/<old>/ -> models/<new>/, metadata.json and the active / sparring selection follow."""
+        src = self.path(old)
+        if not (src / WEIGHTS).is_file():
+            raise ValueError(f"brain '{old}' does not exist")
+        new = clean_name(new)
+        if new == old:
+            return new
+        dest = self.path(new)
+        if dest.exists():
+            raise ValueError(f"a brain called '{new}' already exists")
+        src.rename(dest)
+        meta = read_json(dest / META, {}) or {}
+        if meta.get("display_name") in (None, "", old):
+            meta["display_name"] = new
+        meta["model_name"] = new
+        meta["last_updated"] = now_iso()
+        write_json_atomic(dest / META, meta)
+        sel = read_json(self.dir / ACTIVE_FILE, {}) or {}
+        for key in ("active", "opponent"):
+            if sel.get(key) == old:
+                sel[key] = new
+        write_json_atomic(self.dir / ACTIVE_FILE, sel)
+        return new
+
+    def duplicate(self, src_name, dst_name=None) -> str:
+        """Copy models/<src>/ to models/<copy>/ (a new, independent brain with the same weights)."""
+        src = self.path(src_name)
+        if not (src / WEIGHTS).is_file():
+            raise ValueError(f"brain '{src_name}' does not exist")
+        base = clean_name(dst_name or f"{src_name}-copy")
+        target, n = base, 1
+        while (self.dir / target).exists():
+            if dst_name:
+                raise ValueError(f"a brain called '{target}' already exists")
+            n += 1
+            target = f"{base}{n}"
+        shutil.copytree(src, self.dir / target)
+        meta = read_json(self.dir / target / META, {}) or {}
+        now = now_iso()
+        meta.update({"model_name": target, "display_name": target, "created_at": now, "last_updated": now})
+        write_json_atomic(self.dir / target / META, meta)
+        return target
 
     def _write_weights(self, model, path: Path) -> None:
         import torch
@@ -259,10 +333,19 @@ class BrainStore:
         if not root.is_dir():
             return []
         return [{"id": p.name, "name": p.name.rsplit("_", 1)[0], "deleted_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(p.stat().st_mtime)) + "Z"}
-                for p in sorted(root.iterdir()) if p.is_dir()]
+                for p in sorted(root.iterdir()) if p.is_dir() and p.name not in (LEGACY_ZIPS, UPDATE_BACKUPS)]
+
+    def purge_trash(self, trash_id) -> None:
+        """Permanently remove ONE trashed brain (only ever called from an explicit 'delete forever' click / command)."""
+        if not re.match(r"^[A-Za-z0-9_.-]+$", str(trash_id or "")) or trash_id in (LEGACY_ZIPS, UPDATE_BACKUPS):
+            raise ValueError("not a valid trash id")
+        src = self.dir / TRASH / trash_id
+        if not src.is_dir():
+            raise ValueError(f"'{trash_id}' is not in {TRASH}/")
+        shutil.rmtree(src)
 
     def restore(self, trash_id) -> str:
-        if not re.match(r"^[A-Za-z0-9_.-]+$", str(trash_id or "")):
+        if not re.match(r"^[A-Za-z0-9_.-]+$", str(trash_id or "")) or trash_id in (LEGACY_ZIPS, UPDATE_BACKUPS):
             raise ValueError("not a valid trash id")
         src = self.dir / TRASH / trash_id
         if not src.is_dir():
@@ -276,80 +359,88 @@ class BrainStore:
         shutil.move(str(src), str(self.dir / target))
         return target
 
-    # ---- backup + legacy migration ---------------------------------------------------------------
-    def backup_pre_refactor(self, config_dir) -> list[str]:
-        """Copy the legacy zips + settings/rewards into models/backup_pre_refactor/ and verify SHA-256."""
-        import hashlib
+    # ---- legacy .zip migration + shipped starter ---------------------------------------------------
+    def _move_to_legacy(self, src: Path, subdir: str = "") -> Path:
+        """Move a legacy file / folder into models/trash_backups/legacy_zips/ (never overwrites, never deletes)."""
+        dest_dir = self.dir / TRASH / LEGACY_ZIPS / subdir if subdir else self.dir / TRASH / LEGACY_ZIPS
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest, n = dest_dir / src.name, 1
+        while dest.exists():
+            n += 1
+            dest = dest_dir / f"{src.stem}-{n}{src.suffix}"
+        shutil.move(str(src), str(dest))
+        return dest
 
-        sources = [self.dir / LEGACY_LATEST, self.dir / LEGACY_STARTER, Path(config_dir) / "settings.json", Path(config_dir) / "rewards.json"]
-        dest = self.dir / BACKUP
-        done = []
-        for src in sources:
-            if not src.is_file():
-                continue
-            dest.mkdir(parents=True, exist_ok=True)
-            target = dest / src.name
-            if target.exists():
-                continue  # keep the first (pre-refactor) copy untouched
-            shutil.copy2(src, target)
-            if hashlib.sha256(src.read_bytes()).hexdigest() != hashlib.sha256(target.read_bytes()).hexdigest():
-                target.unlink()
-                raise RuntimeError(f"backup of {src.name} failed the SHA-256 check")
-            done.append(src.name)
-        return done
+    def migrate_legacy(self, rewards=None, kit=None) -> list[str]:
+        """Convert old checkpoint_*.zip files into brain folders, then move each converted zip out of models/.
 
-    def migrate_legacy(self, config_dir=None, rewards=None, kit=None) -> list[str]:
-        """Convert old checkpoint_*.zip files into brain folders, once. The zips themselves are left in place."""
+        checkpoint_latest.zip -> models/default_brain/, checkpoint_starter.zip -> models/default_brain/ (or
+        models/starter_brain/ when a latest checkpoint exists too), checkpoint_<tag>.zip -> models/<tag>/. The zips end
+        up in models/trash_backups/legacy_zips/ so nothing is lost and no .zip stays in the active models list.
+        A zip that cannot be converted right now (e.g. PyTorch not installed yet) stays put and is retried later."""
         if not self.dir.is_dir():
             return []
-        done_before = set((read_json(self.dir / MIGRATED_FILE, {}) or {}).get("zips", []))
-        zips = [p for p in self.dir.glob("checkpoint_*.zip") if p.name not in done_before]
+        old_backup = self.dir / BACKUP  # pre-refactor safety copy from an earlier version: also leaves models/
+        if old_backup.is_dir():
+            self._move_to_legacy(old_backup, "")
+        zips = sorted(self.dir.glob("checkpoint_*.zip"), key=lambda p: p.name)
         if not zips:
             return []
-        if config_dir is not None:
-            self.backup_pre_refactor(config_dir)
         legacy = read_json(self.dir / "meta.json", {}) or {}
         has_latest = (self.dir / LEGACY_LATEST).is_file()
-        migrated, targets = [], {}
-        for z in sorted(zips, key=lambda p: p.name):
+        migrated = []
+        for z in zips:
             if z.name == LEGACY_LATEST:
-                targets[z] = DEFAULT_BRAIN
+                name = DEFAULT_BRAIN
             elif z.name == LEGACY_STARTER:
-                targets[z] = "starter_brain" if has_latest else DEFAULT_BRAIN
+                name = "starter_brain" if has_latest else DEFAULT_BRAIN
             else:
-                targets[z] = clean_name(z.stem.removeprefix("checkpoint_"))
-        for z, name in targets.items():
-            if (self.dir / name / WEIGHTS).is_file():
-                continue
+                name = clean_name(z.stem.removeprefix("checkpoint_"))
             try:
-                self._convert_zip(z, name, legacy if name == DEFAULT_BRAIN else {}, rewards, kit)
-                migrated.append(f"{z.name} -> models/{name}/")
-            except Exception as exc:  # a broken zip must not block startup
+                if not (self.dir / name / WEIGHTS).is_file():
+                    self._convert_zip(z, name, legacy if name == DEFAULT_BRAIN else {}, rewards, kit)
+                where = self._move_to_legacy(z)
+                migrated.append(f"{z.name} -> models/{name}/ (zip kept in models/{TRASH}/{LEGACY_ZIPS}/{where.name})")
+            except Exception as exc:  # a broken zip must not block startup; it stays where it is
                 print(f"[brains] could not migrate {z.name}: {exc}")
-        write_json_atomic(self.dir / MIGRATED_FILE, {"zips": sorted(done_before | {z.name for z in zips})})
+        done = read_json(self.dir / MIGRATED_FILE, {}) or {}
+        done["zips"] = sorted(set(done.get("zips", [])) | {z.name for z in zips if not z.exists()})
+        write_json_atomic(self.dir / MIGRATED_FILE, done)
         return migrated
 
     def _convert_zip(self, zpath: Path, name: str, legacy_meta: dict, rewards, kit) -> None:
         from stable_baselines3 import PPO
 
         model = PPO.load(str(zpath), device="cpu", print_system_info=False)
-        self.save(model, name, elo=legacy_meta.get("elo"), stage=legacy_meta.get("stage"), kit=kit, rewards=rewards)
+        self.save(model, name, elo=legacy_meta.get("elo"), stage=legacy_meta.get("stage"), kit=kit, rewards=rewards, device="cpu")
+
+    def seed_starter(self, starter=STARTER_DIR) -> bool:
+        """First start only: copy the shipped warm-up brain (rl/starter_brain/) to models/default_brain/.
+
+        Done once (recorded in models/.migrated.json) and only when models/ holds no brain at all, so deleting every
+        brain later never brings an old starter back, and a brain you create is always genuinely fresh."""
+        done = read_json(self.dir / MIGRATED_FILE, {}) or {}
+        if done.get("starter") or self.names() or not (Path(starter) / WEIGHTS).is_file():
+            return False
+        shutil.copytree(starter, self.dir / DEFAULT_BRAIN)
+        meta = read_json(self.dir / DEFAULT_BRAIN / META, {}) or {}
+        now = now_iso()
+        meta.update({"model_name": DEFAULT_BRAIN, "display_name": DEFAULT_BRAIN, "created_at": now, "last_updated": now})
+        write_json_atomic(self.dir / DEFAULT_BRAIN / META, meta)
+        done["starter"] = True
+        write_json_atomic(self.dir / MIGRATED_FILE, done)
+        return True
 
 
-def build_inference_model(store: BrainStore, name: str, device, fallback_arch=None):
-    """Rebuild a PPO model for `name` from its metadata (no .zip needed) and load its weights. CPU/GPU safe."""
+def _spaces_env(obs_shape, action_dims):
+    """A do-nothing gymnasium env that only provides the observation / action spaces PPO needs to build a policy."""
     import gymnasium as gym
     import numpy as np
     from gymnasium import spaces
-    from stable_baselines3 import PPO
 
-    sig = store.read_meta(name).get("shape_signature") or {}
-    if not sig.get("obs_shape") or not sig.get("action_dims"):
-        raise ValueError(f"brain '{name}' has no shape signature in {META}")
-
-    class _Spaces(gym.Env):  # only provides the observation / action spaces
-        observation_space = spaces.Box(-np.inf, np.inf, tuple(sig["obs_shape"]), np.float32)
-        action_space = spaces.MultiDiscrete(sig["action_dims"])
+    class _Spaces(gym.Env):
+        observation_space = spaces.Box(-np.inf, np.inf, tuple(obs_shape), np.float32)
+        action_space = spaces.MultiDiscrete(list(action_dims))
 
         def reset(self, *, seed=None, options=None):
             return np.zeros(self.observation_space.shape, np.float32), {}
@@ -357,15 +448,37 @@ def build_inference_model(store: BrainStore, name: str, device, fallback_arch=No
         def step(self, action):
             return np.zeros(self.observation_space.shape, np.float32), 0.0, False, False, {}
 
+    return _Spaces()
+
+
+def fresh_model(settings: dict, device="cpu", seed=None):
+    """A freshly initialised PPO with this project's layout (observation = obs_dim x frame_stack, MultiDiscrete actions)."""
+    from stable_baselines3 import PPO
+
+    env_cfg, t = settings["env"], settings["training"]
+    net = list(t["net_arch"])
+    env = _spaces_env((int(env_cfg["obs_dim"]) * int(env_cfg["frame_stack"]),), env_cfg["action_dims"])
+    return PPO("MlpPolicy", env, n_steps=8, batch_size=8, policy_kwargs=dict(net_arch=dict(pi=net, vf=net)),
+               device=device, seed=seed, verbose=0)
+
+
+def build_inference_model(store: BrainStore, name: str, device, fallback_arch=None):
+    """Rebuild a PPO model for `name` from its metadata (no .zip needed) and load its weights. CPU/GPU safe."""
+    from stable_baselines3 import PPO
+
+    sig = store.read_meta(name).get("shape_signature") or {}
+    if not sig.get("obs_shape") or not sig.get("action_dims"):
+        raise ValueError(f"brain '{name}' has no shape signature in {META}")
     arch = sig.get("net_arch") or {"pi": list(fallback_arch or [256, 256]), "vf": list(fallback_arch or [256, 256])}
-    model = PPO("MlpPolicy", _Spaces(), n_steps=8, batch_size=8, policy_kwargs=dict(net_arch=arch), device=device, verbose=0)
+    model = PPO("MlpPolicy", _spaces_env(sig["obs_shape"], sig["action_dims"]), n_steps=8, batch_size=8,
+                policy_kwargs=dict(net_arch=arch), device=device, verbose=0)
     store.load_into(model, name, optimizer=False)
     return model
 
 
 def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
-    """Open the store, migrate legacy zips once and self-heal the folder. Safe to call at every start."""
-    from rl.config import CONFIG_DIR, ROOT
+    """Open the store, migrate legacy zips once, seed the shipped starter and self-heal the folder. Safe at every start."""
+    from rl.config import CONFIG_DIR
 
     root = Path(root) if root else ROOT
     model_dir = (settings or {}).get("storage", {}).get("model_dir", "models")
@@ -374,27 +487,51 @@ def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
     rewards = read_json(CONFIG_DIR / "rewards.json", None) if root == ROOT else None
     kit = (settings or {}).get("kit", {}).get("preset")
     try:
-        for line in store.migrate_legacy(CONFIG_DIR if root == ROOT else None, rewards, kit):
+        for line in store.migrate_legacy(rewards, kit):
             print(f"[brains] migrated {line}")
+        if store.seed_starter():
+            print(f"[brains] created models/{DEFAULT_BRAIN}/ from the shipped starter brain")
     except Exception as exc:
         print(f"[brains] migration skipped: {exc}")
     return store
 
 
 def main(argv=None) -> None:
-    """`python -m rl.brains list|migrate|verify` (used by scripts/launcher.js)."""
+    """`python -m rl.brains list|migrate|verify|create|rename|duplicate|delete|restore|purge` (launcher, updater, dashboard)."""
     import argparse
 
-    from rl.config import load_settings
+    from rl.config import CONFIG_DIR, load_settings
 
     p = argparse.ArgumentParser(description="Brain folder tools")
-    p.add_argument("cmd", choices=["list", "migrate", "verify"])
+    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "rename", "duplicate", "delete", "restore", "purge"])
+    p.add_argument("args", nargs="*", help="create <name> | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id>")
     args = p.parse_args(argv)
-    store = ensure_brains(load_settings())
-    if args.cmd == "list":
-        for b in store.list():
-            print(f"{b['name']}\telo={b['elo']}\tsteps={b['total_steps']}")
-    elif args.cmd == "verify":  # used by the repository updater: every brain must still load
+    settings = load_settings()
+    store = ensure_brains(settings)
+    try:
+        if args.cmd == "list":
+            for b in store.list():
+                print(f"{b['name']}\telo={b['elo']}\tsteps={b['total_steps']}")
+        elif args.cmd == "create":
+            from rl.skills import SkillSet
+
+            name = args.args[0]
+            folder = store.create_fresh(name, settings, rewards=read_json(CONFIG_DIR / "rewards.json", None), skills=SkillSet().enabled)
+            print(f"created {folder.name}")
+        elif args.cmd == "rename":
+            print(f"renamed to {store.rename(args.args[0], args.args[1])}")
+        elif args.cmd == "duplicate":
+            print(f"duplicated to {store.duplicate(args.args[0], args.args[1] if len(args.args) > 1 else None)}")
+        elif args.cmd == "delete":
+            print(f"moved to {TRASH}/{store.soft_delete(args.args[0])}")
+        elif args.cmd == "restore":
+            print(f"restored as {store.restore(args.args[0])}")
+        elif args.cmd == "purge":
+            store.purge_trash(args.args[0])
+            print("removed from trash")
+    except (ValueError, IndexError) as exc:
+        raise SystemExit(f"error: {exc}")
+    if args.cmd == "verify":  # used by the repository updater: every brain must still load
         bad = 0
         for name in store.names():
             try:

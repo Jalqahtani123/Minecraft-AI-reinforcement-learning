@@ -1,5 +1,5 @@
 @echo off
-rem One-click updater: backs up your brains / config / custom skills, pulls the latest version, merges new
+rem One-click updater: backs up your brains / config / custom skills (into models/trash_backups/update_backups/), pulls the latest version, merges new
 rem config defaults and refreshes dependencies. Your own files are never overwritten.
 setlocal
 cd /d "%~dp0"

@@ -2,7 +2,8 @@
 
 // One-click repository updater (update-repository.bat / update-repository.sh).
 //   node scripts/updater.js [--dry-run] [--no-pull]
-// 1. backs up models/<brain>/ folders, config/*.json and skills/custom_*.py into backups/pre_update_<timestamp>/
+// 1. backs up models/<brain>/ folders, config/*.json and the whole skills/ folder (your custom skills) into
+//    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean)
 // 2. git pull --ff-only (your local files are never overwritten; a failed pull changes nothing)
 // 3. merges keys that are new in config/settings.default.json / rewards.default.json into your config/*.json
 // 4. npm install / pip install -r only when package.json, package-lock.json or rl/requirements.txt changed
@@ -20,6 +21,7 @@ const run = (cmd, args, extra = {}) => spawnSync(cmd, args, { cwd: ROOT, encodin
 const git = (...args) => run('git', args);
 
 const SKIP_DIRS = new Set(['trash_backups', 'backup_pre_refactor']);
+const BACKUP_ROOT = path.join(ROOT, 'models', 'trash_backups', 'update_backups');
 const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
 /** Files / folders worth protecting, relative to the repo root. */
@@ -33,8 +35,7 @@ function backupItems() {
     for (const f of ['.active.json', '.migrated.json']) if (fs.existsSync(path.join(models, f))) items.push(path.join('models', f));
   }
   if (fs.existsSync(CONFIG_DIR)) for (const f of fs.readdirSync(CONFIG_DIR)) if (f.endsWith('.json')) items.push(path.join('config', f));
-  const skills = path.join(ROOT, 'skills');
-  if (fs.existsSync(skills)) for (const f of fs.readdirSync(skills)) if (/^custom_.*\.py$/.test(f)) items.push(path.join('skills', f));
+  if (fs.existsSync(path.join(ROOT, 'skills'))) items.push('skills'); // shipped skills + any folder you added
   return items;
 }
 
@@ -45,7 +46,7 @@ const sizeOf = (p) => {
 
 function backup() {
   const items = backupItems();
-  const dest = path.join(ROOT, 'backups', `pre_update_${stamp()}`);
+  const dest = path.join(BACKUP_ROOT, `pre_update_${stamp()}`);
   say(`backing up ${items.length} item(s) to ${path.relative(ROOT, dest)}/`);
   if (opts.dryRun) return { dest, items };
   fs.mkdirSync(dest, { recursive: true });

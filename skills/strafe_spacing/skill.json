@@ -1,0 +1,30 @@
+{
+  "id": "strafe_spacing",
+  "name": "Strafe & Spacing",
+  "description": "A/D strafing near the enemy, holding the ideal 2.5-3 block distance and keeping the crosshair on the opponent.",
+  "category": "movement",
+  "enabled_by_default": true,
+  "version": "1.0.0",
+  "rewards": [
+    "strafe_switch_bonus",
+    "optimal_spacing_per_tick",
+    "facing_away_per_tick"
+  ],
+  "items": [],
+  "observation_hooks": [],
+  "action_hooks": [],
+  "reward_hooks": [
+    {
+      "name": "strafe_switch_bonus",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    },
+    {
+      "name": "optimal_spacing_per_tick",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    },
+    {
+      "name": "facing_away_per_tick",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 'use strict';
 
-const MAX_ARENAS = 200;
+const MAX_ARENAS = 60;
 const MAX_TEAM = 10;
 
 /** Any whole number of parallel arenas from 1 upward (1, 4, 10, 20, 40, ...). */

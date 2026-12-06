@@ -27,6 +27,16 @@ function Invoke-Quiet([string]$CommandLine) {
     return @{ Code = $LASTEXITCODE; Text = $text }
 }
 
+# Runs an executable directly (paths with spaces are fine); returns @{ Code; Text } and never throws.
+function Invoke-Direct([string]$Exe, [string[]]$Arguments) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $text = ""; $code = 1
+    try { $text = (& $Exe @Arguments 2>&1 | Out-String).Trim(); $code = $LASTEXITCODE } catch { }
+    $ErrorActionPreference = $old
+    return @{ Code = $code; Text = $text }
+}
+
 function Update-SessionPath {
     $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 }
@@ -44,7 +54,8 @@ function Get-JavaMajor {
 }
 
 # Finds a REAL Python 3.10+. The Microsoft Store "python.exe" stub in ...\WindowsApps is ignored (it exits with 9009
-# or opens the Store). Tries the "py -3" launcher first, then a genuine "python". Returns @{ Exe; Args } or $null.
+# or opens the Store). Tries the "py -3" launcher, "python3" / "python" on PATH, then the python.org default install
+# folders. Returns @{ Exe; Args } or $null.
 function Find-Python {
     $candidates = @()
     if (Get-Command py -ErrorAction SilentlyContinue) { $candidates += , @{ Exe = "py"; Args = @("-3"); Line = "py -3 --version" } }
@@ -52,8 +63,19 @@ function Find-Python {
     if ($python -and ($python.Source -notmatch '\\WindowsApps\\' -or $python.Source -match 'PythonSoftwareFoundation')) {
         $candidates += , @{ Exe = "python"; Args = @(); Line = "python --version" }
     }
+    $python3 = Get-Command python3 -ErrorAction SilentlyContinue
+    if ($python3 -and ($python3.Source -notmatch '\\WindowsApps\\' -or $python3.Source -match 'PythonSoftwareFoundation')) {
+        $candidates += , @{ Exe = "python3"; Args = @(); Line = "python3 --version" }
+    }
+    foreach ($root in @("$env:LOCALAPPDATA\Programs\Python", $env:ProgramFiles, "C:\")) {
+        if (-not $root -or -not (Test-Path $root)) { continue }
+        foreach ($dir in (Get-ChildItem $root -Directory -Filter "Python3*" -ErrorAction SilentlyContinue)) {
+            $exe = Join-Path $dir.FullName "python.exe"
+            if (Test-Path $exe) { $candidates += , @{ Exe = $exe; Args = @(); Direct = $true } }
+        }
+    }
     foreach ($c in $candidates) {
-        $r = Invoke-Quiet $c.Line
+        if ($c.Direct) { $r = Invoke-Direct $c.Exe @("--version") } else { $r = Invoke-Quiet $c.Line }
         if ($r.Code -eq 9009 -or $r.Code -ne 0) { continue }
         if ($r.Text -match 'Python (\d+)\.(\d+)' -and (([int]$Matches[1] -gt 3) -or ([int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 10))) { return $c }
     }

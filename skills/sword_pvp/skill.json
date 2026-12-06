@@ -1,0 +1,42 @@
+{
+  "id": "sword_pvp",
+  "name": "Sword PvP",
+  "description": "Sprint-crits, W-tap combos, hit-selecting and 1.9+ cooldown discipline (no spam-clicking).",
+  "category": "combat",
+  "enabled_by_default": true,
+  "version": "1.0.0",
+  "rewards": [
+    "sprint_crit_bonus",
+    "w_tap_combo_bonus",
+    "hit_select_bonus",
+    "early_swing_penalty"
+  ],
+  "items": [
+    "sword"
+  ],
+  "observation_hooks": [],
+  "action_hooks": [
+    {
+      "name": "item:sword",
+      "description": "The 'sword' item action is available only while this skill is on."
+    }
+  ],
+  "reward_hooks": [
+    {
+      "name": "sprint_crit_bonus",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    },
+    {
+      "name": "w_tap_combo_bonus",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    },
+    {
+      "name": "hit_select_bonus",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    },
+    {
+      "name": "early_swing_penalty",
+      "description": "Paid only while this skill is on (see config/rewards.json)."
+    }
+  ]
+}

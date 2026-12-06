@@ -28,10 +28,10 @@ const SPEC = {
   death_loss: [-10.0, -50, 0, 0.5, 'DEATH', 'Outcome'],
   damage_taken: [-0.8, -5, 0, 0.05, 'HURT', 'Outcome'],
   ring_out_penalty: [-5.0, -30, 0, 0.5, 'RING OUT', 'Outcome'],
-  missed_swing: [-0.1, -2, 0, 0.01, 'MISS', 'Shaping'],
-  early_swing_penalty: [-0.3, -2, 0, 0.01, 'EARLY SWING', 'Melee'],
-  optimal_spacing_per_tick: [0.02, 0, 0.2, 0.005, null, 'Shaping'],
-  facing_away_per_tick: [-0.02, -0.2, 0, 0.005, null, 'Shaping'],
+  missed_swing: [-0.25, -2, 0, 0.01, 'MISS', 'Shaping'],
+  early_swing_penalty: [-0.25, -2, 0, 0.01, 'EARLY SWING', 'Melee'],
+  optimal_spacing_per_tick: [0.003, 0, 0.2, 0.001, null, 'Shaping'],
+  facing_away_per_tick: [-0.05, -0.2, 0, 0.005, null, 'Shaping'],
   spacing_min: [2.5, 0, 6, 0.1, null, 'Shaping'],
   spacing_max: [3.0, 0, 6, 0.1, null, 'Shaping'],
   facing_away_angle_deg: [45, 0, 180, 1, null, 'Shaping'],
@@ -126,14 +126,14 @@ const EVENT_REWARD = {
   early_swing: 'early_swing_penalty',
 };
 
-/** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. */
-function rewardFlashes(ev, r) {
+/** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. `blocked` = reward keys switched off by skills. */
+function rewardFlashes(ev, r, blocked) {
   const rw = { ...DEFAULT_REWARDS, ...(r || {}) };
   const out = [];
   if (!ev) return out;
   for (const [event, key] of Object.entries(EVENT_REWARD)) {
     const label = REWARD_META[key].flash;
-    if (ev[event] && label) out.push({ label, delta: rw[key] });
+    if (ev[event] && label && !(blocked && blocked.has(key))) out.push({ label, delta: rw[key] });
   }
   if (ev.damage_taken > 0) out.push({ label: 'HURT', delta: rw.damage_taken });
   return out;

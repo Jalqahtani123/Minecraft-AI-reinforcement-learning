@@ -1,0 +1,16 @@
+{
+  "id": "_template",
+  "name": "My Custom Skill",
+  "description": "Copy this folder to skills/<your_id>/ and edit. Folders starting with _ are ignored.",
+  "category": "utility",
+  "enabled_by_default": false,
+  "version": "1.0.0",
+  "rewards": [],
+  "items": [],
+  "observation_hooks": [],
+  "action_hooks": [],
+  "reward_hooks": [],
+  "hooks": {
+    "python": "hooks.py"
+  }
+}

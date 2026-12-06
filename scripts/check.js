@@ -23,7 +23,19 @@ const run = (cmd, args, label) => {
 for (const f of ['bot', 'viewer', 'scripts'].flatMap((d) => walk(d, '.js'))) run(process.execPath, ['--check', f], f);
 const py = process.platform === 'win32' ? 'python' : 'python3';
 for (const f of walk('rl', '.py')) run(py, ['-B', '-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8").read(),sys.argv[1],"exec")', f], f);
-if (process.platform !== 'win32') for (const f of ['start.sh', 'update-repository.sh', 'setup.sh', 'scripts/setup.sh']) run('bash', ['-n', f], f);
-for (const f of ['config/settings.default.json', 'config/rewards.default.json', 'package.json']) run(process.execPath, ['-e', `JSON.parse(require('fs').readFileSync(${JSON.stringify(f)},'utf8'))`], f);
+if (process.platform !== 'win32') for (const f of ['start.sh', 'update-repository.sh', 'scripts/setup.sh']) run('bash', ['-n', f], f);
+const skillManifests = fs.existsSync(path.join(ROOT, 'skills')) ? walk('skills', '.json') : [];
+for (const f of ['config/settings.default.json', 'config/rewards.default.json', 'package.json', ...skillManifests]) run(process.execPath, ['-e', `JSON.parse(require('fs').readFileSync(${JSON.stringify(f)},'utf8'))`], f);
+// Unit tests: Node (node:test) and Python (unittest; the PyTorch tests skip themselves when torch is missing).
+const unit = (cmd, args, label) => {
+  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0) {
+    failed++;
+    console.error(`FAIL ${label}\n${r.stdout || ''}${r.stderr || r.error}`);
+  } else console.log(`  ok   ${label}`);
+};
+const nodeTests = fs.readdirSync(path.join(ROOT, 'scripts', 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('scripts', 'tests', f));
+unit(process.execPath, ['--test', ...nodeTests], 'node --test scripts/tests');
+unit(py, ['-B', '-m', 'unittest', 'discover', '-s', 'rl/tests', '-t', '.'], 'python -m unittest rl/tests');
 if (failed) process.exit(1);
 console.log('All checks passed');

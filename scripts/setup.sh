@@ -14,7 +14,7 @@ java_ok() {
   [ "${major:-0}" -ge 21 ] 2>/dev/null
 }
 PYBIN=""
-for cand in python3 python; do
+for cand in python3 python python3.14 python3.13 python3.12 python3.11 python3.10; do
   if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
     PYBIN=$cand; break
   fi
