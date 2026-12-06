@@ -107,6 +107,14 @@ def _rms_of(model):
     return {"mean": rms.mean.tolist(), "var": rms.var.tolist(), "count": float(rms.count)}
 
 
+def _require_finite(model) -> None:
+    import torch
+
+    for key, tensor in model.policy.state_dict().items():
+        if tensor.is_floating_point() and not bool(torch.isfinite(tensor).all()):
+            raise ValueError(f"refusing to save: weights '{key}' contain NaN / inf (the previous save was kept)")
+
+
 class BrainStore:
     def __init__(self, directory):
         self.dir = Path(directory)
@@ -176,6 +184,7 @@ class BrainStore:
         """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain."""
         name = name or self.selection()["active"]
         folder = self.path(name)
+        _require_finite(model)  # never overwrite good saved weights with NaN / inf ones
         folder.mkdir(parents=True, exist_ok=True)
         old = read_json(folder / META, {}) or {}
         now = now_iso()

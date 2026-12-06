@@ -101,6 +101,26 @@ class Session:
                                episodes=self.episodes_base + self.stats.episodes, device=self.device,
                                skills=self.venv.rewards.skills.enabled, skill_modes=self.venv.rewards.skills.modes)
 
+    def final_save(self, reason: str = "quit") -> str:
+        """Flush everything for the active brain (weights, metadata, rewards snapshot, frozen-skill snapshots) and
+        return the one-line report printed when training stops. Never raises: a failed save is reported, not hidden."""
+        try:
+            self.sync_frozen()  # a frozen skill gets its live snapshot even if no rollout finished since it was frozen
+        except Exception as exc:
+            print(f"\n[save] frozen-skill snapshot problem: {exc}")
+        try:
+            folder = self.save()
+        except Exception as exc:
+            return f"NOT saved ({reason}): {exc}. The previous save in models/{self.loaded_name}/ is untouched."
+        snaps = ", ".join(sorted(self.ckpts.snapshots(self.loaded_name))) or "none"
+        short = (f"Saved models/{folder.name}/ on {reason}: {int(self.model.num_timesteps):,} steps, "
+                 f"Elo {round(float(self.stats.elo))}, frozen skills: {snaps}")
+        try:  # also shown in the dashboard banner while it is still connected
+            self.bridge.notify({"type": "notice", "level": "info", "text": short})
+        except Exception:
+            pass
+        return f"{short}. Files: weights.pt, metadata.json, rewards_snapshot.json. {self.storage_line()}"
+
     def storage_line(self) -> str:
         names = ", ".join(self.ckpts.names()) or "none"
         return f"models/: {names} (no size or folder limit; active: {self.ckpts.selection()['active']})"
@@ -543,8 +563,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
             bridge.request({"type": "release_all_inputs"}, timeout=10)
         except Exception:
             pass
-        path = sess.save()
-        print(f"Saved {path.name}. {sess.storage_line()}")
+        print(sess.final_save(reason))
     if reason == "quit":
         return {"mode": "quit"}
     return sess.next_request or {"mode": "idle"}

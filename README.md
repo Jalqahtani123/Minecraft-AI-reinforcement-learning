@@ -47,15 +47,14 @@ The launcher and every setup script check **all three upfront**, before creating
 
 1. Download the project (or `git clone` it), then double-click **`START.bat`** (Windows) or run **`./start.sh`** (Linux / macOS). The first run sets everything up (a few minutes): a `.venv` with the right PyTorch for your GPU, the Node packages and a local PaperMC 1.21.11 server in `local_server/`.
 2. The menu:
-   1. **Start Training** - starts the local server, the bot bridge, the multi-arena environment (1 - 60 arenas) and the PPO trainer, and opens the dashboard at **http://localhost:3001**. Pick a brain (or `N` for a brand-new, untrained one) and an optional sparring brain.
+   1. **Start Training** - starts the local server, the bot bridge, the multi-arena environment (1 - 60 arenas) and the PPO trainer, and opens the dashboard at **http://localhost:3001**. It trains the brain you last selected (Enter to keep it, or type `N` for a brand-new, untrained one). Sparring opponents, arena count, skills and rewards are changed live on the dashboard.
    2. **Live Server / Screen Control Mode** - choose a brain from `models/<name>/`, then either **join a target Minecraft server** with the bot (`host:port`, optional Microsoft login) or **screen control**, where the brain plays in your own Minecraft window (5 s countdown, **F8** stops it instantly, Ctrl+C also stops it).
    3. **Setup / Repair Environment** - re-runs the prerequisite check, `.venv`, the PyTorch build for your hardware, the Python packages and the Node packages.
    4. **Update Repository** - the same as `update-repository.bat` / `.sh` (below).
-   5. **Fight Against a Brain** - a 1v1 duel against a brain on the local server (`127.0.0.1:25565`).
-   6. **Dashboard only** - opens the viewer; brains and modes are chosen live in the browser.
+   Brain management, sparring opponents, 1v1 duels (**Fight Bot**), arena count, skill modes and rewards are **not** menu entries: they live on the dashboard at http://localhost:3001 (one frontend, `viewer/`, served by `bot/viewer.js`). Press `q` at the menu to leave without starting or changing anything.
 
-   For scripts: `node scripts/launcher.js --choice 1 --brain my_bot --arenas 40`, `--choice 2 --server host:25565 [--microsoft]`, `--choice 2 --screen --player MyName --server 127.0.0.1:25565`, `--choice 3`, `--choice 4`; add `--dry-run` to only print what would run.
-3. Keep the window open. **Ctrl+C** (SIGINT) or SIGTERM saves the active brain and stops the trainer, the bot bridge and the Minecraft server, so no process or port is left behind.
+   For scripts: `node scripts/launcher.js --choice 1 --brain my_bot --arenas 40`, `--choice 2 --server host:25565 [--microsoft]`, `--choice 2 --screen --player MyName --server 127.0.0.1:25565`, `--choice 3`, `--choice 4` (`--choice 5` = duel, `--choice 6` = dashboard only); add `--dry-run` to only print what would run.
+3. Keep the window open. **Ctrl+C** (SIGINT) or SIGTERM saves the active brain (`weights.pt`, `metadata.json`, `rewards_snapshot.json` and its `frozen_skills/` snapshots, then prints `Saved models/<name>/ ... N steps, Elo E` and shows it in the dashboard banner) and stops the trainer, the bot bridge and the Minecraft server, so no process or port is left behind.
 
 A small warm-up brain ships in `rl/starter_brain/` (folder format, about 0.9 MB). On the very first start it is copied to `models/default_brain/` (once: deleting every brain later never brings it back, and **Create New Brain** always starts from scratch). Old `checkpoint_*.zip` files from earlier versions are converted into brain folders automatically and the original `.zip` is moved to `models/trash_backups/legacy_zips/`. The starter is only a 2,500-step warm-up and does not land hits yet; real skill comes from training.
 
@@ -291,3 +290,5 @@ The observation has 43 values per tick (4 ticks stacked). If you change its layo
 **Use at your own risk.** This software is for educational purposes, offline research, local arena training and authorized testing on private servers. **Follow the rules and Terms of Service of every external server you connect to.** **Users are solely responsible for their own actions**, and the authors accept no liability for any account bans, server suspensions, IP blocks or other consequences of using it.
 
 Third-party parts keep their own licenses: Three.js (MIT, `viewer/vendor/three.LICENSE`) and the packages in `package.json` and `rl/requirements.txt`. PaperMC is downloaded on your PC by the setup script and is not part of this repository.
+
+**Saving is atomic and safe.** Weights are written to a temporary file and renamed, so a crash mid-save keeps the previous save; weights containing NaN / inf are refused rather than overwriting a good brain. Declining setup, pressing `q` or an unknown answer starts nothing and writes nothing. Fight / Screen / Live-server modes never write to `models/`.

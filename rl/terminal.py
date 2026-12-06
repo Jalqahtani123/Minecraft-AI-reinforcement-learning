@@ -77,11 +77,14 @@ class Terminal:
         self._read_stdin = read_stdin and sys.stdin is not None and sys.stdin.isatty()
         self._install = install_sigint
         self._prev_handler = None
+        self._prev_term = None
         self.saves = saves  # False in play mode: nothing is ever written
 
     def start(self) -> "Terminal":
         if self._install and threading.current_thread() is threading.main_thread():
             self._prev_handler = signal.signal(signal.SIGINT, self._on_sigint)
+            if hasattr(signal, "SIGTERM"):  # `kill`, closing the terminal and the launcher's shutdown save exactly like Ctrl+C
+                self._prev_term = signal.signal(signal.SIGTERM, self._on_sigterm)
         if self._read_stdin:
             threading.Thread(target=self._reader, name="terminal-stdin", daemon=True).start()
         return self
@@ -93,6 +96,12 @@ class Terminal:
             except (ValueError, TypeError):
                 pass
             self._prev_handler = None
+        if self._prev_term is not None:
+            try:
+                signal.signal(signal.SIGTERM, self._prev_term)
+            except (ValueError, TypeError):
+                pass
+            self._prev_term = None
 
     def _print(self, text: str) -> None:
         try:
@@ -100,6 +109,12 @@ class Terminal:
             self.out.flush()
         except Exception:
             pass
+
+    def _on_sigterm(self, signum=None, frame=None) -> None:
+        if not self.stop_requested.is_set():
+            self._print("[stop signal] finishing this step, then saving the active brain and exiting...")
+            self.stop_requested.set()
+            self.queue.put(("quit", None, "signal"))
 
     def _on_sigint(self, signum=None, frame=None) -> None:
         self.interrupts += 1

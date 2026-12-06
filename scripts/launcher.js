@@ -10,7 +10,8 @@
 //   add --dry-run to print the command instead of running it
 //
 //   1 Start Training   2 Live Server / Screen Control   3 Setup / Repair Environment   4 Update Repository
-//   5 Fight Against a Brain (1v1 duel)   6 Dashboard only (switch brains and modes live)
+//   Brains, sparring opponents, arena count, skills, duels and rewards are all managed live on the dashboard
+//   (http://localhost:3001), so the menu stays at these four. Hidden aliases for scripts: --choice 5 (duel), 6 (dashboard only).
 //
 // Runs the upfront prerequisite check (Java 21+, Python 3.10+, Node.js 18+) first, guides through setup on a first run,
 // migrates legacy .zip checkpoints into brain folders and hands over to scripts/supervisor.js (Paper server + bot server
@@ -33,9 +34,9 @@ const CHOICES = {
   2: 'Live Server / Screen Control Mode',
   3: 'Setup / Repair Environment',
   4: 'Update Repository (keeps your brains, config and custom skills)',
-  5: 'Fight Against a Brain (1v1 duel on the local server)',
-  6: 'Dashboard only (switch brains and modes live)',
 };
+const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', 6: 'Dashboard only (switch brains and modes live)' };
+const LABEL = { ...CHOICES, ...HIDDEN };
 const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
 
 function parseArgs(argv) {
@@ -185,6 +186,27 @@ function buildPlan(choice, opts, settings) {
   return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };
 }
 
+/** Opens the dashboard in the default browser once it answers (best effort, gives up after ~2 minutes). */
+function openWhenReady(port, tries = 120) {
+  const http = require('http');
+  const url = `http://localhost:${port}`;
+  const attempt = (n) => {
+    const req = http.get(`${url}/api/ping`, { timeout: 2000 }, (res) => {
+      res.resume();
+      const [cmd, args] = isWin ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+      try {
+        spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).on('error', () => {}).unref();
+      } catch (_) {
+        /* no browser opener: the URL is printed above */
+      }
+    });
+    const retry = () => n > 1 && setTimeout(() => attempt(n - 1), 1000).unref();
+    req.on('error', retry);
+    req.on('timeout', () => req.destroy());
+  };
+  attempt(tries);
+}
+
 function supervisorCommand(request) {
   return [
     process.execPath,
@@ -197,8 +219,8 @@ async function chooseBrain(choice, opts, models, ask, interactive) {
   let pick = { name: opts.brain || models.selection().active };
   if (opts.newBrain) pick = { create: opts.newBrain };
   else if (interactive) {
-    const label = choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain to play' : 'Brain to fight';
-    pick = await pickBrain(models, ask, label, { allowNew: choice === 1 });
+    // Brains are created / renamed / switched on the dashboard; here only the remembered one is offered (Enter = keep it).
+    pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain to play' : 'Brain to fight', { allowNew: choice === 1 });
   }
   if (pick.create) {
     if (!NAME_RE.test(pick.create)) throw new Error(`"${pick.create}" is not a valid brain name (letters, digits, _ - .)`);
@@ -222,11 +244,17 @@ async function main() {
     console.log('\n  MC-PvP-RL-Bot (Vexbot)\n  ----------------------');
     for (const [k, v] of Object.entries(CHOICES)) console.log(`  ${k}) ${v}`);
     for (;;) {
-      choice = Number(await ask('\nWhat do you want to do? (1-6): ', '1'));
+      const answer = await ask('\nWhat do you want to do? (1-4, Enter = 1, q = quit): ', '1');
+      if (/^q/i.test(answer)) {
+        close();
+        console.log('Nothing started and nothing changed.');
+        process.exit(0);
+      }
+      choice = Number(answer);
       if (CHOICES[choice]) break;
-      console.log('  please type a number from 1 to 6');
+      console.log('  please type a number from 1 to 4');
     }
-  } else if (!CHOICES[choice]) choice = 6;
+  } else if (!LABEL[choice]) choice = 6;
 
   if (choice === 4) {
     close();
@@ -239,8 +267,8 @@ async function main() {
     if (choice !== 3) console.log('\nFirst run detected: the environment (.venv / node_modules) is not set up yet.');
     if (interactive && choice !== 3 && !/^(y|)$/i.test(await ask('Run Setup now? It takes several minutes and needs internet. (Y/n): ', 'y'))) {
       close();
-      console.log('Setup skipped. Choose "3) Setup / Repair Environment" whenever you are ready.');
-      process.exit(1);
+      console.log('Setup skipped - nothing was started or changed. Choose "3) Setup / Repair Environment" whenever you are ready.');
+      process.exit(0);
     }
     close();
     if (opts.dryRun) {
@@ -265,14 +293,9 @@ async function main() {
     if (opts.screen) opts.player = await ask('Your Minecraft player name: ', '');
     else opts.microsoft = /^y/i.test(await ask('Sign in with a Microsoft account? (y/N): ', 'n'));
   }
-  if (choice === 1 && interactive) {
-    const a = await ask(`Parallel arenas, 1-${MAX_ARENAS} (Enter = ${settings.parallel_arenas}): `, '');
-    if (a) opts.arenas = a;
-  }
   if (choice === 1 || choice === 2 || choice === 5) await chooseBrain(choice, opts, models, ask, interactive);
   if (choice === 1) {
-    let opp = { name: opts.opponent || null };
-    if (interactive && models.names().filter((n) => n !== models.selection().active).length) opp = await pickBrain(models, ask, 'Sparring opponent brain, optional', { allowNone: true });
+    const opp = { name: opts.opponent || null };
     if (opp.name && !models.has(opp.name)) throw new Error(`opponent brain "${opp.name}" not found in models/`);
     models.select({ opponent: opp.name || null });
   } else if (choice !== 6) models.select({ opponent: null });
@@ -281,7 +304,7 @@ async function main() {
   const plan = buildPlan(choice, opts, settings);
   const sel = models.selection();
   const skills = new SkillStore({ models }).enabledIds();
-  console.log(`\n${CHOICES[choice]}${choice === 6 ? '' : ` - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}`}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first).\n`);
+  console.log(`\n${LABEL[choice]}${choice === 6 ? '' : ` - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}`}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first).\n`);
 
   const [cmd, args] = supervisorCommand(plan.request);
   if (opts.dryRun) {
@@ -290,6 +313,7 @@ async function main() {
   }
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
   const child = spawn(cmd, args, { cwd: ROOT, stdio: 'inherit' });
+  if (!process.env.VEXBOT_NO_BROWSER) openWhenReady(settings.viewer.port);
   process.on('SIGINT', () => {}); // Ctrl+C reaches the supervisor too; it does the staged clean shutdown of Python, the bot server and Paper
   for (const sig of ['SIGTERM', 'SIGHUP']) process.on(sig, () => child.exitCode === null && child.kill('SIGTERM')); // closing the terminal / `kill` also tears everything down
   child.on('error', (e) => {
@@ -306,4 +330,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, buildPlan, parseServer, parseArenas, supervisorCommand, CHOICES };
+module.exports = { openWhenReady, parseArgs, buildPlan, parseServer, parseArenas, supervisorCommand, CHOICES };

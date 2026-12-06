@@ -78,3 +78,27 @@ test('launcher plans: training with up to 60 arenas, join a server, screen contr
   assert.strictEqual(parseArenas(undefined), undefined);
   assert.throws(() => parseArgs(['--nope']), /unknown flag/);
 });
+
+test('START.bat: runs from its own folder, checks Node first, quotes paths, pauses on failure and calls only files that exist', () => {
+  const bat = fs.readFileSync(path.join(__dirname, '..', '..', 'START.bat'), 'utf8');
+  assert.match(bat, /cd \/d "%~dp0"/);
+  assert.match(bat, /where node/);
+  assert.match(bat, /node "%~dp0scripts\\launcher\.js" %\*/);
+  assert.match(bat, /pause/);
+  assert.ok(bat.includes('\r\n'), 'CRLF line endings');
+  for (const m of bat.matchAll(/%~dp0([\w\\.]+)/g)) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', m[1].replace(/\\/g, '/'))), `START.bat references missing ${m[1]}`);
+  for (const gone of ['bootstrap.bat', 'open_when_ready.bat', 'start.bat']) assert.ok(!fs.existsSync(path.join(__dirname, '..', gone)), `${gone} was folded into the launcher`);
+});
+
+test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, unknown choice falls back to dashboard-only', () => {
+  const { spawnSync } = require('child_process');
+  const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, '..', 'launcher.js'), '--skip-check', '--dry-run', ...a], { encoding: 'utf8', env: { ...process.env, VEXBOT_NO_BROWSER: '1' } });
+  const train = run('--choice', '1', '--arenas', '60');
+  assert.strictEqual(train.status, 0, train.stderr);
+  assert.match(train.stdout, /rl\.hub/);
+  assert.match(train.stdout, /"arenas":60/);
+  assert.match(train.stdout, /Ctrl\+C \(the active brain is saved first\)/);
+  assert.notStrictEqual(run('--choice', '1', '--arenas', '61').status, 0);
+  assert.match(run('--choice', '2', '--server', 'play.example.net:25565').stdout, /"mode":"play"/);
+  assert.match(run('--choice', '99').stdout, /Dashboard only/);
+});

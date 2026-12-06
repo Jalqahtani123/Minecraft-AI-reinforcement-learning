@@ -1,6 +1,24 @@
 @echo off
-rem MC-PvP-RL-Bot in one double-click: installs anything missing (first run only), then asks which brain and mode
-rem to use (Train / Fight / Dashboard / Deploy), starts the local server, bot server and AI brain, and opens
-rem the dashboard http://localhost:3001 in your browser.
-call "%~dp0scripts\start.bat" %*
-if errorlevel 1 pause
+rem Vexbot launcher: double-click this file (or run it from a terminal).
+rem It checks Java / Python / Node first, sets everything up on the first run, shows the menu, starts the local
+rem server + bot server + AI brain and opens the dashboard at http://localhost:3001. Ctrl+C stops everything
+rem and saves the active brain first.
+setlocal
+cd /d "%~dp0"
+title Vexbot
+
+where node >nul 2>nul
+if errorlevel 1 (
+    rem Node.js is the launcher's own runtime: the setup helper lists everything that is missing (Java, Python, Node).
+    call "%~dp0scripts\setup.bat"
+    exit /b 1
+)
+
+node "%~dp0scripts\launcher.js" %*
+set CODE=%ERRORLEVEL%
+if not "%CODE%"=="0" (
+    echo.
+    echo Vexbot stopped with exit code %CODE%. Read the message above, fix it and start START.bat again.
+    pause
+)
+endlocal & exit /b %CODE%
