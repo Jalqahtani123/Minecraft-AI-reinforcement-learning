@@ -150,7 +150,21 @@ A brain trained with a different observation layout is rejected with a message. 
 
 Every folder in `skills/` with a valid `skill.json` is a toggleable skill. Skills are discovered at startup (and when the folder changes), with no hard-coded list. Shipped: `sword_pvp`, `strafe_spacing`, `jump_reset`, `shield_break`, `windburst` (wind charges), `ender_pearl`, `cobweb_trap`, `ranged_bow`, `smart_healing`, `team_tactics`.
 
-A skill **claims** reward keys (`config/rewards.json`) and item actions. While it is off, the rewards it claims are not paid and its items become "keep the current item", so you can train or deploy a brain with only the skills you want. Rewards and items that no skill claims (winning, dying, `hit_landed`, `damage_taken`, ...) stay on. Switch skills in **Brains & Skills → Skills**; the choice is stored per brain in `models/<name>/metadata.json` (`skills`) and as the session value in `config/settings.json` (`"skills": {"enabled": [...], "disabled": [...]}`). A skill in neither list uses its `enabled_by_default`.
+A skill **claims** reward keys (`config/rewards.json`) and item actions. While it is off (or frozen, for rewards), the rewards it claims are not paid and its items become "keep the current item", so you can train or deploy a brain with only the skills you want. Rewards and items that no skill claims (winning, dying, `hit_landed`, `damage_taken`, ...) stay on. Switch skills in **Brains & Skills → Skills**; the choice is stored per brain in `models/<name>/metadata.json` (`skills`, `skill_modes`) and as the session value in `config/settings.json` (`"skills": {"enabled": [...], "disabled": [...]}`). A skill in neither list uses its `enabled_by_default`.
+
+#### Freeze (Keep & Use): protection against catastrophic forgetting
+
+Each skill has three modes, chosen per skill in **Brains & Skills → Skills** (Simple and Advanced) and saved in `models/<name>/metadata.json` (`skill_modes`) and `config/settings.json` (`skills.modes`):
+
+| Mode (dashboard label) | `mode` | What happens |
+|---|---|---|
+| **Train (Editable)** | `active` | The bot uses the skill and its rewards are paid, so the policy keeps changing. Use this to teach a skill, or to retrain it on new reward rules (for example from a positive to a negative reward). |
+| **Freeze (Keep & Use)** | `frozen` | The bot keeps using the skill, but its rewards are no longer paid and the learned behaviour is protected from being overwritten. |
+| **Off** | `off` | No rewards, no item actions. Its saved snapshot stays on disk. |
+
+The network is one shared MLP, so a skill cannot be isolated by freezing "its" weights. When you freeze a skill, the policy is saved to `models/<name>/frozen_skills/<skill_id>/` (`policy.pt` + `skill_snapshot.json`). From then on, every PPO update is followed by a few **behavioural-cloning (KL) steps** that pull the current policy back toward that snapshot on the states of the latest rollout, restricted to the action heads the skill owns (`"heads": [..]` in `skill.json`; empty = all heads). Training other skills can still move the policy, but not away from what the frozen skill does. Tune it with `training.frozen_kl_coef` (default `1.0`; `0` disables the guard) and `training.frozen_kl_steps` (default `16`).
+
+Typical multi-skill workflow: train `strafe_spacing` as **Train**, switch it to **Freeze (Keep & Use)**, then train `sword_pvp` and `windburst` as **Train**; the frozen skill is still used and is not forgotten. The snapshot is created the moment you freeze (a copy of the saved weights, replaced by a snapshot of the live model on the trainer's next rollout). Switching a frozen skill to **Off** and back keeps the snapshot; switching to **Train** unlocks it for retraining but also keeps the old snapshot. Only **Reset Skill** (with a confirmation) deletes it. Snapshots travel with the brain when you rename, duplicate or trash it. Command line: `python -m rl.brains skills <brain>`, `skill-mode <brain> <skill> active|frozen|off`, `skill-reset <brain> <skill>`; API: `POST /api/skills {id, mode}` and `POST /api/skills/reset {id}`. This is a soft guarantee (a distillation penalty, not a hard weight lock): a very large reward signal on other skills can still pull the policy a little.
 
 **Create a skill:** copy `skills/_template/` to `skills/<your_id>/` (lowercase letters, digits, `_`; the folder name must equal `id`) and edit `skill.json`:
 
@@ -162,6 +176,7 @@ A skill **claims** reward keys (`config/rewards.json`) and item actions. While i
   "category": "combat",            // combat | movement | utility | team
   "enabled_by_default": true,
   "rewards": ["hit_select_bonus"],  // reward keys from config/rewards.default.json that this skill owns
+  "heads": [8],                    // optional: action heads a frozen skill protects (empty = all)
   "items": ["bow"],                 // sword, axe, bow, wind_charge, ender_pearl, cobweb, golden_apple, heal_potion, buff_potion
   "observation_hooks": [], "action_hooks": [], "reward_hooks": [],   // optional documentation of what the skill touches
   "hooks": { "python": "hooks.py" }  // optional

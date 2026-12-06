@@ -1280,6 +1280,7 @@ async function loadBrains() {
   }
   await loadSkills();
 }
+const SKILL_MODES = [['active', 'Train (Editable)'], ['frozen', 'Freeze (Keep & Use)'], ['off', 'Off']];
 async function loadSkills() {
   const d = await (await fetch('/api/skills', { cache: 'no-store' })).json();
   const list = $('skill-list');
@@ -1287,23 +1288,47 @@ async function loadSkills() {
   if (!d.skills.length) list.innerHTML = '<li><span class="meta">No skills found. Add a folder with a skill.json to skills/ (see the README).</span></li>';
   for (const k of d.skills) {
     const li = document.createElement('li');
-    li.className = k.enabled ? '' : 'off';
-    li.innerHTML = '<div><div class="nm"></div><div class="meta"></div></div><label><span class="cat"></span><input type="checkbox"></label>';
+    li.className = `mode-${k.mode}`;
+    li.innerHTML = '<div><div class="nm"></div><div class="meta"></div></div><div class="btns"><span class="cat"></span><span class="badge"></span><select aria-label="Skill mode"></select></div>';
     li.querySelector('.nm').textContent = k.name;
     li.querySelector('.meta').textContent = [k.description, k.rewards.length ? `rewards: ${k.rewards.join(', ')}` : '', k.items.length ? `items: ${k.items.join(', ')}` : ''].filter(Boolean).join(' - ');
     li.querySelector('.cat').textContent = k.category;
-    const cb = li.querySelector('input');
-    cb.checked = k.enabled;
-    cb.setAttribute('aria-label', `${k.name} on / off`);
-    cb.addEventListener('change', async () => {
+    const badge = li.querySelector('.badge');
+    if (k.mode === 'frozen') {
+      badge.textContent = 'Locked';
+      badge.title = 'Frozen: still used, but new training cannot overwrite it';
+    } else if (k.snapshot) {
+      badge.textContent = 'Saved Skill Ready';
+      badge.title = `Snapshot kept in models/<brain>/frozen_skills/${k.id}/ - switch to Freeze to use and protect it`;
+    } else badge.hidden = true;
+    const sel = li.querySelector('select');
+    for (const [v, label] of SKILL_MODES) sel.add(new Option(label, v));
+    sel.value = k.mode;
+    sel.title = 'Train = rewards shape it. Freeze = keep using what it learned, protected from overwriting. Off = disabled (a saved snapshot stays on disk).';
+    sel.addEventListener('change', async () => {
       try {
-        status('brains-status', (await post('/api/skills', { id: k.id, enabled: cb.checked })).message, 'ok');
-        li.className = cb.checked ? '' : 'off';
+        status('brains-status', (await post('/api/skills', { id: k.id, mode: sel.value })).message, 'ok');
+        await loadSkills();
       } catch (e) {
-        cb.checked = !cb.checked;
+        sel.value = k.mode;
         status('brains-status', e.message, 'err');
       }
     });
+    if (k.snapshot) {
+      const reset = document.createElement('button');
+      reset.textContent = 'Reset Skill';
+      reset.title = 'Wipes this skill\'s saved snapshot so it starts fresh';
+      reset.addEventListener('click', async () => {
+        if (!confirm(`Reset "${k.name}"? Its saved snapshot is permanently deleted and the skill starts fresh. This cannot be undone.`)) return;
+        try {
+          status('brains-status', (await post('/api/skills/reset', { id: k.id })).message, 'ok');
+          await loadSkills();
+        } catch (e) {
+          status('brains-status', e.message, 'err');
+        }
+      });
+      li.querySelector('.btns').appendChild(reset);
+    }
     list.appendChild(li);
   }
   for (const p of d.problems || []) {

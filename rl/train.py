@@ -17,6 +17,8 @@ import time
 
 import torch
 from stable_baselines3 import PPO
+
+from rl.frozen import FrozenGuard, GuardedPPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecFrameStack
 
@@ -97,7 +99,7 @@ class Session:
         return self.ckpts.save(self.model, name, elo=self.stats.elo, stage=None if self.fixed else self.cur.stage,
                                kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None),
                                episodes=self.episodes_base + self.stats.episodes, device=self.device,
-                               skills=self.venv.rewards.skills.enabled)
+                               skills=self.venv.rewards.skills.enabled, skill_modes=self.venv.rewards.skills.modes)
 
     def storage_line(self) -> str:
         names = ", ".join(self.ckpts.names()) or "none"
@@ -113,6 +115,21 @@ class Session:
                 raise
             print(f"\n[{msg['type']}] {exc}")
             return None
+
+    def sync_frozen(self) -> None:
+        """Frozen skills need a snapshot of the brain being trained; the guard then protects it in every PPO update."""
+        self.venv.rewards.skills.reload()
+        if self.model is None or not self.venv.rewards.skills.frozen:
+            return
+        if getattr(self.model, "guard", None) is None:
+            t = self.settings["training"]
+            self.model.guard = FrozenGuard(self.ckpts, lambda: self.loaded_name, lambda: self.venv.rewards.skills,
+                                           t.get("frozen_kl_coef", 1.0), t.get("frozen_kl_steps", 16))
+        try:
+            for sid in self.model.guard.sync(self.model):
+                print(f"\n[skills] {sid} frozen: snapshot saved in models/{self.loaded_name}/frozen_skills/{sid}/")
+        except Exception as exc:  # protection problems must never stop training
+            print(f"\n[skills] could not snapshot a frozen skill: {exc}")
 
     def notify_hud(self) -> None:
         sps = self.dash.sps if self.dash else None
@@ -373,6 +390,7 @@ class TrainCallback(BaseCallback):
         s = self.sess
         s.apply_pending_device()
         s.apply_pending_settings()
+        s.sync_frozen()
         if s.venv.rewards.reload():
             print("\n[rewards] config/rewards.json changed - new weights apply from this rollout")
         if s.venv.selfplay and self.num_timesteps - self._last_opp >= self.opp_every:
@@ -417,7 +435,7 @@ def _fresh_model(env, settings, n_envs, device):
     t = settings["training"]
     batch = pick_batch_size(t["n_steps"], n_envs, t["batch_size"])
     net = list(t["net_arch"])
-    model = PPO(
+    model = GuardedPPO(
         "MlpPolicy",
         env,
         learning_rate=t["learning_rate"],

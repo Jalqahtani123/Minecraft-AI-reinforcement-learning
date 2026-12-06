@@ -255,5 +255,7 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 form.inline { display: flex; gap: 6px; margin: 8px 0; }
 form.inline input { flex: 1; min-width: 0; }
 #skill-list .cat { color: var(--cyan); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
-#skill-list li.off .nm { color: var(--dim); }
-#skill-list label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+#skill-list li.mode-off .nm { color: var(--dim); }
+#skill-list li.mode-frozen { border-color: var(--cyan); }
+#skill-list .badge { font-size: 10px; padding: 2px 6px; border: 1px solid var(--cyan); border-radius: 4px; color: var(--cyan); }
+#skill-list select { min-width: 150px; }

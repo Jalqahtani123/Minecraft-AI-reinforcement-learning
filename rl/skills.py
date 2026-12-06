@@ -8,9 +8,17 @@ the rewards it claims are not paid and the item actions it claims are masked to 
 can be trained (or deployed) with just the skills you want. Keys that no skill claims (winning, dying, hit_landed,
 damage_taken, ...) always stay active.
 
-Which skills are on is stored per brain (`skills` list in models/<name>/metadata.json) and as the session value in
-config/settings.json under `"skills": {"enabled": [...], "disabled": [...]}`. A skill that is in neither list uses its
-`enabled_by_default`. This module is dependency-free (numpy is imported lazily) so it can be unit-tested without torch.
+Every skill is in one of three modes (stored per brain as `skill_modes` in models/<name>/metadata.json and as the session
+value in config/settings.json under `"skills": {"modes": {id: mode}, "enabled": [...], "disabled": [...]}`):
+
+  active  Train & Use: the skill's rewards are paid and the policy may change freely.
+  frozen  Use & Protect: the skill's items stay usable, but its rewards are NOT paid and a snapshot in
+          models/<name>/frozen_skills/<id>/ is enforced during PPO updates (see rl/frozen.py), so nothing else you train
+          can make the policy forget it.
+  off     Disabled: no rewards, no items. An existing frozen snapshot stays on disk untouched.
+
+`enabled` = active + frozen ids and `disabled` = off ids are still written for older readers. A skill with no saved mode
+uses its `enabled_by_default` (active / off). This module is dependency-free (numpy is imported lazily) so it can be unit-tested without torch.
 The Node side (bot/skills.js) implements the same discovery rules for the dashboard.
 """
 from __future__ import annotations
@@ -27,6 +35,7 @@ MANIFEST = "skill.json"
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 CATEGORIES = ("combat", "movement", "utility", "team")
 # Item action head (index = action code, 0 = keep the current item). Mirrors ITEM_ACTIONS in bot/kit.js.
+MODES = ("active", "frozen", "off")
 ITEM_ACTIONS = (None, "sword", "axe", "bow", "wind_charge", "ender_pearl", "cobweb", "golden_apple", "heal_potion", "buff_potion")
 
 
@@ -48,6 +57,15 @@ def _hook_defs(value, field: str) -> list[dict]:
     if not isinstance(value, list) or not all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in value):
         raise SkillError(f"'{field}' must be a list of objects with a 'name'")
     return [{"name": x["name"], "description": str(x.get("description", ""))} for x in value]
+
+
+def _heads(value) -> list[int]:
+    """Action heads (indices into action_dims) a frozen skill protects; empty = all heads."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 32 for x in value):
+        raise SkillError("'heads' must be a list of action-head indices")
+    return sorted(set(value))
 
 
 def validate_manifest(data, folder: str) -> dict:
@@ -84,6 +102,7 @@ def validate_manifest(data, folder: str) -> dict:
         "version": str(data.get("version", "1.0.0")),
         "rewards": _str_list(data.get("rewards"), "rewards"),
         "items": items,
+        "heads": _heads(data.get("heads")),
         "observation_hooks": _hook_defs(data.get("observation_hooks"), "observation_hooks"),
         "action_hooks": _hook_defs(data.get("action_hooks"), "action_hooks"),
         "reward_hooks": _hook_defs(data.get("reward_hooks"), "reward_hooks"),
@@ -115,36 +134,55 @@ def discover(skills_dir=SKILLS_DIR, report: list | None = None) -> dict[str, dic
     return out
 
 
-def resolve_enabled(manifests: dict[str, dict], saved: dict | None) -> list[str]:
-    """Enabled ids: explicitly enabled, else not explicitly disabled and enabled_by_default."""
+def resolve_modes(manifests: dict[str, dict], saved: dict | None) -> dict[str, str]:
+    """{id: mode}. Explicit `modes` win, then the legacy enabled / disabled lists, then enabled_by_default."""
     saved = saved if isinstance(saved, dict) else {}
+    modes = saved.get("modes") if isinstance(saved.get("modes"), dict) else {}
     on = {s for s in saved.get("enabled") or [] if isinstance(s, str)}
     off = {s for s in saved.get("disabled") or [] if isinstance(s, str)}
-    return [sid for sid, m in manifests.items() if sid in on or (sid not in off and m["enabled_by_default"])]
+    out = {}
+    for sid, m in manifests.items():
+        if modes.get(sid) in MODES:
+            out[sid] = modes[sid]
+        elif sid in on or (sid not in off and m["enabled_by_default"]):
+            out[sid] = "active"
+        else:
+            out[sid] = "off"
+    return out
 
 
-def state_for(manifests: dict[str, dict], enabled: list[str]) -> dict:
-    """The {"enabled", "disabled"} pair stored in config/settings.json for an explicit list of enabled ids."""
-    on = [s for s in manifests if s in set(enabled)]
-    return {"enabled": on, "disabled": [s for s in manifests if s not in on]}
+def resolve_enabled(manifests: dict[str, dict], saved: dict | None) -> list[str]:
+    """Ids that act in rollouts (active + frozen)."""
+    return [sid for sid, mode in resolve_modes(manifests, saved).items() if mode != "off"]
+
+
+def state_for(manifests: dict[str, dict], modes: dict[str, str] | list[str]) -> dict:
+    """The skills section stored in config/settings.json. A plain list means those ids are active, the rest off."""
+    if not isinstance(modes, dict):
+        modes = {sid: "active" for sid in modes}
+    full = {sid: modes.get(sid) if modes.get(sid) in MODES else "off" for sid in manifests}
+    return {"modes": full, "enabled": [s for s, m in full.items() if m != "off"], "disabled": [s for s, m in full.items() if m == "off"]}
 
 
 class SkillSet:
     """The skills that are on right now, with the reward / action gating they imply."""
 
-    def __init__(self, enabled: list[str] | None = None, skills_dir=SKILLS_DIR, settings_file: Path | None = None):
+    def __init__(self, enabled: list[str] | None = None, skills_dir=SKILLS_DIR, settings_file: Path | None = None,
+                 modes: dict[str, str] | None = None):
         self.skills_dir = Path(skills_dir)
         self.settings_file = Path(settings_file) if settings_file else CONFIG_DIR / "settings.json"
         self._mtimes: tuple | None = None
         self._hooks: dict[str, object] = {}
         self._warned: set[str] = set()
         self.manifests: dict[str, dict] = {}
-        self.enabled: list[str] = []
-        if enabled is None:
+        self.enabled: list[str] = []  # active + frozen
+        self.modes: dict[str, str] = {}
+        if enabled is None and modes is None:
             self.reload(force=True)
         else:
             self.manifests = discover(self.skills_dir)
-            self.enabled = [s for s in enabled if s in self.manifests]
+            given = modes if modes is not None else {s: "active" for s in enabled}
+            self.modes = {sid: (given.get(sid) if given.get(sid) in MODES else "off") for sid in self.manifests}
             self._derive()
 
     # ---- state ------------------------------------------------------------------------------------
@@ -166,18 +204,22 @@ class SkillSet:
             saved = json.loads(self.settings_file.read_text(encoding="utf-8")).get("skills")
         except (OSError, ValueError, AttributeError):
             saved = None
-        before = list(self.enabled)
+        before = dict(self.modes)
         self.manifests = discover(self.skills_dir)
-        self.enabled = resolve_enabled(self.manifests, saved)
+        self.modes = resolve_modes(self.manifests, saved)
         self._derive()
-        return before != self.enabled
+        return before != self.modes
 
     def _derive(self) -> None:
-        on = [self.manifests[s] for s in self.enabled]
+        self.enabled = [s for s, m in self.modes.items() if m != "off"]
+        self.frozen = [s for s, m in self.modes.items() if m == "frozen"]
+        active = [self.manifests[s] for s, m in self.modes.items() if m == "active"]
+        usable = [self.manifests[s] for s in self.enabled]
         claimed_r = {k for m in self.manifests.values() for k in m["rewards"]}
         claimed_i = {k for m in self.manifests.values() for k in m["items"]}
-        self.blocked_rewards = claimed_r - {k for m in on for k in m["rewards"]}
-        self.blocked_items = claimed_i - {k for m in on for k in m["items"]}
+        # Only ACTIVE skills are paid: a frozen skill keeps acting but its rewards can no longer reshape it.
+        self.blocked_rewards = claimed_r - {k for m in active for k in m["rewards"]}
+        self.blocked_items = claimed_i - {k for m in usable for k in m["items"]}
         self._item_mask = [i != 0 and ITEM_ACTIONS[i] in self.blocked_items for i in range(len(ITEM_ACTIONS))]
         self._hooks = {}
 

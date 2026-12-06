@@ -74,6 +74,11 @@ test('skills API persists to settings.json and the active brain, and Reset to De
   await post('/api/models/create', { name: 'b1' });
   let r = await post('/api/skills', { id: 'windburst', enabled: false });
   assert.strictEqual(r.skills.find((s) => s.id === 'windburst').enabled, false);
+  r = await post('/api/skills', { id: 'smart_healing', mode: 'frozen' });
+  assert.match(r.message, /Frozen/);
+  assert.ok(fs.existsSync(path.join(models.dir, 'b1', 'frozen_skills', 'smart_healing', 'skill_snapshot.json')));
+  r = await post('/api/skills/reset', { id: 'smart_healing' });
+  assert.strictEqual(r.skills.find((s) => s.id === 'smart_healing').snapshot, null);
   assert.ok(JSON.parse(fs.readFileSync(settingsFile)).skills.disabled.includes('windburst'));
   assert.ok(!JSON.parse(fs.readFileSync(path.join(models.dir, 'b1', 'metadata.json'))).skills.includes('windburst'));
   assert.ok(viewer.skills.blocked().has('wind_charge_play_bonus'));

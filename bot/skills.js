@@ -4,7 +4,10 @@
 // rl/skills.py, which gates the rewards / item actions during training). The dashboard lists them here and stores the
 // choice per brain (models/<name>/metadata.json "skills") and as the session value in config/settings.json:
 //   "skills": { "enabled": ["sword_pvp", ...], "disabled": ["ender_pearl", ...] }
-// A skill missing from both lists uses its `enabled_by_default`.
+// Three modes per skill: active (train & use), frozen (use & protect: rewards stop, a snapshot in
+// models/<brain>/frozen_skills/<id>/ is enforced by the trainer, see rl/frozen.py) and off (snapshot stays on disk).
+// settings.json: "skills": {"modes": {id: mode}, "enabled": [active+frozen], "disabled": [off]}; metadata.json: "skill_modes".
+// A skill without a saved mode uses its `enabled_by_default` (active / off).
 
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +19,8 @@ const SKILLS_DIR = path.join(ROOT, 'skills');
 const SETTINGS_FILE = path.join(ROOT, 'config', 'settings.json');
 const ID_RE = /^[a-z][a-z0-9_]{0,47}$/;
 const CATEGORIES = ['combat', 'movement', 'utility', 'team'];
+const MODES = ['active', 'frozen', 'off'];
+const FROZEN_DIR = 'frozen_skills';
 
 const strList = (v, field) => {
   if (v === undefined || v === null) return [];
@@ -45,6 +50,8 @@ function validateManifest(data, folder) {
   const hooks = data.hooks === undefined || data.hooks === null ? {} : data.hooks;
   if (typeof hooks !== 'object' || Array.isArray(hooks)) throw new Error('\'hooks\' must be an object like {"python": "hooks.py"}');
   if (hooks.python !== undefined && !/^[A-Za-z0-9_]+\.py$/.test(String(hooks.python))) throw new Error('hooks.python must be a plain file name inside the skill folder, e.g. hooks.py');
+  const heads = data.heads === undefined || data.heads === null ? [] : data.heads;
+  if (!Array.isArray(heads) || !heads.every((x) => Number.isInteger(x) && x >= 0 && x < 32)) throw new Error("'heads' must be a list of action-head indices");
   return {
     id: data.id,
     name: data.name.trim(),
@@ -54,6 +61,7 @@ function validateManifest(data, folder) {
     version: String(data.version || '1.0.0'),
     rewards,
     items,
+    heads: [...new Set(heads)].sort((a, b) => a - b),
     observation_hooks: hookDefs(data.observation_hooks, 'observation_hooks'),
     action_hooks: hookDefs(data.action_hooks, 'action_hooks'),
     reward_hooks: hookDefs(data.reward_hooks, 'reward_hooks'),
@@ -80,19 +88,32 @@ function discover(dir = SKILLS_DIR) {
   return { skills, problems };
 }
 
-function resolveEnabled(manifests, saved) {
+/** {id: mode}: explicit modes, then the legacy enabled / disabled lists, then enabled_by_default. */
+function resolveModes(manifests, saved) {
   const s = saved && typeof saved === 'object' ? saved : {};
+  const modes = s.modes && typeof s.modes === 'object' ? s.modes : {};
   const on = new Set((s.enabled || []).filter((x) => typeof x === 'string'));
   const off = new Set((s.disabled || []).filter((x) => typeof x === 'string'));
-  return Object.keys(manifests).filter((id) => on.has(id) || (!off.has(id) && manifests[id].enabled_by_default));
+  const out = {};
+  for (const [id, m] of Object.entries(manifests)) {
+    if (MODES.includes(modes[id])) out[id] = modes[id];
+    else out[id] = on.has(id) || (!off.has(id) && m.enabled_by_default) ? 'active' : 'off';
+  }
+  return out;
 }
 
-const stateFor = (manifests, enabled) => {
-  const on = Object.keys(manifests).filter((id) => enabled.includes(id));
-  return { enabled: on, disabled: Object.keys(manifests).filter((id) => !on.includes(id)) };
-};
+/** Ids that act in rollouts (active + frozen). */
+const resolveEnabled = (manifests, saved) => Object.entries(resolveModes(manifests, saved)).filter(([, m]) => m !== 'off').map(([id]) => id);
 
-/** Reward keys that some skill claims but no enabled skill does: those rewards are not paid (and show no flash). */
+/** The skills section for settings.json from {id: mode} (an id list means those are active, the rest off). */
+function stateFor(manifests, modes) {
+  const given = Array.isArray(modes) ? Object.fromEntries(modes.map((id) => [id, 'active'])) : modes;
+  const full = Object.fromEntries(Object.keys(manifests).map((id) => [id, MODES.includes(given[id]) ? given[id] : 'off']));
+  const ids = (pred) => Object.keys(full).filter((id) => pred(full[id]));
+  return { modes: full, enabled: ids((m) => m !== 'off'), disabled: ids((m) => m === 'off') };
+}
+
+/** Reward keys that some skill claims but no ACTIVE skill does: those rewards are not paid (and show no flash). A frozen skill is not paid. */
 function blockedRewards(manifests, enabled) {
   const claimed = new Set(Object.values(manifests).flatMap((m) => m.rewards));
   const live = new Set(enabled.flatMap((id) => manifests[id].rewards));
@@ -117,49 +138,117 @@ class SkillStore {
     writeJsonAtomic(this.settingsFile, settings);
   }
 
+  modes() {
+    return resolveModes(discover(this.dir).skills, this._saved());
+  }
+
   enabledIds() {
-    return resolveEnabled(discover(this.dir).skills, this._saved());
+    return Object.entries(this.modes()).filter(([, m]) => m !== 'off').map(([id]) => id);
+  }
+
+  _brainDir() {
+    if (!this.models) return null;
+    const active = this.models.selection().active;
+    return this.models.has(active) ? this.models.folder(active) : null;
+  }
+
+  /** skill_snapshot.json of the active brain's saved skill, or null. */
+  snapshot(id, brainDir = this._brainDir()) {
+    if (!brainDir || !ID_RE.test(id)) return null;
+    const dir = path.join(brainDir, FROZEN_DIR, id);
+    const meta = readJson(path.join(dir, 'skill_snapshot.json'), null);
+    return meta && fs.existsSync(path.join(dir, 'policy.pt')) ? meta : null;
   }
 
   list() {
     const { skills, problems } = discover(this.dir);
-    const enabled = resolveEnabled(skills, this._saved());
-    return { skills: Object.values(skills).map((m) => ({ ...m, enabled: enabled.includes(m.id) })), enabled, problems };
+    const modes = resolveModes(skills, this._saved());
+    const brainDir = this._brainDir();
+    return {
+      skills: Object.values(skills).map((m) => {
+        const snap = this.snapshot(m.id, brainDir);
+        return { ...m, mode: modes[m.id], enabled: modes[m.id] !== 'off', snapshot: snap ? { created_at: snap.created_at, total_steps: snap.total_steps, provisional: !!snap.provisional } : null };
+      }),
+      enabled: Object.keys(modes).filter((id) => modes[id] !== 'off'),
+      modes,
+      problems,
+    };
   }
 
-  /** Switches skills on / off: {id, enabled} for one, or {enabled: [ids]} for the whole set. Persists to settings.json and the active brain. */
+  /**
+   * Changes skill modes: {id, mode: active|frozen|off} for one (legacy {id, enabled} still works), or {modes: {id: mode}} / {enabled: [ids]}
+   * for several. Switching to frozen creates models/<brain>/frozen_skills/<id>/ at once (a copy of the saved weights; the trainer
+   * replaces it by a snapshot of the live model on its next rollout). Off never deletes a snapshot.
+   */
   set(body = {}) {
     const { skills } = discover(this.dir);
-    let enabled = resolveEnabled(skills, this._saved());
-    if (Array.isArray(body.enabled)) {
-      const unknown = body.enabled.filter((id) => !skills[id]);
-      if (unknown.length) throw Object.assign(new Error(`unknown skill(s): ${unknown.join(', ')}`), { status: 404 });
-      enabled = body.enabled.slice();
+    const modes = resolveModes(skills, this._saved());
+    const unknown = (ids) => {
+      const bad = ids.filter((id) => !skills[id]);
+      if (bad.length) throw Object.assign(new Error(`unknown skill(s): ${bad.join(', ')}`), { status: 404 });
+    };
+    const apply = (id, mode) => {
+      if (!MODES.includes(mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
+      modes[id] = mode;
+    };
+    if (body.modes && typeof body.modes === 'object') {
+      unknown(Object.keys(body.modes));
+      for (const [id, mode] of Object.entries(body.modes)) apply(id, mode);
+    } else if (Array.isArray(body.enabled)) {
+      unknown(body.enabled);
+      for (const id of Object.keys(modes)) modes[id] = body.enabled.includes(id) ? (modes[id] === 'frozen' ? 'frozen' : 'active') : 'off';
     } else {
-      if (!skills[body.id]) throw Object.assign(new Error(`unknown skill "${body.id}"`), { status: 404 });
-      enabled = enabled.filter((id) => id !== body.id);
-      if (body.enabled) enabled.push(body.id);
+      unknown([body.id]);
+      apply(body.id, body.mode !== undefined ? body.mode : body.enabled ? (modes[body.id] === 'frozen' ? 'frozen' : 'active') : 'off');
     }
-    this._write(stateFor(skills, enabled));
-    this._saveToBrain(Object.keys(skills).filter((id) => enabled.includes(id)));
+    this._write(stateFor(skills, modes));
+    this._saveToBrain(modes);
+    this._freezeNew(modes);
     this._blocked.at = 0;
     return this.list();
   }
 
-  _saveToBrain(ids) {
-    if (!this.models) return;
-    const active = this.models.selection().active;
-    if (!this.models.has(active)) return;
-    const file = path.join(this.models.folder(active), 'metadata.json');
+  _freezeNew(modes) {
+    const dir = this._brainDir();
+    if (!dir) return;
+    for (const [id, mode] of Object.entries(modes)) {
+      if (mode !== 'frozen' || this.snapshot(id, dir)) continue; // an existing snapshot is never replaced here
+      const target = path.join(dir, FROZEN_DIR, id);
+      fs.mkdirSync(target, { recursive: true });
+      fs.copyFileSync(path.join(dir, 'weights.pt'), path.join(target, 'policy.pt'));
+      const meta = readJson(path.join(dir, 'metadata.json'), {}) || {};
+      writeJsonAtomic(path.join(target, 'skill_snapshot.json'), {
+        skill_id: id, brain: path.basename(dir), format: 1, created_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+        total_steps: meta.total_steps || 0, heads: discover(this.dir).skills[id].heads || [], method: 'kl_preservation', provisional: true,
+      });
+    }
+  }
+
+  /** "Reset Skill": wipes ONE skill's snapshot in the active brain (and drops a frozen skill back to active). */
+  reset(id) {
+    const { skills } = discover(this.dir);
+    if (!skills[id]) throw Object.assign(new Error(`unknown skill "${id}"`), { status: 404 });
+    const dir = this._brainDir();
+    if (dir) fs.rmSync(path.join(dir, FROZEN_DIR, id), { recursive: true, force: true });
+    if (resolveModes(skills, this._saved())[id] === 'frozen') this.set({ id, mode: 'active' });
+    return this.list();
+  }
+
+  _saveToBrain(modes) {
+    const dir = this._brainDir();
+    if (!dir) return;
+    const file = path.join(dir, 'metadata.json');
     const meta = readJson(file, null);
-    if (meta) writeJsonAtomic(file, { ...meta, skills: ids });
+    if (meta) writeJsonAtomic(file, { ...meta, skill_modes: modes, skills: Object.keys(modes).filter((id) => modes[id] !== 'off') });
   }
 
   /** A brain was selected: its saved skills become the session skills (a brain without a list keeps the current ones). */
   syncFromBrain(name) {
     if (!this.models || !this.models.has(name)) return this.list();
     const meta = readJson(path.join(this.models.folder(name), 'metadata.json'), {}) || {};
-    if (Array.isArray(meta.skills)) this._write(stateFor(discover(this.dir).skills, meta.skills));
+    const skills = discover(this.dir).skills;
+    if (meta.skill_modes && typeof meta.skill_modes === 'object') this._write(stateFor(skills, resolveModes(skills, { modes: meta.skill_modes })));
+    else if (Array.isArray(meta.skills)) this._write(stateFor(skills, meta.skills));
     this._blocked.at = 0;
     return this.list();
   }
@@ -169,10 +258,11 @@ class SkillStore {
     const t = Date.now();
     if (t - this._blocked.at > 1000) {
       const { skills } = discover(this.dir);
-      this._blocked = { at: t, set: blockedRewards(skills, resolveEnabled(skills, this._saved())) };
+      const modes = resolveModes(skills, this._saved());
+      this._blocked = { at: t, set: blockedRewards(skills, Object.keys(modes).filter((id) => modes[id] === 'active')) };
     }
     return this._blocked.set;
   }
 }
 
-module.exports = { SkillStore, discover, validateManifest, resolveEnabled, stateFor, blockedRewards, SKILLS_DIR };
+module.exports = { SkillStore, discover, validateManifest, resolveEnabled, resolveModes, stateFor, MODES, blockedRewards, SKILLS_DIR };

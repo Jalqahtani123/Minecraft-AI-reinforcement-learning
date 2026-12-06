@@ -285,7 +285,7 @@
       <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
     </form>
     <ul id="brain-list" class="rows"></ul>
-    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. Switching one off stops its rewards and its item action for the active brain. Saved per brain (metadata.json) and in config/settings.json.</p>
+    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
     <ul id="skill-list" class="rows" hidden></ul>
     <ul id="trash-list" class="rows" hidden></ul>
     <div id="brains-status" class="status"></div>

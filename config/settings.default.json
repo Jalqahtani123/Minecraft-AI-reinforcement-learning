@@ -184,7 +184,9 @@
       256
     ],
     "seed": 0,
-    "dashboard_interval_s": 1.0
+    "dashboard_interval_s": 1.0,
+    "frozen_kl_coef": 1.0,
+    "frozen_kl_steps": 16
   },
   "storage": {
     "model_dir": "models",

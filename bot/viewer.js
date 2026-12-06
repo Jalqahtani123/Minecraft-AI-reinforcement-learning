@@ -12,7 +12,7 @@
 //   GET  /api/models                                       POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
 //   GET  /api/combat, /api/telemetry     POST /api/combat {key: value}, /api/tuning {rewards?, combat?}, /api/arenas {n}, /api/speed {preset}
 //   POST /api/models/create {name}, /api/models/rename {name, to}, /api/models/duplicate {name, to?}, /api/models/purge {id}
-//   GET  /api/skills                     POST /api/skills {id, enabled} | {enabled: [ids]}       (skills/<id>/skill.json)
+//   GET  /api/skills                     POST /api/skills {id, mode: active|frozen|off} | {modes: {id: mode}}, /api/skills/reset {id}       (skills/<id>/skill.json)
 //   POST /api/tuning/reset               restores config/rewards.json + the combat settings from the *.default.json files
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
@@ -478,7 +478,13 @@ class Viewer {
       }
       case '/api/skills': {
         const list = this.skills.set(body);
-        return { ...list, message: 'Skills saved to config/settings.json and the active brain - applied within about 20 seconds' };
+        const mode = body.mode || (list.modes && body.id ? list.modes[body.id] : null);
+        const what = mode === 'frozen' ? 'Frozen: the skill keeps being used and its snapshot is protected' : mode === 'off' ? 'Off: any saved snapshot stays on disk' : 'Train (editable)';
+        return { ...list, message: `${what} - saved to config/settings.json and the active brain, applied within about 20 seconds` };
+      }
+      case '/api/skills/reset': {
+        const list = this.skills.reset(String(body.id || ''));
+        return { ...list, message: `Reset ${body.id}: its saved snapshot was removed (the skill trains from the current policy again)` };
       }
       case '/api/arenas': {
         const n = validateCount(parseInt(body.n, 10));

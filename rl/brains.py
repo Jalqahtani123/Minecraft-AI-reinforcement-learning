@@ -7,9 +7,11 @@
 * Every write is atomic (temp file, then rename), so a crash never leaves a half-written brain.
 * Brains dropped into models/ are discovered automatically. Legacy .zip checkpoints are converted once into
   models/default_brain/ (or models/<tag>/) and the zip itself is moved to models/trash_backups/legacy_zips/.
+* models/<name>/frozen_skills/<skill_id>/{policy.pt, skill_snapshot.json} hold the protected behaviour of a frozen skill
+  (see rl/frozen.py). They survive switching the skill off and are only removed by `reset_skill`.
 * Deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ and can be restored.
 * metadata.json: model_name, display_name, elo, total_steps, episodes, device (backend of the last save), skills
-  (enabled skill ids), kit_preset, stage, created_at, last_updated, shape_signature.
+  (ids that act: active + frozen), skill_modes ({id: active|frozen|off}), kit_preset, stage, created_at, last_updated, shape_signature.
 
 `models/.active.json` remembers the active brain and the optional sparring opponent brain.
 """
@@ -32,6 +34,7 @@ ACTIVE_FILE, MIGRATED_FILE = ".active.json", ".migrated.json"
 DEFAULT_BRAIN = "default_brain"
 LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"
 RESERVED = {TRASH, BACKUP, "backups"}
+FROZEN_DIR, SNAPSHOT_META, SNAPSHOT_POLICY = "frozen_skills", "skill_snapshot.json", "policy.pt"
 STARTER_DIR = ROOT / "rl" / "starter_brain"  # shipped warm-up brain (folder format), seeded once as models/default_brain/
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -169,7 +172,7 @@ class BrainStore:
         return sel
 
     # ---- save / load -----------------------------------------------------------------------------
-    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None) -> Path:
+    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None, skill_modes=None) -> Path:
         """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain."""
         name = name or self.selection()["active"]
         folder = self.path(name)
@@ -184,6 +187,7 @@ class BrainStore:
             "episodes": int(episodes) if episodes is not None else int(old.get("episodes", 0)),
             "device": str(device) if device is not None else old.get("device"),
             "skills": list(skills) if skills is not None else old.get("skills"),
+            "skill_modes": dict(skill_modes) if skill_modes is not None else old.get("skill_modes"),
             "kit_preset": kit or old.get("kit_preset"),
             "stage": stage or old.get("stage"),
             "created_at": old.get("created_at") or now,
@@ -212,6 +216,88 @@ class BrainStore:
             meta["display_name"] = str(display_name)[:80]
             write_json_atomic(folder / META, meta)
         return folder
+
+    # ---- frozen skills (anti-overwrite protection) -------------------------------------------------
+    def frozen_path(self, name, skill_id) -> Path:
+        if not re.match(r"^[a-z][a-z0-9_]{0,47}$", str(skill_id or "")):
+            raise ValueError(f"'{skill_id}' is not a valid skill id")
+        return self.path(name) / FROZEN_DIR / str(skill_id)
+
+    def skill_snapshot(self, name, skill_id) -> dict | None:
+        """skill_snapshot.json of a saved skill, or None when there is no usable snapshot."""
+        folder = self.frozen_path(name, skill_id)
+        meta = read_json(folder / SNAPSHOT_META, None)
+        return meta if isinstance(meta, dict) and (folder / SNAPSHOT_POLICY).is_file() else None
+
+    def snapshots(self, name) -> dict[str, dict]:
+        root = self.path(name) / FROZEN_DIR
+        if not root.is_dir():
+            return {}
+        return {p.name: m for p in sorted(root.iterdir()) if p.is_dir() and (m := self.skill_snapshot(name, p.name))}
+
+    def freeze_skill(self, name, skill_id, model=None, heads=None, upgrade=True) -> Path:
+        """Create models/<name>/frozen_skills/<skill_id>/ from the live model (or, without one, the brain's saved weights.pt).
+
+        An existing snapshot is kept as it is (switching off and on again restores the learned behaviour); only a
+        provisional one (copied from disk because no trainer was running) is replaced by a live model snapshot."""
+        brain = self.path(name)
+        if not (brain / WEIGHTS).is_file():
+            raise ValueError(f"brain '{name}' does not exist")
+        folder = self.frozen_path(name, skill_id)
+        old = self.skill_snapshot(name, skill_id)
+        if old and not (upgrade and old.get("provisional") and model is not None):
+            return folder
+        folder.mkdir(parents=True, exist_ok=True)
+        if model is not None:
+            self._write_weights_payload({"format": 1, "policy_state_dict": _cpu(model.policy.state_dict())}, folder / SNAPSHOT_POLICY)
+            steps = int(model.num_timesteps)
+        else:
+            shutil.copyfile(brain / WEIGHTS, folder / SNAPSHOT_POLICY)
+            steps = int(self.read_meta(name).get("total_steps", 0))
+        write_json_atomic(folder / SNAPSHOT_META, {
+            "skill_id": skill_id, "brain": name, "format": 1, "created_at": now_iso(), "total_steps": steps,
+            "heads": list(heads or []), "method": "kl_preservation", "provisional": model is None})
+        return folder
+
+    def read_frozen_policy(self, name, skill_id) -> dict:
+        import torch
+
+        if not self.skill_snapshot(name, skill_id):
+            raise ValueError(f"skill '{skill_id}' has no saved snapshot in brain '{name}'")
+        data = torch.load(self.frozen_path(name, skill_id) / SNAPSHOT_POLICY, map_location="cpu", weights_only=True)
+        return data["policy_state_dict"]
+
+    def reset_skill(self, name, skill_id) -> bool:
+        """Wipe ONE skill's snapshot (the explicit 'Reset Skill' action). Returns False when there was nothing to wipe."""
+        folder = self.frozen_path(name, skill_id)
+        if not folder.is_dir():
+            return False
+        shutil.rmtree(folder)
+        return True
+
+    def set_skill_mode(self, name, skill_id, mode, manifests: dict, settings_file=None) -> dict:
+        """Persist a skill's mode in the brain's metadata.json (and in settings.json when it is the active brain)."""
+        from rl.skills import MODES, state_for
+
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {', '.join(MODES)}")
+        if skill_id not in manifests:
+            raise ValueError(f"unknown skill '{skill_id}'")
+        meta = self.read_meta(name)
+        modes = {sid: (meta.get("skill_modes") or {}).get(sid, "active" if m["enabled_by_default"] else "off") for sid, m in manifests.items()}
+        modes[skill_id] = mode
+        if mode == "frozen":
+            self.freeze_skill(name, skill_id, heads=manifests[skill_id].get("heads"))
+        meta["skill_modes"] = modes
+        meta["skills"] = [s for s, m in modes.items() if m != "off"]
+        meta["last_updated"] = now_iso()
+        write_json_atomic(self.path(name) / META, meta)
+        if settings_file and self.selection()["active"] == name:
+            settings_file = Path(settings_file)
+            cfg = read_json(settings_file, {}) or {}
+            cfg["skills"] = state_for(manifests, modes)
+            write_json_atomic(settings_file, cfg)
+        return modes
 
     # ---- rename / duplicate ------------------------------------------------------------------------
     def rename(self, old, new) -> str:
@@ -259,15 +345,18 @@ class BrainStore:
         return target
 
     def _write_weights(self, model, path: Path) -> None:
-        import torch
-
-        payload = {
+        self._write_weights_payload({
             "format": 1,
             "policy_state_dict": _cpu(model.policy.state_dict()),
             "optimizer_state_dict": _cpu(model.policy.optimizer.state_dict()),
             "obs_rms": _rms_of(model),
             "num_timesteps": int(model.num_timesteps),
-        }
+        }, path)
+
+    def _write_weights_payload(self, payload: dict, path: Path) -> None:
+        import torch
+
+        path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         os.close(fd)
         try:
@@ -453,7 +542,7 @@ def _spaces_env(obs_shape, action_dims):
 
 def fresh_model(settings: dict, device="cpu", seed=None):
     """A freshly initialised PPO with this project's layout (observation = obs_dim x frame_stack, MultiDiscrete actions)."""
-    from stable_baselines3 import PPO
+    from rl.frozen import GuardedPPO as PPO
 
     env_cfg, t = settings["env"], settings["training"]
     net = list(t["net_arch"])
@@ -503,8 +592,8 @@ def main(argv=None) -> None:
     from rl.config import CONFIG_DIR, load_settings
 
     p = argparse.ArgumentParser(description="Brain folder tools")
-    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "rename", "duplicate", "delete", "restore", "purge"])
-    p.add_argument("args", nargs="*", help="create <name> | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id>")
+    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
+    p.add_argument("args", nargs="*", help="create <name> | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
     args = p.parse_args(argv)
     settings = load_settings()
     store = ensure_brains(settings)
@@ -526,6 +615,20 @@ def main(argv=None) -> None:
             print(f"moved to {TRASH}/{store.soft_delete(args.args[0])}")
         elif args.cmd == "restore":
             print(f"restored as {store.restore(args.args[0])}")
+        elif args.cmd == "skills":
+            from rl.skills import discover
+
+            manifests, modes = discover(), store.read_meta(args.args[0]).get("skill_modes") or {}
+            for sid, m in manifests.items():
+                snap = store.skill_snapshot(args.args[0], sid)
+                print(f"{sid}\t{modes.get(sid, 'active' if m['enabled_by_default'] else 'off')}\t{'saved skill' if snap else '-'}")
+        elif args.cmd == "skill-mode":
+            from rl.skills import discover
+
+            store.set_skill_mode(args.args[0], args.args[1], args.args[2], discover(), CONFIG_DIR / "settings.json")
+            print(f"{args.args[1]} is now {args.args[2]} in {args.args[0]}")
+        elif args.cmd == "skill-reset":
+            print("snapshot removed" if store.reset_skill(args.args[0], args.args[1]) else "no snapshot to remove")
         elif args.cmd == "purge":
             store.purge_trash(args.args[0])
             print("removed from trash")

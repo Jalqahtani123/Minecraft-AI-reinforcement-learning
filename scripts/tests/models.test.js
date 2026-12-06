@@ -103,7 +103,7 @@ test('toggling a skill persists to settings.json and the active brain metadata, 
   store.set({ id: 'b', enabled: true });
   store.set({ id: 'a', enabled: false });
   const saved = JSON.parse(fs.readFileSync(settingsFile));
-  assert.deepStrictEqual(saved.skills, { enabled: ['b'], disabled: ['a'] });
+  assert.deepStrictEqual(saved.skills, { modes: { a: 'off', b: 'active' }, enabled: ['b'], disabled: ['a'] });
   assert.strictEqual(saved.parallel_arenas, 3, 'other settings are untouched');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'x', 'metadata.json'))).skills, ['b']);
   store.set({ enabled: ['a'] });
@@ -120,4 +120,42 @@ test('switched-off skills block their reward flashes', () => {
   fs.writeFileSync(store.settingsFile, JSON.stringify({ skills: { enabled: [], disabled: ['wind'] } }));
   store._blocked.at = 0;
   assert.ok(store.blocked().has('wind_charge_play_bonus'));
+});
+
+test('freeze: snapshot folder is created, the skill keeps acting but is not paid; unfreeze unlocks; off keeps the snapshot; reset wipes it', () => {
+  const { root, add } = skillsDir();
+  add('wind', { rewards: ['wind_charge_play_bonus'], items: ['wind_charge'] });
+  const dir = tmp();
+  const models = new Models({}, dir);
+  brain(dir, 'x');
+  models.select({ active: 'x' });
+  const settingsFile = path.join(tmp(), 'settings.json');
+  const store = new SkillStore({ dir: root, settingsFile, models });
+  const snap = path.join(dir, 'x', 'frozen_skills', 'wind');
+
+  let l = store.set({ id: 'wind', mode: 'frozen' });
+  assert.ok(fs.existsSync(path.join(snap, 'policy.pt')) && fs.existsSync(path.join(snap, 'skill_snapshot.json')));
+  assert.strictEqual(l.skills[0].mode, 'frozen');
+  assert.ok(l.enabled.includes('wind'), 'a frozen skill keeps acting');
+  assert.ok(store.blocked().has('wind_charge_play_bonus'), 'its rewards are no longer paid');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'x', 'metadata.json'))).skill_modes.wind, 'frozen');
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile)).skills.modes.wind, 'frozen');
+
+  fs.writeFileSync(path.join(snap, 'policy.pt'), 'trained-bytes'); // a live snapshot written by the trainer
+  store.set({ id: 'wind', mode: 'off' });
+  assert.strictEqual(fs.readFileSync(path.join(snap, 'policy.pt'), 'utf8'), 'trained-bytes', 'off keeps the snapshot');
+  assert.strictEqual(store.list().skills[0].snapshot !== null, true);
+  store.set({ id: 'wind', mode: 'frozen' });
+  assert.strictEqual(fs.readFileSync(path.join(snap, 'policy.pt'), 'utf8'), 'trained-bytes', 're-freezing restores the saved skill, not a new copy');
+
+  l = store.set({ id: 'wind', mode: 'active' });
+  assert.ok(!store.blocked().has('wind_charge_play_bonus'), 'unlocked: rewards can retrain it');
+  assert.ok(fs.existsSync(snap));
+  assert.throws(() => store.set({ id: 'wind', mode: 'sideways' }), /mode must be/);
+
+  store.set({ id: 'wind', mode: 'frozen' });
+  l = store.reset('wind');
+  assert.ok(!fs.existsSync(snap));
+  assert.strictEqual(l.skills[0].mode, 'active');
+  assert.strictEqual(l.skills[0].snapshot, null);
 });

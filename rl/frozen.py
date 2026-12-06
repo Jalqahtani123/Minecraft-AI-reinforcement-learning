@@ -1,0 +1,107 @@
+"""Skill freezing: keep a learned skill while training other things (anti catastrophic forgetting).
+
+When a skill is switched to `frozen`, the brain's current policy is stored in models/<name>/frozen_skills/<id>/.
+The network is one shared MLP, so a skill cannot be isolated by freezing "its" weights. Instead, after every PPO update
+GuardedPPO runs a few behavioural-cloning steps that minimise KL(frozen snapshot || current policy) on the states of the
+rollout that was just trained on, restricted to the action heads the skill owns (`heads` in skill.json, empty = all).
+New rewards for other skills can therefore still move the policy, but not away from what the frozen skill does.
+(The skill's own rewards are not paid while it is frozen, see rl/skills.py.) Unfreezing ("active") drops the guard.
+"""
+from __future__ import annotations
+
+from stable_baselines3 import PPO
+
+
+def clone_policy(model):
+    """A new policy object with the same architecture (deepcopy fails once the optimizer holds state)."""
+    twin = model.policy.__class__(**model.policy._get_constructor_parameters()).to(model.device)
+    twin.load_state_dict(model.policy.state_dict())
+    return twin
+
+
+class FrozenGuard:
+    """Holds the reference policies of the frozen skills of one brain and applies the preservation loss."""
+
+    def __init__(self, store, brain_getter, skills_getter, coef=1.0, steps=16, batch_size=256):
+        self.store, self.brain_getter, self.skills_getter = store, brain_getter, skills_getter
+        self.coef, self.steps, self.batch_size = float(coef), int(steps), int(batch_size)
+        self._refs: dict[tuple, object] = {}
+        self.last_kl: float | None = None
+
+    # ---- snapshots ----------------------------------------------------------------------------------
+    def sync(self, model) -> list[str]:
+        """Make sure every frozen skill of the active brain has a snapshot (a live one replaces a provisional disk copy)."""
+        brain, sk = self.brain_getter(), self.skills_getter()
+        created = []
+        if not self.store.exists(brain):
+            return created
+        for sid in sk.frozen:
+            before = self.store.skill_snapshot(brain, sid)
+            self.store.freeze_skill(brain, sid, model=model, heads=sk.manifests[sid].get("heads"))
+            after = self.store.skill_snapshot(brain, sid)
+            if after and (not before or before.get("provisional")):
+                created.append(sid)
+        return created
+
+    def _ref(self, model, brain, sid):
+        snap = self.store.skill_snapshot(brain, sid)
+        if snap is None:
+            return None
+        key = (brain, sid, snap.get("created_at"))
+        if key not in self._refs:
+            self._refs = {k: v for k, v in self._refs.items() if k[0] == brain}
+            ref = clone_policy(model)
+            ref.load_state_dict(self.store.read_frozen_policy(brain, sid))
+            ref.set_training_mode(False)
+            for p in ref.parameters():
+                p.requires_grad_(False)
+            self._refs[key] = ref
+        return self._refs[key]
+
+    # ---- preservation loss ----------------------------------------------------------------------------
+    def preserve(self, model) -> float | None:
+        """A few BC steps toward every frozen snapshot, on the observations of the rollout buffer. Returns the mean KL."""
+        import torch
+        from torch.distributions import kl_divergence
+
+        brain, sk = self.brain_getter(), self.skills_getter()
+        frozen = [sid for sid in sk.frozen if self.store.skill_snapshot(brain, sid)] if self.store.exists(brain) else []
+        if not frozen or self.coef <= 0:
+            return None
+        buf = model.rollout_buffer
+        obs = torch.as_tensor(buf.observations.reshape(-1, *buf.obs_shape), device=model.device)
+        refs = [(self._ref(model, brain, sid), sk.manifests[sid].get("heads") or None) for sid in frozen]
+        total, n = 0.0, 0
+        model.policy.set_training_mode(True)
+        for _ in range(self.steps):
+            idx = torch.randint(0, obs.shape[0], (min(self.batch_size, obs.shape[0]),), device=obs.device)
+            batch = obs[idx]
+            cur = model.policy.get_distribution(batch).distribution
+            loss = 0.0
+            for ref, heads in refs:
+                with torch.no_grad():
+                    old = ref.get_distribution(batch).distribution
+                pairs = list(zip(old, cur))
+                for h, (po, pc) in enumerate(pairs):
+                    if heads is None or h in heads:
+                        loss = loss + kl_divergence(po, pc).mean()
+            loss = self.coef * loss
+            model.policy.optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.policy.parameters(), 0.5)
+            model.policy.optimizer.step()
+            total += float(loss.detach()) / self.coef
+            n += 1
+        self.last_kl = total / max(n, 1)
+        return self.last_kl
+
+
+class GuardedPPO(PPO):
+    """PPO whose every update is followed by the frozen-skill preservation steps (guard is attached by the trainer)."""
+
+    guard: FrozenGuard | None = None
+
+    def train(self) -> None:
+        super().train()
+        if self.guard is not None:
+            self.guard.preserve(self)

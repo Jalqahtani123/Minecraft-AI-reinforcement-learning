@@ -53,7 +53,9 @@ class DiscoveryTests(unittest.TestCase):
             m = skills.discover(root)
             self.assertEqual(skills.resolve_enabled(m, None), ["on_by_default"])
             self.assertEqual(skills.resolve_enabled(m, {"enabled": ["off_by_default"], "disabled": ["on_by_default"]}), ["off_by_default"])
-            self.assertEqual(skills.state_for(m, ["off_by_default"]), {"enabled": ["off_by_default"], "disabled": ["on_by_default"]})
+            state = skills.state_for(m, ["off_by_default"])
+            self.assertEqual((state["enabled"], state["disabled"]), (["off_by_default"], ["on_by_default"]))
+            self.assertEqual(skills.resolve_modes(m, {"modes": {"on_by_default": "frozen"}}), {"on_by_default": "frozen", "off_by_default": "off"})
 
 
 class GatingTests(unittest.TestCase):
