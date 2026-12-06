@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = process.env.VEXBOT_ROOT ? path.resolve(process.env.VEXBOT_ROOT) : path.resolve(__dirname, '..'); // VEXBOT_ROOT: tests run the real updater on a scratch checkout
 const CONFIG_DIR = path.join(ROOT, 'config');
 const LOCAL_FILES = ['settings', 'rewards'];
 

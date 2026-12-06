@@ -2,13 +2,19 @@
 
 // One-click repository updater (update-repository.bat / update-repository.sh).
 //   node scripts/updater.js [--dry-run] [--no-pull]
-// 1. backs up models/<brain>/ folders, config/*.json and the whole skills/ folder (your custom skills) into
+// 1. fingerprints and backs up models/<brain>/ folders (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/),
+//    legacy models/*.zip checkpoints, models/.active.json, config/*.json and the whole skills/ folder into
 //    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean)
-// 2. git pull --ff-only (your local files are never overwritten; a failed pull changes nothing)
-// 3. merges keys that are new in config/settings.default.json / rewards.default.json into your config/*.json
-// 4. npm install / pip install -r only when package.json, package-lock.json or rl/requirements.txt changed
-// 5. verifies that every brain folder still loads
+// 2. git pull --ff-only (a failed pull changes nothing). NOTE: git deletes files that the new version no longer tracks,
+//    e.g. the old tracked models/checkpoint_starter.zip - that is why step 3 exists.
+// 3. puts back anything of yours that went missing in models/ (brain folders, their files, legacy zips, .active.json),
+//    converts legacy zips into brain folders, and checks every brain folder is bit-for-bit what it was before
+// 4. only after that check passes are the redundant brain copies removed from the backup (nothing is ever left behind
+//    in a backup subfolder, and nothing is deleted before it is proven to be in place in models/)
+// 5. merges new keys of the *.default.json files into your config/*.json; npm / pip install only when they changed
+// 6. verifies that every brain folder still loads
 
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +38,7 @@ function backupItems() {
     for (const e of fs.readdirSync(models, { withFileTypes: true })) {
       if (e.isDirectory() && !SKIP_DIRS.has(e.name) && !e.name.startsWith('.')) items.push(path.join('models', e.name));
     }
+    for (const e of fs.readdirSync(models, { withFileTypes: true })) if (e.isFile() && /\.zip$/i.test(e.name)) items.push(path.join('models', e.name)); // legacy checkpoints
     for (const f of ['.active.json', '.migrated.json']) if (fs.existsSync(path.join(models, f))) items.push(path.join('models', f));
   }
   if (fs.existsSync(CONFIG_DIR)) for (const f of fs.readdirSync(CONFIG_DIR)) if (f.endsWith('.json')) items.push(path.join('config', f));
@@ -43,6 +50,16 @@ const sizeOf = (p) => {
   const st = fs.statSync(p);
   return st.isDirectory() ? fs.readdirSync(p).reduce((s, n) => s + sizeOf(path.join(p, n)), 0) : st.size;
 };
+
+/** {path relative to the repo root: sha256} for every file under `target` (added to `out`). */
+function fingerprint(target, out = {}) {
+  if (!fs.existsSync(target)) return out;
+  if (fs.statSync(target).isFile()) out[path.relative(ROOT, target)] = crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex');
+  else for (const n of fs.readdirSync(target)) fingerprint(path.join(target, n), out);
+  return out;
+}
+const modelItems = () => backupItems().filter((r) => r.startsWith('models') && path.basename(r) !== '.migrated.json');
+const brainDirs = () => modelItems().filter((r) => fs.statSync(path.join(ROOT, r)).isDirectory());
 
 function backup() {
   const items = backupItems();
@@ -80,6 +97,51 @@ function restoreMissingConfig(backupDir) {
   }
 }
 
+/** Copies back anything the update removed or hid: whole brain folders, single files inside them, legacy zips, .active.json.
+ *  Existing files are never overwritten. Returns what was restored. */
+function restoreModels(backupDir) {
+  const restored = [];
+  const walk = (rel) => {
+    const src = path.join(backupDir, rel);
+    const dst = path.join(ROOT, rel);
+    if (fs.statSync(src).isDirectory()) {
+      for (const n of fs.readdirSync(src)) walk(path.join(rel, n));
+    } else if (!fs.existsSync(dst)) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+      restored.push(rel);
+    }
+  };
+  const root = path.join(backupDir, 'models');
+  if (!fs.existsSync(root)) return restored;
+  for (const n of fs.readdirSync(root)) if (n !== '.migrated.json') walk(path.join('models', n));
+  return restored;
+}
+
+/** Legacy checkpoint_*.zip -> models/<name>/ folders (zips are kept in models/trash_backups/legacy_zips/). Needs Python + PyTorch. */
+function migrateLegacy() {
+  const zips = fs.existsSync(path.join(ROOT, 'models')) ? fs.readdirSync(path.join(ROOT, 'models')).filter((n) => /^checkpoint_.*\.zip$/.test(n)) : [];
+  if (!zips.length) return;
+  const r = run(pythonPath(), ['-m', 'rl.brains', 'migrate']);
+  if (r.status === 0) for (const l of (r.stdout || '').split('\n').filter(Boolean)) say(l);
+  else say(`${zips.length} old .zip checkpoint(s) are kept in models/ and will be converted into brain folders the next time you start (START.bat / start.sh)`);
+}
+
+/** Every file of every brain folder (and every legacy zip) that existed before the update must exist now, unchanged. */
+function checkIntact(before) {
+  const now = {};
+  for (const r of modelItems()) fingerprint(path.join(ROOT, r), now);
+  const hashes = new Set(Object.values(fingerprint(path.join(ROOT, 'models', 'trash_backups', 'legacy_zips'))));
+  const bad = [];
+  for (const [rel, h] of Object.entries(before)) {
+    const rel2 = rel.split(path.sep).join('/');
+    const zip = /^models\/[^/]+\.zip$/i.test(rel2);
+    const ok = now[rel] === h || (zip && hashes.has(h)); // a converted zip now lives in models/trash_backups/legacy_zips/
+    if (!ok) bad.push(rel2);
+  }
+  return bad;
+}
+
 function pull() {
   if (opts.noPull) return { changed: [], head: null };
   if (git('rev-parse', '--is-inside-work-tree').status !== 0) throw new Error('this folder is not a git checkout (clone the repository to use the updater)');
@@ -109,9 +171,13 @@ function syncDependencies(changed) {
   }
 }
 
-function verifyBrains() {
+function pythonPath() {
   const venv = isWin ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, '.venv', 'bin', 'python');
-  const py = fs.existsSync(venv) ? venv : isWin ? 'python' : 'python3';
+  return fs.existsSync(venv) ? venv : isWin ? 'python' : 'python3';
+}
+
+function verifyBrains() {
+  const py = pythonPath();
   const r = run(py, ['-m', 'rl.brains', 'verify']);
   if (r.error || /No module named/.test(r.stderr || '')) return say('could not verify brains (Python / PyTorch not set up yet) - skipped');
   for (const line of (r.stdout || '').split('\n').filter(Boolean)) say(`brain ${line}`);
@@ -120,17 +186,38 @@ function verifyBrains() {
 }
 
 function main() {
+  const before = {};
+  for (const rel of modelItems()) fingerprint(path.join(ROOT, rel), before);
   const { dest } = backup();
   if (!opts.dryRun) releaseTrackedConfig();
-  const { changed, head } = opts.dryRun ? { changed: [], head: null } : pull();
+  let pulled = { changed: [], head: null };
+  let pullError = null;
+  try {
+    pulled = opts.dryRun ? pulled : pull();
+  } catch (err) {
+    pullError = err; // still verify / restore below: a failed pull must never cost a brain either
+  }
   if (!opts.dryRun) {
+    const restored = restoreModels(dest);
+    for (const rel of restored) say(`restored ${rel.split(path.sep).join('/')} (the update had removed it)`);
+    migrateLegacy();
+    const bad = checkIntact(before);
+    if (bad.length) {
+      say(`WARNING: ${bad.length} file(s) could not be verified in models/: ${bad.slice(0, 5).join(', ')}. The full backup is kept in ${path.relative(ROOT, dest)}/ - copy it back by hand.`);
+    } else {
+      const names = brainDirs().map((r) => path.basename(r));
+      say(`verified: ${names.length} brain folder(s) are intact in models/ (${names.join(', ') || 'none'})`);
+      fs.rmSync(path.join(dest, 'models'), { recursive: true, force: true }); // proven in place (or in legacy_zips/): no stray copies
+    }
     restoreMissingConfig(dest);
+    if (pullError) throw pullError;
     const rep = ensureLocalConfig();
     for (const [name, v] of Object.entries(rep)) say(v === 'created' ? `config/${name}.json created from its defaults` : `config/${name}.json: ${v} new default key(s) merged (your values kept)`);
-    syncDependencies(changed);
+    syncDependencies(pulled.changed);
     verifyBrains();
   }
-  say(head ? `done. Now at ${head.slice(0, 7)} (${changed.length} file(s) changed). Backup: ${path.relative(ROOT, dest)}/` : `done${opts.dryRun ? ' (dry run, nothing changed)' : ''}. Backup: ${path.relative(ROOT, dest)}/`);
+  const { changed, head } = pulled;
+  say(head ? `done. Now at ${head.slice(0, 7)} (${changed.length} file(s) changed). Backup (config, skills): ${path.relative(ROOT, dest)}/` : `done${opts.dryRun ? ' (dry run, nothing changed)' : ''}. Backup: ${path.relative(ROOT, dest)}/`);
 }
 
 try {
