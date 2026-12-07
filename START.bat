@@ -1,11 +1,11 @@
 @echo off
-rem Vexbot launcher: double-click this file (or run it from a terminal).
+rem MC-RL-bot launcher: double-click this file (or run it from a terminal).
 rem It checks Java / Python / Node first, sets everything up on the first run, shows the menu, starts the local
 rem server + bot server + AI brain and opens the dashboard at http://localhost:3001. Ctrl+C stops everything
 rem and saves the active brain first.
 setlocal
 cd /d "%~dp0"
-title Vexbot
+title MC-RL-bot
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -19,7 +19,7 @@ node "%~dp0scripts\launcher.js" %*
 set CODE=%ERRORLEVEL%
 if not "%CODE%"=="0" (
     echo.
-    echo Vexbot stopped with exit code %CODE%. Read the message above, fix it and start START.bat again.
+    echo MC-RL-bot stopped with exit code %CODE%. Read the message above, fix it and start START.bat again.
     pause
 )
 endlocal & exit /b %CODE%

@@ -90,3 +90,11 @@ test('live DOM: each tab becomes visible with its controls, the others hide', { 
     await browser.close();
   }
 });
+
+test('display name is MC-RL-bot everywhere users see it', () => {
+  assert.match(html, /<title>MC-RL-bot - PvP RL Dashboard<\/title>/);
+  assert.match(html, /<div class="brand">MC-RL<span>-bot<\/span><\/div>/);
+  for (const f of ['README.md', 'START.bat', 'viewer/index.html', 'scripts/launcher.js', 'bot/viewer.js', 'viewer/app.js', 'CLAUDE.md']) {
+    assert.ok(!/vexbot/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/VEXBOT_(ROOT|NO_BROWSER)/g, '')), `${f} still shows the old name`);
+  }
+});

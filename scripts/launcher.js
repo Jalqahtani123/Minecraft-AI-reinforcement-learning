@@ -253,7 +253,7 @@ async function main() {
 
   let choice = Number(opts.choice);
   if (interactive) {
-    console.log('\n  MC-PvP-RL-Bot (Vexbot)\n  ----------------------');
+    console.log('\n  MC-RL-bot\n  ----------------------');
     for (const [k, v] of Object.entries(CHOICES)) console.log(`  ${k}) ${v}`);
     for (;;) {
       const answer = await ask('\nWhat do you want to do? (1-4, Enter = 1, q = quit): ', '1');

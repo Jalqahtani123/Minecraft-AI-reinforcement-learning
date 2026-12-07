@@ -1,4 +1,4 @@
-# MC-PvP-RL-Bot (Vexbot)
+# MC-RL-bot
 
 **A human-like Minecraft 1.21.11 PvP AI that you train yourself, 100 % locally, on an Intel Arc laptop, an NVIDIA gaming PC, a Mac or any plain CPU.**
 
@@ -16,7 +16,7 @@ Pro PvP game sense, **no Mace**:
 * **Teams:** `TeamA` vs `TeamB` with `friendlyFire false`, 1v1 up to 10v10, all stepped in **one batched call per 50 ms tick**.
 * **Self-contained brains:** every brain is a plain folder `models/<name>/` with `weights.pt`, `metadata.json` and `rewards_snapshot.json`. No `.zip`, no size cap, no folder-count cap. Rollouts and the opponent pool (2 snapshots) stay in RAM.
 
-> **License:** released under the **MIT License**, see [`LICENSE`](LICENSE). **Responsible use:** MC-PvP-RL-Bot (Vexbot) is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
+> **License:** released under the **MIT License**, see [`LICENSE`](LICENSE). **Responsible use:** MC-RL-bot is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
 
 **Repository layout** (the root holds only the launchers, `README.md`, `CLAUDE.md` (the repository's standing rules), `LICENSE`, `.gitignore`, and `package.json` / `package-lock.json`, which npm needs there):
 ```
