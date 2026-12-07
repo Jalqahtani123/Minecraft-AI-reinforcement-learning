@@ -80,9 +80,25 @@ class Models {
           size,
           gauntlet_last: lastGauntlet(m), // latest 50-Match Pro Gauntlet (rl/gauntlet.py): tier, win %, when
           gauntlet_runs: Array.isArray(m.gauntlet_history) ? m.gauntlet_history.length : 0,
+          last_history: lastPoint(m), // newest training_history point: Win %, Hit %, Early-Swing %, Avg Combo (Compare Brains)
         };
       })
       .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || a.name.localeCompare(b.name));
+  }
+
+  /** metadata.json training_history of one brain (newest last; one point per autosave), [] for none. */
+  history(name) {
+    if (!this.has(name)) throw fail(404, `brain "${name}" does not exist`);
+    const m = readJson(path.join(this.dir, name, META), {}) || {};
+    return Array.isArray(m.training_history) ? m.training_history.filter((p) => p && typeof p === 'object') : [];
+  }
+
+  /** Free name for Clone Brain: default_brain -> default_brain_pro (then _pro2, _pro3 ...). */
+  cloneName(src) {
+    const base = `${String(src).slice(0, 58)}_pro`;
+    let name = base;
+    for (let n = 2; fs.existsSync(path.join(this.dir, name)); n += 1) name = `${base}${n}`;
+    return name;
   }
 
   /** metadata.json gauntlet_history of one brain (newest last), [] for none. */
@@ -241,4 +257,13 @@ function lastGauntlet(meta) {
   return { tier: String(c.tier || '?'), win_pct: typeof c.win_pct === 'number' ? c.win_pct : null, matches: c.matches || 0, at: c.at || null };
 }
 
-module.exports = { Models, lastGauntlet, NAME_RE, validName, DEFAULT_BRAIN };
+/** The newest training_history point of a metadata.json (or null). */
+function lastPoint(meta) {
+  const h = Array.isArray(meta.training_history) ? meta.training_history : [];
+  const p = h.length ? h[h.length - 1] : null;
+  if (!p || typeof p !== 'object') return null;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return { win_pct: num(p.win_pct), hit_pct: num(p.hit_pct), early_pct: num(p.early_pct), avg_combo: num(p.avg_combo), steps: num(p.steps), t: p.t || null };
+}
+
+module.exports = { Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN };

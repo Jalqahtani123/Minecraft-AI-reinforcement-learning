@@ -9,6 +9,8 @@ const { presetName, PRESETS } = require('./kit');
 const { persistArenaCount, validateCount, validateTeamSize } = require('./counts');
 const { Pacer, StepGapGuard, arenaVerdict } = require('./pacer');
 const { ArenaOptimizer } = require('./optimizer');
+const { Coach } = require('./coach');
+const { ReplayRecorder } = require('./replays');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -48,6 +50,8 @@ class Manager {
     this.gapGuard = new StepGapGuard((cfg.pacer && cfg.pacer.gap_ms) || 250);
     this.optimizer = new ArenaOptimizer(cfg.auto_optimize || {});
     this.evaluating = false; // set by a Pro Gauntlet hello (`eval: true`)
+    this.coach = new Coach(); // Live AI Combat Coach: the last 100 training engagements (bot/coach.js)
+    this.replays = new ReplayRecorder(cfg.replay || {}); // Replay Studio: the last 15 1v1 Match / Fight Bot duels, in memory (bot/replays.js)
     this.downSince = new Map(); // fighter -> when it was last seen going down (3 s arena watchdog)
     this._flowTimer = null;
     this._refereeRetryAt = 0;
@@ -226,6 +230,7 @@ class Manager {
 
   async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
+    if (mode !== this.mode) this.replays.finish('stopped'); // a duel in progress ends with the mode
     const remote = (mode === 'play' && this.target) || (mode === 'match' && this.matchTarget); // another server: no local referee
     if (mode !== 'idle' && mode !== 'screen' && !remote && !this.serverReady) { // Screen Control never needs PaperMC
       if (this.standalone) await this.ensureLocalServer(); // Training / Fight Bot (home server) need PaperMC
@@ -515,7 +520,9 @@ class Manager {
       }
       this.play.applyActions((red && red[0]) || [], (blue && blue[0]) || []);
       await sleep(stepMs);
-      return [this.play.collect()];
+      const res = this.play.collect();
+      this._record([res]);
+      return [res];
     }
     if (this.mode === 'idle' || this.mode === 'screen' || this.paused || !this.arenas.length) {
       await sleep(stepMs);
@@ -538,9 +545,33 @@ class Manager {
     });
     this._flowSample(live, results, Date.now() - t0, stepMs);
     this.viewer.recordStats(this.arenas, results); // dashboard: hit %, per-arena health (all arenas)
+    this._record(results);
     const w = this.currentArena();
     if (w) this.viewer.onStep(w, results[w.index - 1]);
     return results;
+  }
+
+  /** Combat Coach (training arenas) and Replay Studio (1v1 Match / Fight Bot) bookkeeping for one step; never breaks a step. */
+  _record(results) {
+    try {
+      if (['selfplay', 'scripted', 'mannequin'].includes(this.mode) && !this.evaluating) {
+        this.coach.record(this.arenas, results);
+        return;
+      }
+      const brains = (this.viewer.info && this.viewer.info.match) || null;
+      const meta = brains ? { red: brains.red && brains.red.brain, blue: brains.blue && brains.blue.brain } : {};
+      if (this.play && (this.mode === 'play' || this.mode === 'match')) {
+        if (results[0] && results[0].ready) this.replays.step(this.mode === 'match' ? 'match' : 'fight', this.play.telemetry(), null, { ...meta, server: true });
+      } else if (this.mode === 'match' && this.arenas[0]) {
+        const a = this.arenas[0];
+        const r = results[0];
+        if (!r || !r.ready) return;
+        this.replays.step('match', a.telemetry(), this.viewer.stepTags ? this.viewer.stepTags(a, r) : null, meta);
+        if (r.done) this.replays.finish(r.reason || 'end', r.winner || null);
+      }
+    } catch (e) {
+      log.warn(`coach / replay bookkeeping: ${e.message}`);
+    }
   }
 
   /** Step-Ack sample for the pacer and the optimizer: live arenas that answered, learner bot steps, valid (>= 0.90) swings. */

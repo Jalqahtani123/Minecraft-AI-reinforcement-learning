@@ -990,6 +990,10 @@ function applyAccess(a) {
   document.body.classList.toggle('spectator', !a.can_control);
   document.body.classList.toggle('thispc', !!a.this_pc);
   $('role').textContent = a.role === 'host' ? (a.this_pc ? 'Host' : 'Host (LAN)') : a.role === 'pin' ? 'Controller' : 'Spectator';
+  // top-bar access indicator (desktop and phone): local host / LAN host / Host PIN holder / view-only spectator
+  const accessText = a.role === 'host' ? (a.this_pc ? 'Local host' : 'Host (LAN)') : a.role === 'pin' ? 'Host PIN' : 'Spectator';
+  $('access-text').textContent = accessText;
+  $('pill-access').dataset.role = a.role === 'host' ? (a.this_pc ? 'local' : 'lan') : a.role === 'pin' ? 'pin' : 'spectator';
   $('btn-pin').hidden = a.can_control;
   $('spectator-note').hidden = a.can_control;
   $('btn-share').hidden = !a.this_pc;
@@ -1786,6 +1790,7 @@ async function loadBrains() {
       if (!to || to === m.name) return Promise.reject(cancelled('rename cancelled'));
       return post('/api/models/rename', { name: m.name, to: to.trim() });
     }));
+    btns.push(brainButton('Clone Brain', `Copies ${m.name} to ${m.name}_pro in one click: an independent copy to experiment on (${m.name} is never changed)`, () => post('/api/models/clone', { name: m.name })));
     btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', () => {
       const to = prompt(`Name for the copy of "${m.name}"`, `${m.name}-copy`);
       if (!to) return Promise.reject(cancelled('duplicate cancelled'));
@@ -2051,6 +2056,439 @@ async function boot() {
   pingLoop();
   connect();
 }
+
+// ---- Section 6: Combat Coach, Replay Studio, Clone / Compare Brains, Training History ------------------------
+const paneOpen = (name) => !$('drawer').classList.contains('closed') && !document.querySelector(`[data-pane="${name}"]`).hidden;
+const numText = (v, unit = '') => (v === null || v === undefined ? '--' : `${typeof v === 'number' && !Number.isInteger(v) ? Number(v.toFixed(2)) : v}${unit}`);
+
+/** Live AI Combat Coach (Coach & Replays tab): metrics of the last 100 engagements and the findings with 1-click fixes. */
+async function loadCoach() {
+  const r = await fetch('/api/coach', { cache: 'no-store' });
+  if (!r.ok) return;
+  const d = await r.json();
+  const m = d.metrics || {};
+  const chip = (label, value, title = '') => `<span class="chip-kpi" title="${esc(title)}"><small>${esc(label)}</small><b>${esc(value)}</b></span>`;
+  $('coach-metrics').innerHTML = m.engagements
+    ? chip('Engagements', `${m.engagements} / ${d.window}`, 'finished training rounds analysed (one round in one arena)') +
+      chip('Early swings', numText(m.early_pct, '%'), 'swings below the 0.90 attack charge') +
+      chip('Retreat', numText(m.retreat_pct, '%'), 'S instead of W right after landing a hit') +
+      chip('Falling crits', numText(m.crit_pct, '%'), 'share of landed hits') +
+      chip('Hit %', numText(m.hit_pct, '%')) +
+      chip('Win %', numText(m.win_pct, '%')) +
+      chip('Avg combo', numText(m.avg_combo)) +
+      chip('Dmg ratio', numText(m.damage_ratio), 'damage dealt / damage taken')
+    : '<span class="meta">Waiting for training rounds: the coach reads the learner in every training arena (not 1v1 Match, Fight Bot or the Gauntlet).</span>';
+  const list = $('coach-findings');
+  list.replaceChildren();
+  if (m.engagements && m.engagements < d.min_engagements) {
+    list.innerHTML = `<li class="ok"><span class="meta">Collecting: ${m.engagements} of ${d.min_engagements} engagements before the first verdict.</span></li>`;
+  } else if (m.engagements && !d.findings.length) {
+    list.innerHTML = '<li class="ok"><b>No problems found</b><span class="meta">Spacing, cooldown discipline, pressure and crits all look healthy in the last engagements.</span></li>';
+  }
+  for (const f of d.findings) {
+    const li = document.createElement('li');
+    li.className = `sev-${f.severity}`;
+    li.innerHTML = '<b></b><span class="meta"></span>';
+    li.querySelector('b').textContent = f.title;
+    li.querySelector('.meta').textContent = f.applied ? `${f.detail} ${f.applied}.` : f.detail;
+    if (f.fix) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'primary';
+      b.dataset.control = '';
+      b.textContent = f.fix.label;
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          status('coach-status', (await post('/api/coach/fix', { id: f.id })).message, 'ok');
+          await loadCoach();
+        } catch (e) {
+          status('coach-status', e.message, 'err');
+          b.disabled = false;
+        }
+      });
+      li.appendChild(b);
+    }
+    list.appendChild(li);
+  }
+}
+setInterval(() => {
+  if (paneOpen('coach')) loadCoach().catch(() => {});
+}, 3000);
+
+// Replay Studio: top-down canvas, reach rings, damage / reward tags, both fighters' keys, scrub, speed and frame step.
+const rp = { list: [], rep: null, idx: 0, cursor: 0, playing: false, speed: 1, lastT: 0 };
+const TEAM_COLOR = { TeamA: '#ff4757', TeamB: '#38bdf8' };
+const REPLAY_REACH = 3.0; // vanilla melee reach (blocks): the ring around each fighter
+async function loadReplays() {
+  const r = await fetch('/api/replays', { cache: 'no-store' });
+  if (!r.ok) return;
+  const d = await r.json();
+  rp.list = d.replays || [];
+  const sel = $('replay-pick');
+  const keep = sel.value;
+  sel.replaceChildren(...rp.list.map((x) => {
+    const who = x.meta && (x.meta.red || x.meta.blue) ? `${x.meta.red || 'active'} vs ${x.meta.blue || 'active'}` : x.names.join(' vs ');
+    const win = x.winner ? ` - ${x.winner === 'red' ? 'Red' : 'Blue'} won` : '';
+    return new Option(`${x.label} ${new Date(x.started_at).toLocaleTimeString()} - ${who} - ${x.duration_s} s${win}`, x.id);
+  }));
+  const empty = !rp.list.length;
+  $('replay-empty').hidden = !empty;
+  for (const id of ['replay-canvas', 'rp-scrub']) $(id).hidden = empty;
+  document.querySelector('#replay-studio .rp-controls').hidden = empty;
+  if (empty) {
+    rp.rep = null;
+    $('replay-hud').replaceChildren();
+    return;
+  }
+  sel.value = rp.list.some((x) => x.id === keep) ? keep : rp.list[0].id;
+  if (!rp.rep || rp.rep.id !== sel.value) await openReplay(sel.value);
+}
+async function openReplay(id) {
+  const r = await fetch(`/api/replays/${encodeURIComponent(id)}`, { cache: 'no-store' });
+  if (!r.ok) return;
+  const rep = await r.json();
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const fr of rep.frames) {
+    for (const f of fr.f) {
+      if (!f) continue;
+      x0 = Math.min(x0, f[0]); x1 = Math.max(x1, f[0]);
+      z0 = Math.min(z0, f[2]); z1 = Math.max(z1, f[2]);
+    }
+  }
+  const span = rep.frames.length > 1 ? rep.frames[rep.frames.length - 1].t : 0;
+  if (rep.frames.length > 1 && !(span >= (rep.frames.length - 1) * 10)) rep.frames.forEach((fr, n) => (fr.t = n * 50)); // no usable clock: 20 steps/s
+  const pad = REPLAY_REACH + 1;
+  rep.bounds = { x0: x0 - pad, x1: x1 + pad, z0: z0 - pad, z1: z1 + pad };
+  rp.rep = rep;
+  rp.playing = false;
+  $('rp-play').textContent = 'Play';
+  $('rp-scrub').max = String(rep.frames.length - 1);
+  seekFrame(0);
+}
+function seekFrame(i) {
+  const rep = rp.rep;
+  if (!rep) return;
+  rp.idx = clamp(Math.round(i), 0, rep.frames.length - 1);
+  rp.cursor = rep.frames[rp.idx].t;
+  $('rp-scrub').value = String(rp.idx);
+  drawReplay();
+}
+function drawReplay() {
+  const rep = rp.rep;
+  const cv = $('replay-canvas');
+  if (!rep || !cv.offsetParent) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const h = Math.max(1, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w;
+    cv.height = h;
+  }
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  const b = rep.bounds;
+  const scale = Math.min(w / (b.x1 - b.x0), h / (b.z1 - b.z0));
+  const ox = (w - (b.x1 - b.x0) * scale) / 2;
+  const oz = (h - (b.z1 - b.z0) * scale) / 2;
+  const px = (x) => ox + (x - b.x0) * scale;
+  const pz = (z) => oz + (z - b.z0) * scale;
+  g.strokeStyle = '#16213a';
+  g.lineWidth = 1;
+  for (let x = Math.ceil(b.x0); x <= b.x1; x += 1) {
+    g.beginPath(); g.moveTo(px(x), 0); g.lineTo(px(x), h); g.stroke();
+  }
+  for (let z = Math.ceil(b.z0); z <= b.z1; z += 1) {
+    g.beginPath(); g.moveTo(0, pz(z)); g.lineTo(w, pz(z)); g.stroke();
+  }
+  const fr = rep.frames[rp.idx];
+  g.font = `${11 * dpr}px ui-monospace, monospace`;
+  g.textAlign = 'center';
+  fr.f.forEach((f, i) => {
+    if (!f) return;
+    const [x, , z, yaw, , , , , blocking, out] = f;
+    const color = TEAM_COLOR[rep.teams[i]] || '#e2e8f0';
+    const cx = px(x);
+    const cz = pz(z);
+    g.globalAlpha = out ? 0.3 : 1;
+    g.setLineDash([4 * dpr, 4 * dpr]); // 3-block reach ring
+    g.strokeStyle = color;
+    g.lineWidth = 1 * dpr;
+    g.beginPath(); g.arc(cx, cz, REPLAY_REACH * scale, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    g.lineWidth = 2 * dpr; // look direction (mineflayer yaw 0 faces -Z)
+    g.beginPath(); g.moveTo(cx, cz); g.lineTo(cx - Math.sin(yaw) * 1.6 * scale, cz - Math.cos(yaw) * 1.6 * scale); g.stroke();
+    g.fillStyle = color;
+    g.beginPath(); g.arc(cx, cz, Math.max(5 * dpr, 0.35 * scale), 0, Math.PI * 2); g.fill();
+    if (blocking) {
+      g.strokeStyle = '#fbbf24';
+      g.beginPath(); g.arc(cx, cz, Math.max(8 * dpr, 0.55 * scale), 0, Math.PI * 2); g.stroke();
+    }
+    g.fillStyle = '#e2e8f0';
+    g.fillText(rep.names[i], cx, cz - Math.max(10 * dpr, 0.6 * scale));
+    g.globalAlpha = 1;
+  });
+  // tags of the last 0.75 s float up and fade: newest first, at most 3 per fighter so a flurry stays readable
+  const shown = new Map();
+  for (let k = rp.idx; k >= 0 && fr.t - rep.frames[k].t <= 750; k -= 1) {
+    const age = (fr.t - rep.frames[k].t) / 750;
+    for (const t of rep.frames[k].tags) {
+      const f = fr.f[t.i];
+      const n = shown.get(t.i) || 0;
+      if (!f || n >= 3) continue;
+      shown.set(t.i, n + 1);
+      g.globalAlpha = 1 - age;
+      g.fillStyle = t.kind === 'dmg' ? '#ff5468' : t.delta >= 0 ? '#34d399' : '#fb923c';
+      const label = t.kind === 'dmg' ? `${t.label} HP` : `${t.label} ${t.delta >= 0 ? '+' : ''}${t.delta}`;
+      g.fillText(label, px(f[0]), pz(f[2]) - (24 + 13 * n) * dpr - age * 12 * dpr);
+    }
+  }
+  g.globalAlpha = 1;
+  $('rp-time').textContent = `${(fr.t / 1000).toFixed(1)} / ${(rep.frames[rep.frames.length - 1].t / 1000).toFixed(1)} s`;
+  const keyNames = ['W', 'A', 'S', 'D', 'SPRINT', 'JUMP', 'LMB', 'RMB'];
+  $('replay-hud').innerHTML = rep.names.map((name, i) => {
+    const f = fr.f[i];
+    if (!f) return '';
+    const hp = f[5] === null ? null : f[5];
+    const keys = keyNames.map((k, bit) => `<span class="${f[6] & (1 << bit) ? 'on' : ''}">${k}</span>`).join('');
+    return `<div class="rp-fighter ${rep.teams[i] === 'TeamB' ? 'b' : 'a'}"><div class="rp-name" title="${esc(name)}">${esc(name)}</div>` +
+      `<div class="rp-bars"><div class="bar"><i style="width:${hp === null ? 100 : (hp / 20) * 100}%"></i></div><div class="cd" style="width:${Math.round((f[7] ?? 1) * 100)}%"></div></div>` +
+      `<span class="num">${hp === null ? '?' : hp.toFixed(1)}</span><div class="rp-keys">${keys}</div></div>`;
+  }).join('');
+}
+function replayLoop(now) {
+  if (rp.playing && rp.rep) {
+    const dt = Math.min(250, now - rp.lastT);
+    rp.cursor += dt * rp.speed;
+    const frames = rp.rep.frames;
+    while (rp.idx < frames.length - 1 && frames[rp.idx + 1].t <= rp.cursor) rp.idx += 1;
+    $('rp-scrub').value = String(rp.idx);
+    if (rp.idx >= frames.length - 1) {
+      rp.playing = false;
+      $('rp-play').textContent = 'Replay';
+    }
+    drawReplay();
+  }
+  rp.lastT = now;
+  requestAnimationFrame(replayLoop);
+}
+requestAnimationFrame(replayLoop);
+$('replay-pick').addEventListener('change', () => openReplay($('replay-pick').value));
+$('replay-refresh').addEventListener('click', () => loadReplays().catch(() => {}));
+$('rp-scrub').addEventListener('input', () => {
+  rp.playing = false;
+  $('rp-play').textContent = 'Play';
+  seekFrame(Number($('rp-scrub').value));
+});
+$('rp-play').addEventListener('click', () => {
+  if (!rp.rep) return;
+  if (!rp.playing && rp.idx >= rp.rep.frames.length - 1) seekFrame(0);
+  rp.playing = !rp.playing;
+  $('rp-play').textContent = rp.playing ? 'Pause' : 'Play';
+});
+for (const [id, step] of [['rp-back', -1], ['rp-fwd', 1]]) {
+  $(id).addEventListener('click', () => {
+    rp.playing = false;
+    $('rp-play').textContent = 'Play';
+    seekFrame(rp.idx + step);
+  });
+}
+document.querySelectorAll('#rp-speed [data-speed]').forEach((b) => b.addEventListener('click', () => {
+  rp.speed = Number(b.dataset.speed);
+  document.querySelectorAll('#rp-speed [data-speed]').forEach((x) => x.classList.toggle('on', x === b));
+}));
+setInterval(() => {
+  if (paneOpen('coach') && !rp.playing) loadReplays().catch(() => {});
+}, 10000);
+
+// Training History (Charts tab): the active brain's training_history, one point per autosave.
+let histPoints = [];
+async function loadHistory() {
+  const r = await fetch('/api/history', { cache: 'no-store' });
+  if (!r.ok) return;
+  histPoints = (await r.json()).points || [];
+  drawHistory();
+}
+function drawLines(cv, sets, fixed = null) {
+  if (!cv.offsetParent) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const h = Math.max(1, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w;
+    cv.height = h;
+  }
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  const all = sets.flatMap((s) => s.values.filter((v) => v !== null && v !== undefined));
+  if (!all.length) return;
+  let [lo, hi] = fixed || [Math.min(...all), Math.max(...all)];
+  if (hi - lo < 1e-6) hi = lo + 1;
+  g.strokeStyle = '#1e293b';
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, h - 0.5); g.lineTo(w, h - 0.5); g.stroke();
+  for (const s of sets) {
+    g.strokeStyle = s.color;
+    g.lineWidth = 1.5 * dpr;
+    g.beginPath();
+    let pen = false;
+    s.values.forEach((v, n) => {
+      if (v === null || v === undefined) {
+        pen = false;
+        return;
+      }
+      const x = s.values.length < 2 ? w / 2 : (n / (s.values.length - 1)) * w;
+      const y = h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
+      if (!pen) g.moveTo(x, y);
+      else g.lineTo(x, y);
+      pen = true;
+    });
+    g.stroke();
+  }
+}
+function drawHistory() {
+  const pts = histPoints;
+  $('hist-empty').hidden = pts.length > 0;
+  const col = (k) => pts.map((p) => (typeof p[k] === 'number' ? p[k] : null));
+  const last = pts[pts.length - 1] || {};
+  $('h-elo').textContent = numText(last.elo === undefined ? null : Math.round(last.elo));
+  $('h-pct').textContent = `${numText(last.win_pct, '%')} / ${numText(last.hit_pct, '%')} / ${numText(last.early_pct, '%')}`;
+  $('h-combo').textContent = numText(last.avg_combo);
+  drawLines(document.querySelector('canvas[data-hist="elo"]'), [{ values: col('elo'), color: '#22d3ee' }]);
+  drawLines(document.querySelector('canvas[data-hist="pct"]'), [
+    { values: col('win_pct'), color: '#34d399' },
+    { values: col('hit_pct'), color: '#22d3ee' },
+    { values: col('early_pct'), color: '#fb923c' },
+  ], [0, 100]);
+  drawLines(document.querySelector('canvas[data-hist="combo"]'), [{ values: col('avg_combo'), color: '#fbbf24' }]);
+}
+setInterval(() => {
+  if (paneOpen('charts')) loadHistory().catch(() => {});
+}, 60000);
+
+// Compare Brains modal: two brains side by side (table + radar).
+let cmpBrains = [];
+async function openCompare() {
+  const d = await fetchBrains();
+  cmpBrains = d.models;
+  if (cmpBrains.length < 1) {
+    status('brains-status', 'No saved brains to compare yet.', 'err');
+    return;
+  }
+  for (const id of ['cmp-a', 'cmp-b']) $(id).replaceChildren(...cmpBrains.map((m) => new Option(m.display_name || m.name, m.name)));
+  $('cmp-a').value = cmpBrains.some((m) => m.name === d.active) ? d.active : cmpBrains[0].name;
+  const other = cmpBrains.find((m) => m.name !== $('cmp-a').value);
+  $('cmp-b').value = other ? other.name : cmpBrains[0].name;
+  $('compare-dialog').hidden = false;
+  await renderCompare();
+}
+async function gauntletCard(name) {
+  const r = await fetch(`/api/gauntlet?brain=${encodeURIComponent(name)}`, { cache: 'no-store' });
+  if (!r.ok) return null;
+  const h = (await r.json()).history || [];
+  return h.length ? h[h.length - 1] : null;
+}
+async function renderCompare() {
+  const pick = [$('cmp-a').value, $('cmp-b').value].map((n) => cmpBrains.find((m) => m.name === n) || null);
+  const cards = await Promise.all(pick.map((m) => (m ? gauntletCard(m.name) : null)));
+  const hist = (m, k) => (m && m.last_history && m.last_history[k] !== null && m.last_history[k] !== undefined ? m.last_history[k] : null);
+  const rows = [
+    ['Elo', (m) => (m && m.elo !== null ? Math.round(m.elo) : '--')],
+    ['Steps', (m) => (m ? Number(m.total_steps || 0).toLocaleString() : '--')],
+    ['Rounds', (m) => (m ? Number(m.episodes || 0).toLocaleString() : '--')],
+    ['Hit %', (m) => numText(hist(m, 'hit_pct'), '%')],
+    ['Win %', (m) => numText(hist(m, 'win_pct'), '%')],
+    ['Early-Swing %', (m) => numText(hist(m, 'early_pct'), '%')],
+    ['Avg Combo', (m) => numText(hist(m, 'avg_combo'))],
+    ['Gauntlet tier', (m, c) => (c ? `${c.tier} (${Math.round(c.win_pct)}%)` : 'not run')],
+    ['Cooldown accuracy', (m, c) => numText(c && c.cooldown_accuracy_pct, '%')],
+    ['Kit', (m) => (m && m.kit_preset ? KITS[m.kit_preset] || m.kit_preset : '--')],
+  ];
+  $('cmp-table').tBodies[0].innerHTML = '<tr><th></th><th class="a">A</th><th class="b">B</th></tr>' +
+    `<tr><td>Brain</td><td>${esc(pick[0] ? pick[0].name : '--')}</td><td>${esc(pick[1] ? pick[1].name : '--')}</td></tr>` +
+    rows.map(([label, f]) => `<tr><td>${esc(label)}</td><td>${esc(f(pick[0], cards[0]))}</td><td>${esc(f(pick[1], cards[1]))}</td></tr>`).join('');
+  // radar: every axis scaled to 0..1
+  const axes = [
+    ['Elo', (m) => (m && m.elo !== null ? clamp(m.elo / 3500, 0, 1) : 0)],
+    ['Hit %', (m) => (hist(m, 'hit_pct') || 0) / 100],
+    ['Win %', (m) => (hist(m, 'win_pct') || 0) / 100],
+    ['Discipline', (m) => (hist(m, 'early_pct') === null ? 0 : clamp(1 - hist(m, 'early_pct') / 50, 0, 1))],
+    ['Combo', (m) => clamp((hist(m, 'avg_combo') || 0) / 4, 0, 1)],
+    ['Gauntlet', (m, c) => (c ? c.win_pct / 100 : 0)],
+  ];
+  const cv = $('cmp-radar');
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const h = Math.max(1, Math.round(cv.clientHeight * dpr));
+  cv.width = w;
+  cv.height = h;
+  const g = cv.getContext('2d');
+  const cx = w / 2;
+  const cy = h / 2;
+  const R = Math.min(w, h) / 2 - 30 * dpr;
+  const at = (k, v) => {
+    const a = -Math.PI / 2 + (k / axes.length) * Math.PI * 2;
+    return [cx + Math.cos(a) * R * v, cy + Math.sin(a) * R * v];
+  };
+  g.strokeStyle = '#1e293b';
+  g.fillStyle = '#7a8aa3';
+  g.font = `${11 * dpr}px system-ui, sans-serif`;
+  g.textAlign = 'center';
+  for (const ring of [0.25, 0.5, 0.75, 1]) {
+    g.beginPath();
+    axes.forEach((_, k) => (k ? g.lineTo(...at(k, ring)) : g.moveTo(...at(k, ring))));
+    g.closePath();
+    g.stroke();
+  }
+  axes.forEach(([label], k) => {
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(...at(k, 1)); g.stroke();
+    const [x, y] = at(k, 1.13);
+    g.fillText(label, x, y + 4 * dpr);
+  });
+  [['#ff4757', 0], ['#38bdf8', 1]].forEach(([color, s]) => {
+    if (!pick[s]) return;
+    g.beginPath();
+    axes.forEach(([, f], k) => {
+      const p = at(k, f(pick[s], cards[s]));
+      if (k) g.lineTo(...p);
+      else g.moveTo(...p);
+    });
+    g.closePath();
+    g.globalAlpha = 0.25;
+    g.fillStyle = color;
+    g.fill();
+    g.globalAlpha = 1;
+    g.strokeStyle = color;
+    g.lineWidth = 2 * dpr;
+    g.stroke();
+  });
+}
+$('btn-compare').addEventListener('click', () => openCompare().catch((e) => status('brains-status', e.message, 'err')));
+for (const id of ['cmp-a', 'cmp-b']) $(id).addEventListener('change', () => renderCompare().catch(() => {}));
+
+// refresh a pane when it is shown
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.tab === 'coach') {
+    loadCoach().catch(() => {});
+    loadReplays().catch(() => {});
+  }
+  if (b.dataset.tab === 'charts') loadHistory().catch(() => {});
+}));
+$('btn-drawer').addEventListener('click', () => {
+  if (paneOpen('coach')) {
+    loadCoach().catch(() => {});
+    loadReplays().catch(() => {});
+  }
+  if (paneOpen('charts')) loadHistory().catch(() => {});
+});
+window.addEventListener('resize', () => {
+  drawReplay();
+  drawHistory();
+});
+$('pill-access').addEventListener('click', () => {
+  if (!access.can_control) $('btn-pin').click();
+  else if (access.this_pc) showDrawerTab('more');
+});
 
 let prev = performance.now();
 renderer.setAnimationLoop(() => {

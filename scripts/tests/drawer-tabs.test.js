@@ -14,6 +14,7 @@ const EXPECTED = {
   brains: ['brain-new', 'brain-list', 'skill-list', 'trash-list'],
   tuning: ['tuning-save', 'presets', 'combat', 'rewards', 'team-select'],
   telemetry: ['telemetry', 'workers', 'hw-select'],
+  coach: ['coach-metrics', 'coach-findings', 'replay-pick', 'replay-canvas', 'rp-scrub', 'rp-play'],
 };
 
 function pane(name) {
@@ -23,7 +24,7 @@ function pane(name) {
 }
 
 test('the drawer tabs each have a button and a pane with their controls; Deploy and a match tab are gone', () => {
-  assert.deepStrictEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ['brains', 'tuning', 'telemetry', 'charts', 'more']);
+  assert.deepStrictEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ['brains', 'coach', 'tuning', 'telemetry', 'charts', 'more']);
   assert.doesNotMatch(html, /data-pane="(deploy|match)"|id="deploy-form"|DEPLOY TO SERVER/i);
   for (const [name, ids] of Object.entries(EXPECTED)) {
     assert.match(html, new RegExp(`data-tab="${name}"`), `${name} tab button`);
@@ -83,7 +84,8 @@ test('live DOM: each tab becomes visible with its controls, the others hide', { 
           const visible = await page.locator(`[data-pane="${other}"]`).isVisible();
           assert.strictEqual(visible, other === name, `${other} visible=${visible} while ${name} selected`);
         }
-        if (!spectator || name === 'telemetry') assert.ok(await page.locator(`#${ids[0]}`).isVisible(), `#${ids[0]} visible in ${name}`);
+        // Telemetry and Coach & Replays are read-only for spectators (the coach's fix buttons are host-only: data-control)
+        if (!spectator || name === 'telemetry' || name === 'coach') assert.ok(await page.locator(`#${ids[0]}`).isVisible(), `#${ids[0]} visible in ${name}`);
         else assert.ok(await page.locator(`[data-pane="${name}"] .view-only`).isVisible(), `${name} shows the view-only note`);
       }
       await page.close();

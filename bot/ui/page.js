@@ -33,6 +33,7 @@ module.exports = String.raw`<!doctype html>
       <div class="pill"><label>Mode</label><b id="mode">--</b></div>
       <div class="pill adv" id="pill-hw" title="Hardware the AI brain runs on"><label>Hardware</label><b id="gpu">--</b></div>
       <div class="pill adv"><label>Win %</label><b id="win">--</b></div>
+      <button type="button" class="pill access" id="pill-access" title="How you are connected: Local host = this PC; Host (LAN) = another device on your network; Host PIN = a remote visitor who entered the PIN; Spectator = view only (click to enter the Host PIN)"><label>Access</label><b id="access-text">--</b></button>
       <div id="conn" class="conn connecting" role="status" aria-live="polite" title="Connection to the backend"><i></i><span id="conn-text">Connecting...</span></div>
     </div>
     <div class="actions">
@@ -235,6 +236,7 @@ module.exports = String.raw`<!doctype html>
       <div class="tabs" role="tablist">
         <button type="button" id="drawer-close" class="ghost" aria-label="Collapse the control hub" title="Collapse">&times;</button>
         <button role="tab" data-tab="brains" class="on">Brains &amp; Skills</button>
+        <button role="tab" data-tab="coach">Coach &amp; Replays</button>
         <button role="tab" data-tab="tuning" class="adv">Tuning</button>
         <button role="tab" data-tab="telemetry" class="adv">Telemetry</button>
         <button role="tab" data-tab="charts" class="adv">Charts</button>
@@ -255,6 +257,7 @@ module.exports = String.raw`<!doctype html>
             <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
             <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
           </form>
+          <div class="buttons brain-tools"><button type="button" id="btn-compare" title="Side by side: Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo and the latest Pro Gauntlet tier of two brains, with a radar chart">Compare Brains</button></div>
           <ul id="brain-list" class="rows"></ul>
           <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
           <ul id="skill-list" class="rows" hidden></ul>
@@ -271,6 +274,30 @@ module.exports = String.raw`<!doctype html>
             <div class="status g-status"></div>
           </div>
           <div id="brains-status" class="status"></div>
+        </section>
+
+        <section class="tab" data-pane="coach" hidden>
+          <h3>Live AI Combat Coach <small>the last 100 training engagements (one finished round in one arena); a 1-click fix changes config/rewards.json or config/settings.json, never a brain</small></h3>
+          <div id="coach" class="coach">
+            <div id="coach-metrics" class="coach-metrics"><span class="meta">Waiting for training rounds...</span></div>
+            <ul id="coach-findings" class="coach-findings"></ul>
+            <div id="coach-status" class="status"></div>
+          </div>
+          <h3>Replay Studio <small>the last 15 1v1 Match and Fight Bot duels, kept in memory until the dashboard restarts (nothing is written to disk)</small></h3>
+          <div id="replay-studio" class="replay">
+            <div class="rp-pick"><select id="replay-pick" aria-label="Pick a recorded duel"></select><button type="button" id="replay-refresh" class="ghost">Refresh</button></div>
+            <p class="hint" id="replay-empty">No duels recorded yet. Play a 1v1 Match or use Fight Bot: every round is kept here (the last 15).</p>
+            <canvas id="replay-canvas" height="300" aria-label="Replay: top-down view with 3-block reach rings, damage and reward tags"></canvas>
+            <input type="range" id="rp-scrub" min="0" max="0" value="0" step="1" aria-label="Scrub through the replay">
+            <div class="rp-controls">
+              <button type="button" id="rp-back" title="One frame back (pauses)" aria-label="Previous frame">&#9664;|</button>
+              <button type="button" id="rp-play" class="primary">Play</button>
+              <button type="button" id="rp-fwd" title="One frame forward (pauses)" aria-label="Next frame">|&#9654;</button>
+              <span class="rp-speed" id="rp-speed" role="group" aria-label="Playback speed"><button type="button" data-speed="0.25">0.25x</button><button type="button" data-speed="0.5">0.5x</button><button type="button" data-speed="1" class="on">1x</button><button type="button" data-speed="2">2x</button></span>
+              <span id="rp-time" class="meta">0.0 / 0.0 s</span>
+            </div>
+            <div id="replay-hud" class="rp-hud"></div>
+          </div>
         </section>
 
         <section class="tab adv" data-pane="tuning" data-locked hidden>
@@ -375,6 +402,11 @@ module.exports = String.raw`<!doctype html>
           <div class="chart"><div class="chart-h"><span>Steps/s</span><b id="c-sps">--</b></div><canvas data-chart="sps" height="90"></canvas></div>
           <div class="chart"><div class="chart-h"><span>Win %</span><b id="c-win">--</b></div><canvas data-chart="win" height="90"></canvas></div>
           <div class="chart"><div class="chart-h"><span>Hit %</span><b id="c-hit">--</b></div><canvas data-chart="hit" height="90"></canvas></div>
+          <h3>Training History <small>the active brain, one point per autosave (metadata.json training_history)</small></h3>
+          <p class="hint" id="hist-empty">No history yet: a point is added every time training autosaves this brain.</p>
+          <div class="chart"><div class="chart-h"><span>Elo</span><b id="h-elo">--</b></div><canvas data-hist="elo" height="90"></canvas></div>
+          <div class="chart"><div class="chart-h"><span class="legend"><i class="sw win"></i>Win % <i class="sw hit"></i>Hit % <i class="sw early"></i>Early-Swing %</span><b id="h-pct">--</b></div><canvas data-hist="pct" height="110"></canvas></div>
+          <div class="chart"><div class="chart-h"><span>Avg Combo</span><b id="h-combo">--</b></div><canvas data-hist="combo" height="90"></canvas></div>
         </section>
 
         <section class="tab adv" data-pane="more" hidden>
@@ -443,6 +475,21 @@ module.exports = String.raw`<!doctype html>
         Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
     </form>
     <div id="fight-status" class="status"></div>
+  </div>
+</div>
+
+<!-- Compare Brains (Brains & Skills > Compare Brains) -->
+<div id="compare-dialog" class="modal" hidden>
+  <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+    <button class="modal-close ghost" data-close="compare-dialog" aria-label="Close">&times;</button>
+    <h2 id="compare-title">Compare Brains</h2>
+    <div class="cmp-pick">
+      <label class="field"><span><i class="sw a"></i>Brain A</span><select id="cmp-a" aria-label="Brain A"></select></label>
+      <label class="field"><span><i class="sw b"></i>Brain B</span><select id="cmp-b" aria-label="Brain B"></select></label>
+    </div>
+    <canvas id="cmp-radar" height="260" aria-label="Radar chart of the two brains"></canvas>
+    <table class="rbreak cmp" id="cmp-table"><tbody></tbody></table>
+    <p class="hint">Hit %, Win %, Early-Swing % and Avg Combo come from the brain's last autosave; the tier from its latest 50-Match Pro Gauntlet.</p>
   </div>
 </div>
 

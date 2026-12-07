@@ -17,6 +17,10 @@
 //                                        the tuned *.default.json values in one save (your kit is kept); /api/tuning/reset is an alias
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (the top-bar mode switch)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
+//   POST /api/gauntlet/start {brain?}    GET /api/gauntlet?brain=          (50-Match Pro Gauntlet, rl/gauntlet.py)
+//   GET  /api/coach                      POST /api/coach/fix {id}          (Live AI Combat Coach, bot/coach.js)
+//   GET  /api/replays, /api/replays/<id>                                   (Replay Studio: last 15 1v1 Match / Fight Bot duels, bot/replays.js)
+//   GET  /api/history?brain=             POST /api/models/clone {name}     (training_history charts, Clone Brain -> <name>_pro)
 //   POST /api/auth {pin}                                                  (remote visitors)
 
 const fs = require('fs');
@@ -377,6 +381,28 @@ class Viewer {
     if (this.flashes.length > 60) this.flashes.splice(0, this.flashes.length - 60);
   }
 
+  /** Live AI Combat Coach card: metrics of the last 100 training engagements and the findings with their 1-click fixes. */
+  coachState() {
+    const m = this.manager;
+    const n = (m.arenas || []).length;
+    const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null };
+    return m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
+  }
+
+  /** Reward flashes of one arena step as replay tags: [{name, label, delta}] for both teams. */
+  stepTags(arena, result) {
+    const rewards = this.rewards();
+    const blocked = this.skills.blocked();
+    const out = [];
+    for (const [side, list] of [['red', arena.red], ['blue', arena.blue]]) {
+      (result[side] || []).forEach((bot, k) => {
+        if (!list[k]) return;
+        for (const f of rewardFlashes(bot.events, rewards, blocked)) out.push({ name: list[k].username, label: f.label, delta: f.delta });
+      });
+    }
+    return out;
+  }
+
   frame(consume = true) {
     const m = this.manager;
     const arena = m.currentArena();
@@ -519,6 +545,7 @@ class Viewer {
       return res.end(fs.readFileSync(file));
     }
     if (req.method === 'GET') {
+      const m0 = () => this.manager;
       if (p === '/api/ping') return send(res, 200, { ok: true });
       if (p === '/api/state') {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
@@ -542,6 +569,23 @@ class Viewer {
         const list = this.models.list();
         const activeSaved = list.models.some((b) => b.name === list.active);
         return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
+      }
+      if (p === '/api/coach') return send(res, 200, this.coachState());
+      if (p === '/api/replays') return send(res, 200, { replays: m0().replays.list(), recording: m0().replays.recording(), keep: m0().replays.cfg.keep });
+      if (p.startsWith('/api/replays/')) {
+        const rep = m0().replays.get(decodeURIComponent(p.slice('/api/replays/'.length)));
+        return rep ? send(res, 200, rep) : send(res, 404, { error: 'That replay is no longer kept (only the last 15 duels are).' });
+      }
+      if (p === '/api/history') {
+        // training_history of one brain (one point per autosave): the Charts tab's Elo / Win % / Hit % / Early-Swing % / Avg Combo
+        const name = url.searchParams.get('brain') || this.models.selection().active;
+        let points = [];
+        try {
+          points = this.models.history(name);
+        } catch (_) {
+          /* a brain that is not saved yet has no history */
+        }
+        return send(res, 200, { brain: name, points });
       }
       if (p === '/api/gauntlet') {
         // 50-Match Pro Gauntlet: the live run (info.gauntlet) and one brain's saved scorecards (metadata.json gauntlet_history)
@@ -705,6 +749,32 @@ class Viewer {
       case '/api/models/duplicate': {
         const copy = this.models.duplicate(String(body.name || ''), body.to ? String(body.to) : undefined);
         return { ...this.models.list(), message: `Duplicated ${body.name} to ${copy}` };
+      }
+      case '/api/models/clone': {
+        // Clone Brain: default_brain -> default_brain_pro, an independent copy to experiment on (the original is only read)
+        const src = String(body.name || '').trim() || this.models.selection().active;
+        const copy = this.models.duplicate(src, this.models.cloneName(src));
+        return { ...this.models.list(), clone: copy, message: `Cloned ${src} to ${copy} (an independent copy: weights, metadata, skills and history). ${src} is unchanged.` };
+      }
+      case '/api/coach/fix': {
+        // Combat Coach 1-click fix: only config/rewards.json or config/settings.json change, never a brain file
+        const st = this.coachState();
+        const f = st.findings.find((x) => x.id === String(body.id || ''));
+        if (!f) throw fail(409, 'That coach finding is no longer active: nothing was changed.');
+        if (!f.fix) throw fail(409, f.applied || 'Nothing to apply for this finding.');
+        if (f.fix.rewards) {
+          const values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), f.fix.rewards));
+          m.coach.reset(); // re-measure from scratch with the new rewards
+          return { values, id: f.id, message: `${f.fix.label}: saved to config/rewards.json and used from the next rollout. The coach starts a fresh window.` };
+        }
+        if (f.fix.auto_optimize) {
+          updateSettings(this.settingsFile, (s) => {
+            s.auto_optimize = { ...(s.auto_optimize || {}), enabled: true };
+          });
+          const opt = m.setAutoOptimize(true, f.fix.auto_optimize.start);
+          return { optimizer: opt, id: f.id, message: `Auto Arena Optimizer on: ${opt.active} of ${opt.connected} arenas active, re-tuned every ${opt.window_s} s (saved)` };
+        }
+        throw fail(409, 'Nothing to apply for this finding.');
       }
       case '/api/models/purge': {
         this.models.purge(String(body.id || ''));

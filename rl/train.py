@@ -202,7 +202,8 @@ class Session:
         return self.ckpts.save(self.model, name, elo=self.stats.elo, stage=None if self.fixed else self.cur.stage,
                                kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None),
                                episodes=self.episodes_base + self.stats.episodes, device=self.device,
-                               skills=self.venv.rewards.skills.enabled, skill_modes=self.venv.rewards.skills.modes)
+                               skills=self.venv.rewards.skills.enabled, skill_modes=self.venv.rewards.skills.modes,
+                               history=None if tag else self.stats.history_point())
 
     def final_save(self, reason: str = "quit") -> str:
         """Flush everything for the active brain (weights, metadata, rewards snapshot, frozen-skill snapshots) and
