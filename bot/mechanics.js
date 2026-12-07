@@ -120,4 +120,4 @@ function isEarlySwing(cooldownProgress, minCooldown = 0.88) {
   return cooldownProgress < minCooldown;
 }
 
-module.exports = { Mechanics, MECHANICS_DEFAULTS: DEFAULTS, isCrit, isEarlySwing };
+module.exports = { Mechanics, isCrit, isEarlySwing };

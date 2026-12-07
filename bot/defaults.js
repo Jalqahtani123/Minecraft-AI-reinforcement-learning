@@ -267,10 +267,10 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 function mergeMissing(local, defaults) {
   let added = 0;
   for (const [k, v] of Object.entries(defaults)) {
-    if (!(k in local)) {
-      local[k] = clone(v);
+    if (!(k in local) || (isObj(v) && !isObj(local[k]))) {
+      local[k] = clone(v); // missing, or a whole section replaced by null / a number / a string / a list: back to its defaults
       added += 1;
-    } else if (isObj(local[k]) && isObj(v)) added += mergeMissing(local[k], v);
+    } else if (isObj(v)) added += mergeMissing(local[k], v);
   }
   return added;
 }

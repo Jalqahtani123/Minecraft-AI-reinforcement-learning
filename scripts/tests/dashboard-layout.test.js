@@ -121,3 +121,67 @@ test('live layout: KPI cards 8-10 px under the top bar, arena strip 8-10 px unde
     await browser.close();
   }
 });
+
+test('bottom HUD rules: TEAM A | TEAM B | keys docked as one strip, the keys panel a 3 x 2 block, clear of the open drawer', () => {
+  assert.match(css, /#hud-left \{ position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; align-items: stretch;/);
+  assert.match(css, /#stage-area:has\(#drawer:not\(\.closed\)\) #hud-left \{ max-width: calc\(100% - 412px\); \}/);
+  assert.match(css, /#keys \{ display: grid; grid-template-rows: auto auto; grid-auto-flow: column;/, 'never a tall column floating up into the arena');
+  assert.match(html, /<div id="hud-left">\s*<section id="teams">[\s\S]*<\/section>\s*<div id="keys"/);
+});
+
+test('live layout: bottom HUD aligned on one baseline, same height, no overlap or clipping (1080p at 100 / 125 / 150 %, drawer open or closed)', { skip: !chromium && 'playwright not installed' }, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const [w, h, scale] of [[1920, 1080, 1], [1536, 864, 1.25], [1280, 720, 1.5]]) {
+      for (const [perTeam, drawer] of [[1, false], [1, true], [2, false]]) {
+        const page = await trainingPage(browser, w, h, scale);
+        await page.evaluate(([n, open]) => {
+          const row = (name, hp) => `<div class="hp"><span class="name">${name}</span><div><div class="bar"><i style="width:${hp * 5}%"></i></div><div class="cd" style="width:100%"></div></div><span class="num">${hp.toFixed(1)}</span></div>`;
+          document.getElementById('team-a').innerHTML = Array.from({ length: n }, (_, k) => row(`Red_0${k + 1}`, 17)).join('');
+          document.getElementById('team-b').innerHTML = Array.from({ length: n }, (_, k) => row(`Blue_0${k + 1}`, 20)).join('');
+          document.getElementById('keys-who').textContent = 'Red_01';
+          document.getElementById('drawer').classList.toggle('closed', !open);
+        }, [perTeam, drawer]);
+        await page.waitForTimeout(300); // the drawer slides in over 180 ms
+        const m = await page.evaluate(() => {
+          const r = (q) => document.querySelector(q).getBoundingClientRect();
+          const boxes = { a: r('.team.a'), b: r('.team.b'), keys: r('#keys') };
+          const stage = r('#stage-area');
+          const drawerEl = document.getElementById('drawer');
+          const drawerLeft = drawerEl.classList.contains('closed') ? Infinity : drawerEl.getBoundingClientRect().left;
+          const list = Object.entries(boxes);
+          const overlaps = [];
+          for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const [n1, p] = list[i];
+            const [n2, q] = list[j];
+            if (p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) overlaps.push(`${n1}/${n2}`);
+          }
+          const cut = [...document.querySelectorAll('#hud-left kbd, #hud-left button, #hud-left .name, #hud-left h4')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+          return {
+            sameRow: Math.abs(boxes.keys.top - boxes.a.top) < 1,
+            bottoms: list.map(([, b]) => Math.round(b.bottom)),
+            heights: list.map(([, b]) => Math.round(b.height)),
+            keysH: boxes.keys.height,
+            gapToStageBottom: stage.bottom - Math.max(...list.map(([, b]) => b.bottom)),
+            underDrawer: list.filter(([, b]) => b.right > drawerLeft + 0.5).map(([n]) => n),
+            overlaps,
+            cut,
+          };
+        });
+        const where = `${w}px @ ${scale * 100}%, ${perTeam}v${perTeam}${drawer ? ', drawer open' : ''}`;
+        assert.deepStrictEqual(m.overlaps, [], `${where}: overlap`);
+        assert.deepStrictEqual(m.cut, [], `${where}: clipped text`);
+        assert.deepStrictEqual(m.underDrawer, [], `${where}: hidden under the drawer`);
+        assert.ok(m.keysH <= 72, `${where}: the keys panel is ${m.keysH} px tall (a floating column again?)`);
+        assert.ok(m.gapToStageBottom >= 8 && m.gapToStageBottom <= 12, `${where}: docked ${m.gapToStageBottom} px above the bottom edge`);
+        if (m.sameRow) {
+          assert.ok(Math.max(...m.bottoms) - Math.min(...m.bottoms) <= 1, `${where}: bottoms ${m.bottoms}`);
+          assert.ok(Math.max(...m.heights) - Math.min(...m.heights) <= 1, `${where}: heights ${m.heights}`);
+        } else assert.ok(drawer, `${where}: the strip only wraps when the drawer takes the room`);
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

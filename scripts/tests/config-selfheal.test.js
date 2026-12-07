@@ -133,3 +133,25 @@ test('runtime writers rebuild a settings.json that was deleted while the bot run
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a section replaced by null / a string / a list is restored from the defaults (Node and Python agree), user values are kept', () => {
+  const dir = sandbox();
+  try {
+    const mine = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.default.json')));
+    Object.assign(mine, { viewer: null, match: 'oops', screen: [1, 2], parallel_arenas: 7 });
+    mine.training.net_arch = [64, 64]; // a user value inside an intact section
+    fs.writeFileSync(cfg(dir, 'settings.json'), JSON.stringify(mine));
+    const r = run(dir, process.execPath, ['-e', 'const c = require("./bot/config").load(); console.log(JSON.stringify([c.viewer.port, c.match.target, c.screen.fps, c.parallel_arenas]))']);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const { CANONICAL_SETTINGS } = require('../../bot/defaults');
+    assert.deepStrictEqual(JSON.parse(r.stdout), [CANONICAL_SETTINGS.viewer.port, 'local', CANONICAL_SETTINGS.screen.fps, 7]);
+    const saved = JSON.parse(fs.readFileSync(cfg(dir, 'settings.json')));
+    assert.deepStrictEqual(saved.viewer, CANONICAL_SETTINGS.viewer, 'the repaired section is written back');
+    assert.deepStrictEqual(saved.training.net_arch, [64, 64], 'user values are never overwritten');
+    const p = run(dir, py, ['-B', '-c', 'import json; from rl.config import load_settings; s = load_settings(); print(json.dumps([s["viewer"]["port"], s["match"]["target"], s["parallel_arenas"], s["training"]["net_arch"]]))']);
+    assert.strictEqual(p.status, 0, p.stderr);
+    assert.deepStrictEqual(JSON.parse(p.stdout), [CANONICAL_SETTINGS.viewer.port, 'local', 7, [64, 64]]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

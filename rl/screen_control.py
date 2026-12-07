@@ -28,7 +28,6 @@ from rl.keybinds import EXT, build_keymap, load_keybinds
 VK_F8 = 0x77
 VK_F9 = 0x78  # laptops often bind F8 to Airplane Mode while Fn Lock is off: F9 toggles as well
 CLICK_GAP_S = 0.1  # never click faster than 10 CPS
-HOLD_KEYS = ("forward", "back", "left", "right", "jump", "sprint")
 
 
 class ScreenError(RuntimeError):

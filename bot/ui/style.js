@@ -64,10 +64,13 @@ body.spectator [data-control], body:not(.thispc) [data-thispc] { display: none !
 .banner.info small { color: var(--dim); }
 .banner > div { flex: 1; min-width: 0; }
 
-#hud-left { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;
-  max-width: calc(100% - 24px); z-index: var(--z-hud); pointer-events: none; }
-#teams { display: flex; gap: 10px; }
-.team { background: rgba(13, 20, 34, 0.88); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 190px; }
+/* bottom HUD: TEAM A | TEAM B | live keys docked as one strip along the bottom edge of the arena view, all three the same
+   height (the keys panel is a 3 x 2 block, never a tall column floating up into the arena); it stops short of the open drawer */
+#hud-left { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px;
+  max-width: calc(100% - 20px); z-index: var(--z-hud); pointer-events: none; }
+#stage-area:has(#drawer:not(.closed)) #hud-left { max-width: calc(100% - 412px); }
+#teams { display: flex; align-items: stretch; gap: 8px; }
+.team { background: rgba(13, 20, 34, 0.88); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 190px; box-sizing: border-box; }
 .team h4 { margin: 0 0 4px; font-size: 11px; letter-spacing: 1px; }
 .team.a h4 { color: var(--red); }
 .team.b h4 { color: var(--blue); }
@@ -80,14 +83,14 @@ body.spectator [data-control], body:not(.thispc) [data-thispc] { display: none !
 .hp .cd { height: 2px; background: var(--cyan); margin-top: 1px; }
 .hp.out { opacity: 0.35; }
 .hp .num { font-family: var(--mono); text-align: right; }
-#keys { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; background: rgba(13, 20, 34, 0.88);
-  border: 1px solid var(--line); border-radius: 8px; }
+#keys { display: grid; grid-template-rows: auto auto; grid-auto-flow: column; align-content: center; align-items: center; justify-items: center;
+  gap: 3px 8px; padding: 5px 8px; background: rgba(13, 20, 34, 0.88); border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; }
 #keys .row { display: flex; gap: 3px; }
 #keys kbd { min-width: 26px; padding: 3px 5px; text-align: center; font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line);
   border-radius: 4px; background: #0b1220; transition: background 60ms, color 60ms; }
 #keys kbd.wide { min-width: 52px; }
 #keys kbd.down { background: var(--cyan); color: #04111a; border-color: var(--cyan); }
-#keys small { color: var(--dim); font-size: 10px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#keys small { color: var(--dim); font-size: 10px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .label { position: absolute; transform: translate(-50%, -100%); font: 11px var(--mono); white-space: nowrap; padding: 1px 5px;
   border-radius: 4px; background: rgba(9, 13, 22, 0.75); border: 1px solid var(--line); }
@@ -139,7 +142,6 @@ label.field { display: flex; flex-direction: column; gap: 4px; color: var(--dim)
 .modal-box h2 { margin: 0 0 12px; text-align: center; color: #fff; font-size: 20px; letter-spacing: 1px; }
 .modal-close { position: absolute; top: 8px; right: 8px; font-size: 20px; line-height: 1; padding: 2px 9px; }
 .sub { text-align: center; color: var(--dim); }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .card { display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: flex-start; text-align: center; white-space: normal;
   padding: 18px 14px; border-radius: 12px; background: #0e1626; min-width: 0; }
 .card b { font-size: 16px; color: #fff; }
@@ -208,7 +210,6 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 .stack { display: grid; gap: 8px; }
 .stack label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; }
 .tabs.sub { padding: 6px 0 0; margin-bottom: 6px; }
-.primary-link { display: inline-block; margin-top: 10px; padding: 10px 18px; border-radius: 8px; background: var(--cyan); color: #04111a; font-weight: 700; text-decoration: none; }
 
 /* drawer tabs, telemetry, charts */
 .tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; }
@@ -244,7 +245,6 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi b { font-size: 20px; }
   #hud-left { bottom: 8px; }
-  .cards { grid-template-columns: minmax(0, 1fr); }
   .modal-box { padding: 16px; }
   .pill label { display: none; }
   .pill { min-width: 0; }
@@ -474,8 +474,8 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   .kpi b { font-size: 20px; line-height: 1.2; }
   .quick { gap: 6px; align-items: center; }
   .quick > * { flex: none; }
-  .quick button, .seg button { padding: 4px 10px; font-size: 12px; }
-  label.slider, .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
+  .quick button { padding: 4px 10px; font-size: 12px; }
+  #hero label.slider, #hero .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
   label.slider input[type="range"] { width: 90px; }
   .quick select, .coreskill select { field-sizing: content; min-width: 6em; max-width: 30ch; padding: 3px 6px; font-size: 12px; }
   .coreskill { padding: 2px 4px 2px 10px; }

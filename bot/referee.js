@@ -31,9 +31,12 @@ class Referee {
         clearTimeout(timer);
         resolve();
       });
+      let lastError = null; // mineflayer emits 'error' twice for one refused connection: report it once
       bot.on('error', (e) => {
         clearTimeout(timer);
-        log.warn('Referee error:', e && e.message);
+        const text = (e && (e.message || e.code)) || String(e);
+        if (text !== lastError) log.warn('Referee error:', text);
+        lastError = text;
         reject(e);
       });
       bot.on('kicked', (r) => log.warn('Referee kicked:', String(r).slice(0, 160)));

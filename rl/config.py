@@ -16,10 +16,10 @@ def _merge_missing(local: dict, defaults: dict) -> int:
     """Add keys of `defaults` that `local` lacks (recursively); user values always win."""
     added = 0
     for key, value in defaults.items():
-        if key not in local:
-            local[key] = json.loads(json.dumps(value))
+        if key not in local or (isinstance(value, dict) and not isinstance(local[key], dict)):
+            local[key] = json.loads(json.dumps(value))  # missing, or a section replaced by null / a number / a list: its defaults
             added += 1
-        elif isinstance(local[key], dict) and isinstance(value, dict):
+        elif isinstance(value, dict):
             added += _merge_missing(local[key], value)
     return added
 

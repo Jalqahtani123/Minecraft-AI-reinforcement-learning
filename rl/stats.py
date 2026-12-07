@@ -18,7 +18,6 @@ class TrainingStats:
         self._running = [0.0] * n_envs
         self._swing_hit: deque = deque(maxlen=step_window)
         self._results: deque = deque(maxlen=win_window)
-        self.total_env_steps = 0
         self.elo = float(elo_start)
         self.elo_k = float(elo_k)
         self.opp_rating = float(elo_start)
@@ -53,7 +52,6 @@ class TrainingStats:
             if w in ("red", "blue"):
                 self.record_result(w == "red")
         self._swing_hit.append((swings, hits))
-        self.total_env_steps += len(rewards)
 
     @property
     def episodes(self) -> int:

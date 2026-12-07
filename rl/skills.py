@@ -151,11 +151,6 @@ def resolve_modes(manifests: dict[str, dict], saved: dict | None) -> dict[str, s
     return out
 
 
-def resolve_enabled(manifests: dict[str, dict], saved: dict | None) -> list[str]:
-    """Ids that act in rollouts (active + frozen)."""
-    return [sid for sid, mode in resolve_modes(manifests, saved).items() if mode != "off"]
-
-
 def state_for(manifests: dict[str, dict], modes: dict[str, str] | list[str]) -> dict:
     """The skills section stored in config/settings.json. A plain list means those ids are active, the rest off."""
     if not isinstance(modes, dict):

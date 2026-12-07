@@ -75,6 +75,7 @@ test('autoBrain: the saved active brain, else default_brain / the first brain; d
   const cases = [
     [[], null, { create: 'default_brain' }],
     [[], { active: 'fresh_one', new: true }, { create: 'fresh_one' }], // a brain still pending from an earlier start
+    [['alpha'], { active: 'fresh_one', new: true }, { create: 'fresh_one' }], // regression: pending + a dashboard brain used to throw "not found"
     [['alpha', 'beta'], null, { name: 'alpha' }],
     [['alpha', 'default_brain'], null, { name: 'default_brain' }],
     [['alpha', 'beta'], { active: 'beta' }, { name: 'beta' }],

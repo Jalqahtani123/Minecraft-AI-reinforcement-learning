@@ -56,11 +56,4 @@ class HumanAim {
   }
 }
 
-/** True when `deltaDeg` is (within float error) a whole number of sensitivity steps. */
-function onGcdGrid(deltaDeg, sensitivity, eps = 1e-6) {
-  const g = gcdDegrees(sensitivity);
-  const n = deltaDeg / g;
-  return Math.abs(n - Math.round(n)) < eps * Math.max(1, Math.abs(n));
-}
-
-module.exports = { HumanAim, gcdDegrees, onGcdGrid };
+module.exports = { HumanAim, gcdDegrees };

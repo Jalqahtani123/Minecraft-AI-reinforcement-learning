@@ -198,8 +198,9 @@ function autoBrain(opts, models) {
   if (opts.newBrain) return { create: opts.newBrain };
   if (opts.brain) return { name: opts.brain };
   const sel = models.selection();
+  if (sel.new) return { create: sel.active }; // still pending from an earlier start (not saved yet): keep its name, even beside other brains
   if (models.names().length) return { name: sel.active };
-  return { create: sel.new ? sel.active : 'default_brain' }; // a brain still pending from an earlier start keeps its name
+  return { create: 'default_brain' };
 }
 
 function chooseBrain(choice, opts, models) {

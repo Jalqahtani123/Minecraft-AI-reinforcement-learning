@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Models } = require('../../bot/models');
-const { SkillStore, discover, resolveEnabled } = require('../../bot/skills');
+const { SkillStore, discover, resolveModes } = require('../../bot/skills');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'vexbot-'));
 function brain(dir, name, meta = {}) {
@@ -85,7 +85,7 @@ test('new skill folders appear automatically; invalid ones are reported and skip
   const d = discover(root);
   assert.deepStrictEqual(Object.keys(d.skills), ['mine']);
   assert.strictEqual(d.problems[0].folder, 'bad');
-  assert.deepStrictEqual(resolveEnabled(d.skills, null), []);
+  assert.deepStrictEqual(resolveModes(d.skills, null), { mine: 'off' });
 });
 
 test('toggling a skill persists to settings.json and the active brain metadata, and follows brain switches', () => {

@@ -17,6 +17,8 @@ const BADGE = {
   golden_apple: 'APPLE', heal_potion: 'HEAL', buff_potion: 'BUFF',
 };
 const $ = (id) => document.getElementById(id);
+/** Player names, items and other text from a Minecraft server go into innerHTML only escaped (another server's players pick their names). */
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const at = (obj, x, y, z) => {
   obj.position.set(x, y, z); // Object3D.position is read-only: set its components
@@ -434,7 +436,7 @@ function updateFighters(dt) {
 
     const item = BADGE[f.item] || '';
     v.label.className = `label ${f.team === 'TeamA' ? 'a' : 'b'}${out ? ' out' : ''}`;
-    v.label.innerHTML = `${f.name}${f.hp !== null && f.hp !== undefined ? ` ${Math.ceil(f.hp)}` : ''}${item ? `<span class="badge">[${item}${f.blocking ? '+SHIELD' : ''}]</span>` : f.blocking ? '<span class="badge">[SHIELD]</span>' : ''}`;
+    v.label.innerHTML = `${esc(f.name)}${f.hp !== null && f.hp !== undefined ? ` ${Math.ceil(f.hp)}` : ''}${item ? `<span class="badge">[${esc(item)}${f.blocking ? '+SHIELD' : ''}]</span>` : f.blocking ? '<span class="badge">[SHIELD]</span>' : ''}`;
     placeLabel(v.label, v.pos, 2.25);
   }
 }
@@ -647,7 +649,7 @@ function updateHud(fr) {
       .filter((f) => f.team === team)
       .map((f) => {
         const hp = f.hp === null || f.hp === undefined ? 20 : f.hp;
-        return `<div class="hp${f.eliminated ? ' out' : ''}"><span class="name">${f.name}</span>
+        return `<div class="hp${f.eliminated ? ' out' : ''}"><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
           <div><div class="bar"><i style="width:${(hp / 20) * 100}%"></i></div>
           <div class="cd" style="width:${Math.round((f.cooldown ?? 1) * 100)}%"></div></div>
           <span class="num">${f.hp === null || f.hp === undefined ? '?' : hp.toFixed(1)}</span></div>`;

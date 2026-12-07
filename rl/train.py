@@ -16,7 +16,6 @@ import argparse
 import time
 
 import torch
-from stable_baselines3 import PPO
 
 from rl.frozen import FrozenGuard, GuardedPPO
 from stable_baselines3.common.callbacks import BaseCallback
@@ -509,7 +508,7 @@ def _make_model(env, settings, n_envs, device, ckpts, resume):
 
 def run_training(bridge, settings, device, request, resume=True, terminal=None) -> dict:
     """Train until quit / a restart is requested; returns the next mode request."""
-    t, s, cc = settings["training"], settings["storage"], settings["curriculum"]
+    t, cc = settings["training"], settings["curriculum"]
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     n = validate_arenas(request.get("arenas") or settings["parallel_arenas"])
     team = validate_team_size(request.get("team_size") or settings["team_size"])

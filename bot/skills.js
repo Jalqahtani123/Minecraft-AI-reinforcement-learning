@@ -103,7 +103,6 @@ function resolveModes(manifests, saved) {
 }
 
 /** Ids that act in rollouts (active + frozen). */
-const resolveEnabled = (manifests, saved) => Object.entries(resolveModes(manifests, saved)).filter(([, m]) => m !== 'off').map(([id]) => id);
 
 /** The skills section for settings.json from {id: mode} (an id list means those are active, the rest off). */
 function stateFor(manifests, modes) {
@@ -265,4 +264,4 @@ class SkillStore {
   }
 }
 
-module.exports = { SkillStore, discover, validateManifest, resolveEnabled, resolveModes, stateFor, MODES, blockedRewards, SKILLS_DIR };
+module.exports = { SkillStore, discover, validateManifest, resolveModes, stateFor, MODES, blockedRewards, SKILLS_DIR };

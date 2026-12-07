@@ -194,11 +194,15 @@ class Agent extends EventEmitter {
         clearTimeout(timer);
         reject(new Error(`kicked: ${text}`));
       });
+      let lastError = null; // mineflayer emits 'error' twice for one refused join: log it and show it in the banner once
       bot.on('error', (err) => {
         clearTimeout(timer);
         const text = (err && (err.message || err.code)) || String(err);
-        log.warn(`${this.username} error: ${text}`);
-        this.emit('problem', `${this.username}: ${text}`);
+        if (text !== lastError) {
+          log.warn(`${this.username} error: ${text}`);
+          this.emit('problem', `${this.username}: ${text}`);
+        }
+        lastError = text;
         reject(err instanceof Error ? err : new Error(text));
       });
       bot.once('end', () => {
