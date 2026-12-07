@@ -320,6 +320,11 @@ module.exports = String.raw`<!doctype html>
               <tr data-rb="passive_stall"><td>passive_stall</td><td class="ep">--</td><td class="lv">--</td></tr>
             </tbody>
           </table>
+          <h3>Pro League <small>LEARN 6/6 PFSP opponents: live = last 10 rounds, rolling = last 50; pick = chance per round</small></h3>
+          <table class="rbreak league" id="league-table">
+            <thead><tr><th>Opponent</th><th>Games</th><th>Live</th><th>Rolling</th><th>Pick</th><th>Arenas</th></tr></thead>
+            <tbody><tr><td colspan="6" class="dim">Starts with self-play in LEARN 6/6 (settings: league)</td></tr></tbody>
+          </table>
           <h3>Per-worker health <small>one worker = one arena</small></h3>
           <div id="workers" class="workers"></div>
           <div data-control>

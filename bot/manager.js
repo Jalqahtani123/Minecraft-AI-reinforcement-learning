@@ -406,7 +406,7 @@ class Manager {
    * red[i][k] / blue[i][k]: action of bot k of arena i (blue is null unless Python drives it).
    * All arenas advance concurrently; finished arenas reset in the background.
    */
-  async stepAll(red, blue) {
+  async stepAll(red, blue, ctrl) {
     const stepMs = this.cfg.episode.step_ms;
     if (this.mode === 'play' || (this.mode === 'match' && this.play)) {
       if (!this.play || this.paused) {
@@ -421,6 +421,7 @@ class Manager {
       await sleep(stepMs);
       return this._blank();
     }
+    if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null));
     this.arenas.forEach((a, i) => a.applyActions(red && red[i], blue && blue[i]));
     await sleep(stepMs);
     const results = this.arenas.map((a) => {

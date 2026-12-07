@@ -414,6 +414,8 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
 .rbreak td { padding: 3px 4px; text-align: right; border-top: 1px solid var(--line); }
 .rbreak td:first-child { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .rbreak .pos { color: var(--green); } .rbreak .neg { color: var(--red); }
+.rbreak td.dim { color: var(--dim); text-align: left; }
+.league td:first-child { max-width: 150px; white-space: nowrap; }
 
 /* Portrait phones: no empty band above the arena. Hero controls scroll in one row, the 3D canvas takes the rest. */
 @media (max-width: 760px) and (orientation: portrait) {

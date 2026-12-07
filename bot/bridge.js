@@ -2,6 +2,7 @@
 
 const { WebSocketServer } = require('ws');
 const log = require('./log');
+const { ARCHETYPE_IDS } = require('./archetypes');
 
 /**
  * Local WebSocket server (ws://127.0.0.1:8765) between Node and the Python trainer / player.
@@ -69,6 +70,7 @@ class Bridge {
             kit: m.kit,
             env: this.cfg.env,
             skill: m.skill,
+            archetypes: ARCHETYPE_IDS,
           });
           break;
         case 'hud':
@@ -84,7 +86,7 @@ class Bridge {
           this._send(ws, { type: 'reset_all_result', results: await m.resetAll() });
           break;
         case 'step_all':
-          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue) });
+          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue, msg.blue_ctrl) });
           break;
         case 'release_all_inputs':
           m.releaseAll();

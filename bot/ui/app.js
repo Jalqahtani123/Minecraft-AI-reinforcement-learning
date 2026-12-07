@@ -747,10 +747,35 @@ function updateRewardBreakdown(i) {
     }
   });
 }
+const pctText = (v) => (v === null || v === undefined ? '--' : `${Math.round(v)}%`);
+let leagueSig = '';
+function updateLeague(i) {
+  const rows = (i.league && i.league.rows) || null;
+  const sig = JSON.stringify(rows);
+  if (sig === leagueSig) return;
+  leagueSig = sig;
+  const body = $('league-table').tBodies[0];
+  if (!rows) {
+    body.innerHTML = '<tr><td colspan="6" class="dim">Starts with self-play in LEARN 6/6 (settings: league)</td></tr>';
+    return;
+  }
+  const order = { self: 0, checkpoint: 1, archetype: 2 };
+  const list = [...rows].sort((a, b) => order[a.kind] - order[b.kind] || (a.elo || 0) - (b.elo || 0));
+  body.innerHTML = list
+    .map((r) => {
+      const cls = (v) => (v === null || v === undefined ? '' : v >= 60 ? ' pos' : v < 40 ? ' neg' : '');
+      const name = r.kind === 'checkpoint' ? `Checkpoint ${r.elo} Elo` : r.label;
+      return `<tr title="${esc(r.id)}: ${r.wins}W ${r.losses}L ${r.draws}D"><td>${esc(name)}</td><td>${r.games}</td>` +
+        `<td class="${cls(r.live_win_pct).trim()}">${pctText(r.live_win_pct)}</td><td class="${cls(r.win_pct).trim()}">${pctText(r.win_pct)}</td>` +
+        `<td>${pctText(r.pick_pct)}</td><td>${r.arenas || ''}</td></tr>`;
+    })
+    .join('');
+}
 function updateTelemetry(fr) {
   if (uiMode !== 'advanced') return;
   const i = fr.info || {};
   updateRewardBreakdown(i);
+  updateLeague(i);
   const sys = fr.sys || {};
   $('t-backend').textContent = i.gpu ? `${gpuText(i)} (${i.gpu_device || '?'})` : '--';
   $('t-dtype').textContent = i.dtype || (i.gpu ? 'float32' : '--');

@@ -28,6 +28,7 @@ from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, 
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
+from rl.league import League, Snapshots, active_for, ckpt_key, due_milestones, prune_choice
 from rl.netinfo import dashboard_banner
 from rl.opponent import OpponentPool
 from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
@@ -49,6 +50,10 @@ class Session:
         self.kit = settings["kit"]["preset"]
         self.model = None
         self.pool = None
+        self.league = None  # Pro League (PFSP over self-play, checkpoints and the 8 pro archetypes) in LEARN 6/6
+        self.snaps = None
+        self.league_last_snap = 0
+        self.league_prev_elo = None
         self.paused = False
         self.warmed = False  # LEARN 1/6: the sparring partner has been replaced by neural self-play (survives restarts)
         self.deterministic = False
@@ -80,6 +85,91 @@ class Session:
             self.stats.set_opponent_rating(self.settings["elo"]["opponent_ratings"].get(stage, 700))
         self.stats.reset_results()
         print(f"\n[stage] {stage} ({node_mode}/{variant}) on {self.n} arena(s) of {self.team}v{self.team}")
+        self.setup_league()
+
+    # ---- Pro League (rl/league.py) ------------------------------------------------------------------
+    def league_cfg(self) -> dict:
+        from rl.league import DEFAULTS
+
+        return {**DEFAULTS, **(self.settings.get("league") or {})}
+
+    def setup_league(self) -> None:
+        """On in the league stages (LEARN 6/6) of self-play without a pinned sparring brain; off everywhere else."""
+        pinned = bool(self.pool is not None and self.pool.pinned_sd is not None)
+        on = self.venv.selfplay and self.pool is not None and active_for(self.settings, self.stage, pinned)
+        if not on:
+            if self.league is not None:
+                self.close_league()
+            return
+        if self.league is None:
+            self.league = League(self.league_cfg())
+            self.snaps = Snapshots(self.ckpts, self.loaded_name)
+            loaded = 0
+            for snap in self.snaps.list():
+                try:
+                    self.pool.add_net(ckpt_key(snap["id"]), self.snaps.load(snap["id"]))
+                    self.league.add_checkpoint(snap["id"], snap["elo"])
+                    loaded += 1
+                except Exception as exc:  # an unreadable checkpoint is skipped, never deleted
+                    print(f"[league] checkpoint {snap['id']} skipped: {exc}")
+            self.league.import_stats(self.snaps.index()["stats"])
+            self.league_last_snap = int(self.model.num_timesteps)
+            self.league_prev_elo = float(self.stats.elo)
+            if not loaded:
+                self.league_snapshot("start")
+            n_arch = len(self.league.of_kind("archetype"))
+            print(f"[league] Pro League on: self-play, {len(self.league.of_kind('checkpoint'))} checkpoint(s), {n_arch} pro archetypes (PFSP)")
+        self.venv.set_league(self.league)
+
+    def close_league(self) -> None:
+        self.save_league_stats()
+        for m in self.league.of_kind("checkpoint"):
+            self.pool.drop_net(m.key)
+        self.league = None
+        self.snaps = None
+        self.venv.set_league(None)
+
+    def save_league_stats(self) -> None:
+        if self.league is None or self.snaps is None:
+            return
+        try:
+            self.snaps.save_stats(self.league.export_stats())
+        except Exception as exc:
+            print(f"\n[league] could not save the league table: {exc}")
+
+    def league_snapshot(self, tag: str = "periodic") -> None:
+        """A new historical checkpoint of the live policy (models/<brain>/league/ only; the brain's own files are untouched)."""
+        if self.league is None or self.snaps is None:
+            return
+        cfg = self.league_cfg()
+        try:
+            sd = self.model.policy.state_dict()
+            entry, _ = self.snaps.add(sd, float(self.stats.elo), int(self.model.num_timesteps), int(cfg["max_snapshots"]), tag)
+        except Exception as exc:
+            print(f"\n[league] checkpoint not saved: {exc}")
+            return
+        self.pool.add_net(ckpt_key(entry["id"]), sd)
+        self.league.add_checkpoint(entry["id"], entry["elo"])
+        snaps = [{"id": m.key[5:], "elo": m.elo} for m in self.league.of_kind("checkpoint")]
+        while len(snaps) > max(1, int(cfg["max_snapshots"])):
+            victim = prune_choice(snaps)
+            snaps = [x for x in snaps if x["id"] != victim]
+            self.league.remove_checkpoint(victim)
+            self.pool.drop_net(ckpt_key(victim))
+            self.venv.arena_opp = [self.league.pick() if k == ckpt_key(victim) else k for k in self.venv.arena_opp]
+        print(f"\n[league] checkpoint {entry['id']} ({tag}) added to the Pro League")
+
+    def maybe_league_snapshot(self) -> None:
+        if self.league is None:
+            return
+        cfg = self.league_cfg()
+        steps, elo = int(self.model.num_timesteps), float(self.stats.elo)
+        have = [m.elo for m in self.league.of_kind("checkpoint")]
+        due = due_milestones(self.league_prev_elo if self.league_prev_elo is not None else elo, elo, cfg.get("snapshot_elos"), have)
+        self.league_prev_elo = elo
+        if due or steps - self.league_last_snap >= int(cfg["snapshot_every_steps"]):
+            self.league_snapshot(f"milestone {due[0]}" if due else "periodic")
+            self.league_last_snap = steps
 
     def refresh_opponent(self) -> None:
         self.pool.refresh(self.model.policy)
@@ -97,6 +187,7 @@ class Session:
     def save(self, tag=None):
         """Autosave overwrites only the active brain folder; `save <tag>` writes a new brain folder."""
         name = clean_name(tag) if tag else self.loaded_name
+        self.save_league_stats()
         return self.ckpts.save(self.model, name, elo=self.stats.elo, stage=None if self.fixed else self.cur.stage,
                                kit=self.kit, rewards=read_json(CONFIG_DIR / "rewards.json", None),
                                episodes=self.episodes_base + self.stats.episodes, device=self.device,
@@ -158,6 +249,7 @@ class Session:
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
             "reward_breakdown": self.venv.rewards.breakdown(),
+            "league": {"rows": self.league.table()} if self.league is not None else None,
             **memory_info(self.device),
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
@@ -189,6 +281,9 @@ class Session:
         if self.pool is not None:
             self.pool.refresh(self.model.policy)
             self.pin_sparring()
+            if self.league is not None and (self.snaps is None or self.snaps.brain != self.loaded_name or self.pool.pinned_sd is not None):
+                self.close_league()  # the league's checkpoints belong to the outgoing brain
+            self.setup_league()
 
     def pin_sparring(self) -> None:
         """Optional sparring brain: Team B plays against a frozen copy of it instead of the learner's own snapshots."""
@@ -258,6 +353,11 @@ class Session:
             f" | opponent pool {len(self.pool.history)}/{self.pool.history.maxlen} snapshots in RAM",
             self.storage_line(),
         ]
+        if self.league is not None:
+            rows = [r for r in self.league.table() if r["games"]]
+            worst = sorted((r for r in rows if r["win_pct"] is not None), key=lambda r: r["win_pct"])[:3]
+            lines.append("Pro League: " + (", ".join(f"{r['label']} {r['win_pct']:.0f}% ({r['games']})" for r in worst) or "no rounds yet")
+                         + f" | {len(self.league.of_kind('checkpoint'))} checkpoint(s)")
         return "\n".join(lines)
 
     def handle_command(self, cmd, arg, source="terminal"):
@@ -432,6 +532,7 @@ class TrainCallback(BaseCallback):
         if s.venv.selfplay and self.num_timesteps - self._last_opp >= self.opp_every:
             s.refresh_opponent()
             self._last_opp = self.num_timesteps
+        s.maybe_league_snapshot()
         if self.num_timesteps - self._last_ckpt >= self.every:
             s.save()
             self._last_ckpt = self.num_timesteps

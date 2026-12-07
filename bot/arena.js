@@ -2,6 +2,7 @@
 
 const { Agent } = require('./agent');
 const { Mannequin, ScriptedFighter, SparPartner } = require('./opponents');
+const { createArchetype, isArchetype } = require('./archetypes');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const log = require('./log');
@@ -72,6 +73,8 @@ class Arena {
     this.mannequins = this.blue.map(() => new Mannequin('stand'));
     this.scripted = this.blue.map(() => new ScriptedFighter());
     this.spar = this.blue.map(() => new SparPartner());
+    this.blueCtrl = null; // Pro League / Gauntlet: a scripted pro archetype plays Blue in place of the network (self-play only)
+    this.archCtrls = [];
     this.mode = 'selfplay'; // mannequin | scripted | selfplay
     this.variant = 'stand';
     this.kit = cfg.kit.preset;
@@ -217,6 +220,7 @@ class Arena {
       }
       this.mannequins.forEach((m) => m.reset());
       this.scripted.forEach((s) => s.reset());
+      this.archCtrls.forEach((s) => s.reset());
       this.prevNearest.clear();
       this.lastRetreat.clear();
       this.retreatCount.clear();
@@ -269,8 +273,17 @@ class Arena {
     return list.filter((o) => !o.eliminated && o.entity() && o.entity().position.distanceTo(me.position) <= NEAR_BLOCKS).length;
   }
 
+  /** Blue's controller in self-play: an archetype id (bot/archetypes.js) or null for the neural opponent. */
+  setBlueController(id) {
+    const want = id && isArchetype(id) ? id : null;
+    if (want === this.blueCtrl) return;
+    this.blueCtrl = want;
+    this.archCtrls = want ? this.blue.map(() => createArchetype(want)) : [];
+  }
+
   applyActions(redActs, blueActs) {
     if (!this.isReady()) return;
+    const now = Date.now();
     const env = this.cfg.env;
     this.red.forEach((a, k) => {
       if (!a.eliminated) a.act(decodeAction(redActs && redActs[k], env), this.nearestEnemy(a));
@@ -281,6 +294,7 @@ class Arena {
       let controls;
       if (this.mode === 'mannequin') controls = this.mannequins[k].next();
       else if (this.mode === 'scripted') controls = (this.variant === 'spar' ? this.spar[k] : this.scripted[k]).next(a, target);
+      else if (this.blueCtrl && this.archCtrls[k]) controls = this.archCtrls[k].next(a, target, now);
       else controls = decodeAction(blueActs && blueActs[k], env);
       a.act(controls, target);
     });

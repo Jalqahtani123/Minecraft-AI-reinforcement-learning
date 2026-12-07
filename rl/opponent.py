@@ -72,6 +72,14 @@ class OpponentPool:
         self.latest_sd = self.pinned_sd
         self._net("latest", self.latest_sd)
 
+    def add_net(self, key: str, state_dict: dict) -> None:
+        """Pro League checkpoint (`ckpt:<id>`): a frozen historical policy kept as its own opponent net."""
+        self._net(key, state_dict)  # load_state_dict copies onto the opponent net's device
+
+    def drop_net(self, key: str) -> None:
+        if key not in ("latest",) and not key.startswith("pool"):
+            self.nets.pop(key, None)
+
     def unpin(self) -> None:
         self.pinned_sd = None
 
@@ -94,6 +102,8 @@ class OpponentPool:
             return out
         groups = np.asarray(groups)
         for key in np.unique(groups):
+            if str(key).startswith("arch:"):
+                continue  # a scripted pro archetype plays these bots on the Node side
             rows = np.nonzero(groups == key)[0]
             net = self.nets.get(str(key)) or self.nets["latest"]
             x = torch.as_tensor(obs[rows], dtype=torch.float32, device=self.device)

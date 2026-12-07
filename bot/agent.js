@@ -395,6 +395,16 @@ class Agent extends EventEmitter {
     }
   }
 
+  /** The target's attack charge 0..1: exact for bots; for humans, time since their last seen swing (sword timing). */
+  targetCharge(target, now = Date.now()) {
+    if (!target) return 1;
+    const other = registry.get(target.username);
+    if (other) return other.cooldownProgress();
+    const swung = this.swingSeen.get(target.id);
+    if (!swung) return 1;
+    return Math.min(1, (now - swung) / (this.cfg.combat.sword_cooldown_ticks * 50));
+  }
+
   /** Did the target swing and miss recently? Bots report it; for humans: swing with no damage to us. */
   targetMissedRecently(target, now) {
     const other = registry.get(target.username);

@@ -51,6 +51,8 @@ class ArenaVecEnv(VecEnv):
         self.rewards = RewardCalculator()
         self.stats = stats
         self.opponents = None  # OpponentPool when Team B is driven by the policy
+        self.league = None  # rl.league.League in the Pro League stages (LEARN 6/6): per-arena PFSP opponents
+        self.arena_opp = ["latest"] * self.n_arenas
         self.selfplay = False
         self._actions = None
         self._ready = np.zeros(n, dtype=bool)
@@ -85,11 +87,45 @@ class ArenaVecEnv(VecEnv):
                 blues.append(b)
         return clean_obs(red_obs), clean_obs(blue_obs), bots, blues
 
+    def set_league(self, league) -> None:
+        """Turn the Pro League on (a League) or off (None); every arena gets a fresh opponent from its next tick."""
+        self.league = league
+        self.arena_opp = league.assign(self.n_arenas) if league is not None else ["latest"] * self.n_arenas
+
+    def _assignment(self) -> list:
+        if self.league is not None:
+            return list(self.arena_opp)
+        return self.opponents.assignment(self.n_arenas) if self.opponents else ["latest"] * self.n_arenas
+
+    def _blue_ctrl(self):
+        """Per-arena Blue controller for Node: an archetype name, or None for the neural opponent."""
+        if not self.selfplay:
+            return None
+        return [k[5:] if self.league is not None and k.startswith("arch:") else None for k in self.arena_opp]
+
+    def _league_round_end(self, res) -> list | None:
+        """Pro League bookkeeping for the arenas that just finished: per-opponent result, Elo rating of that opponent
+        (None = unrated archetype), and a new PFSP opponent for the next round."""
+        if self.league is None or not self.selfplay:
+            return None
+        own = self.stats.elo if self.stats is not None else 1000.0
+        ratings = [None] * len(res)
+        for i, r in enumerate(res):
+            if not r.get("done") or i >= self.n_arenas:
+                continue
+            opp = self.arena_opp[i]
+            ratings[i] = self.league.rating(opp, own)
+            w = r.get("winner")
+            self.league.record(opp, "win" if w == "red" else "loss" if w == "blue" else "draw")
+            self.arena_opp[i] = self.league.pick()
+        self.league.set_facing(self.arena_opp)
+        return ratings
+
     def _blue_actions(self):
         if not self.selfplay:
             return None
         groups = []
-        assign = self.opponents.assignment(self.n_arenas) if self.opponents else ["latest"] * self.n_arenas
+        assign = self._assignment()
         for i in range(self.n_arenas):
             groups += [assign[i]] * self.team_size
         if self.opponents is None:
@@ -128,7 +164,7 @@ class ArenaVecEnv(VecEnv):
         self._actions = self.rewards.skills.mask_actions(acts)  # items of switched-off skills become "keep item"
 
     def step_wait(self):
-        msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions()}
+        msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions(), "blue_ctrl": self._blue_ctrl()}
         res = self._results(self.bridge.request(msg, timeout=120))
         self._ticks += 1
         if self._ticks % 400 == 0:
@@ -172,9 +208,10 @@ class ArenaVecEnv(VecEnv):
             seen[j] = 0.0
         self._push_blue(blue_obs, blue_fresh)
 
+        ratings = self._league_round_end(res)
         if self.stats is not None:
             winners = [r.get("winner") if r.get("done") else None for r in res]
-            self.stats.record_tick(rewards, events, dones, winners)
+            self.stats.record_tick(rewards, events, dones, winners, ratings)
         self.active = sum(1 for r in res if r.get("ready"))
         return seen, rewards, dones, infos
 
