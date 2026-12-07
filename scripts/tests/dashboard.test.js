@@ -89,11 +89,15 @@ test('every /api route the frontend calls is implemented by the server', async (
   assert.ok(calls.size >= 10);
   for (const c of calls) assert.ok(server.includes(`'${c}'`), `server has no handler for ${c}`);
   await withServer(async (port) => {
-    for (const p of ['/api/ping', '/api/state', '/api/rewards', '/api/settings', '/api/combat', '/api/skills', '/api/models', '/api/telemetry']) {
+    for (const p of ['/api/ping', '/api/state', '/api/rewards', '/api/settings', '/api/combat', '/api/skills', '/api/models', '/api/brains', '/api/telemetry',
+      '/api/gauntlet', '/api/coach', '/api/replays', '/api/history']) {
       const r = await get(port, p);
       assert.strictEqual(r.status, 200, p + ' ' + r.body);
       JSON.parse(r.body);
     }
+    const models = JSON.parse((await get(port, '/api/models')).body);
+    assert.deepStrictEqual(Object.keys(JSON.parse((await get(port, '/api/brains')).body)), Object.keys(models), '/api/brains is a read-only alias of /api/models');
+    assert.strictEqual((await get(port, '/api/replays/nope')).status, 404);
     const skills = JSON.parse((await get(port, '/api/skills')).body);
     assert.ok(JSON.stringify(skills).includes('"mode"'), 'skills carry their 3-state mode');
   });

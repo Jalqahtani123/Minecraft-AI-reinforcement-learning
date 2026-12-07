@@ -9,7 +9,7 @@
 //   GET  /api/ping, /api/state, /api/rewards, /api/settings
 //   POST /api/rewards (atomic write of config/rewards.json), /api/command {cmd, arg}, /api/watch {arena}
 //   POST /api/settings {compute_device, custom_device}  (Compute Hardware Selector -> config/settings.json)
-//   GET  /api/models                                       POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
+//   GET  /api/models (alias /api/brains)                   POST /api/models/select {name?, opponent?}, /api/models/delete {name}, /api/models/restore {id}
 //   GET  /api/combat, /api/telemetry     POST /api/combat {key: value}, /api/tuning {rewards?, combat?}, /api/arenas {n}, /api/speed {preset}
 //   POST /api/models/create {name}, /api/models/rename {name, to}, /api/models/duplicate {name, to?}, /api/models/purge {id}
 //   GET  /api/skills                     POST /api/skills {id, mode: active|frozen|off} | {modes: {id: mode}}, /api/skills/reset {id}       (skills/<id>/skill.json)
@@ -51,6 +51,7 @@ const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js' };
 const VENDOR = path.join(UI, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
+const NO_REPLAYS = new (require('./replays').ReplayRecorder)(); // stays empty: stands in when the manager has no recorder
 
 /** Non-internal IPv4 addresses of this machine (for the phone URL). */
 function lanAddresses() {
@@ -563,7 +564,7 @@ class Viewer {
         return res.end(img);
       }
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament' });
-      if (p === '/api/models') {
+      if (p === '/api/models' || p === '/api/brains') { // /api/brains: read-only alias
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         // the 1v1 Match selectors list every brain, the active one (saved or not yet), the baselines and valid preselections
         const list = this.models.list();
@@ -571,9 +572,10 @@ class Viewer {
         return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
       }
       if (p === '/api/coach') return send(res, 200, this.coachState());
-      if (p === '/api/replays') return send(res, 200, { replays: m0().replays.list(), recording: m0().replays.recording(), keep: m0().replays.cfg.keep });
+      const rec = () => m0().replays || NO_REPLAYS; // a bare manager (tests, older builds) has no recorder
+      if (p === '/api/replays') return send(res, 200, { replays: rec().list(), recording: rec().recording(), keep: rec().cfg.keep });
       if (p.startsWith('/api/replays/')) {
-        const rep = m0().replays.get(decodeURIComponent(p.slice('/api/replays/'.length)));
+        const rep = rec().get(decodeURIComponent(p.slice('/api/replays/'.length)));
         return rep ? send(res, 200, rep) : send(res, 404, { error: 'That replay is no longer kept (only the last 15 duels are).' });
       }
       if (p === '/api/history') {

@@ -98,7 +98,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 ### Rewards: one source of truth
 
-`config/rewards.default.json` holds every default weight; the Python trainer and the dashboard both read it (the dashboard adds only slider ranges and labels). `config/rewards.json` is your editable copy: **Save & Apply** writes it atomically (all-or-nothing, values outside the slider range, such as a *positive* `missed_swing`, are refused) and **Apply Best Optimization** (top of the Tuning tab) restores it from the default file; the trainer picks it up at the next rollout. The anti-pacifist defaults are `optimal_spacing_per_tick` 0.03 (paused after a 200-tick stall without hits), `facing_away_per_tick` -0.05, `missed_swing` -0.05, `early_swing_penalty` -0.15, and no skill claims them, so they stay on in every skill mode. If your old `config/rewards.json` still has pre-update values, press **Apply Best Optimization**.
+`config/rewards.default.json` holds every default weight; the Python trainer and the dashboard both read it (the dashboard adds only slider ranges and labels). `config/rewards.json` is your editable copy: **Save & Apply** writes it atomically (all-or-nothing, values outside the slider range, such as a *positive* `missed_swing`, are refused) and **Apply Best Optimization** (top of the Tuning tab) restores it from the default file; the trainer picks it up at the next rollout. The anti-pacifist defaults are `optimal_spacing_per_tick` 0.03 (paused after a 200-tick stall without hits), `facing_away_per_tick` -0.05, `missed_swing` -0.05, `early_swing_penalty` -0.28, and no skill claims them, so they stay on in every skill mode. If your old `config/rewards.json` still has pre-update values, press **Apply Best Optimization**.
 
 ### Reading the dashboard
 
@@ -117,7 +117,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
   * Blocking projects a **hexagonal shield** in front of the off-hand.
 * **Telemetry:** a halo ring under the feet and a **3.0-block reach circle**. An eye-level (Y + 1.62) **laser ray** turns **green `#2ed573`** when it is locked on an enemy hitbox. Arrows show velocity / knockback. The outer `0.6 × 1.8 × 0.6` collision box is hidden by default; tick **Hitboxes** in the drawer to show it.
 * **Bottom bar (docked along the bottom edge of the arena view):** **TEAM A** | **TEAM B** HP cards (with attack-cooldown bars) and, beside them at the same height, the live **W A S D / SPRINT JUMP / LMB RMB** keystrokes. The **Red_01 | Blue_01** toggle next to the keys switches whose inputs are shown (it also works on phones). In screen-control mode they show your own keyboard.
-* **Control Hub drawer (one collapsible panel on the right, closed by default, always docked beside the arena):** tabs **Brains & Skills** (also in Simple mode) and, in Advanced mode, Tuning, Telemetry (with a live **reward breakdown**: `optimal_spacing_per_tick`, `facing_away_per_tick`, `damage_dealt`, `missed_swing`, `early_swing_penalty`, rolling per round and for the live round; also in `/api/state` as `info.reward_breakdown`), Charts and Share & View, with Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
+* **Control Hub drawer (one collapsible panel on the right, closed by default, always docked beside the arena):** tabs **Brains & Skills** and **Coach & Replays** (also in Simple mode) and, in Advanced mode, Tuning, Telemetry (with a live **reward breakdown**: `optimal_spacing_per_tick`, `facing_away_per_tick`, `damage_dealt`, `missed_swing`, `early_swing_penalty`, rolling per round and for the live round; also in `/api/state` as `info.reward_breakdown`), Charts and Share & View, with Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
 * **Errors** appear in plain English in a banner, with the raw message underneath.
 
 ### Save, pause, duel and Ctrl+C
@@ -140,6 +140,7 @@ models/<name>/weights.pt             policy + optimizer state + RunningMeanStd (
 models/<name>/metadata.json          model_name, display_name, elo, total_steps, episodes, device (backend of the last save), skills (enabled skill ids),
                                      kit_preset, stage, created_at, last_updated, tensor-shape signature
 models/<name>/rewards_snapshot.json  the exact reward configuration active when the checkpoint was saved
+models/<name>/league/                LEARN 6/6 Pro League checkpoint pool (index.json + <id>.pt; never weights.pt / metadata.json)
 models/trash_backups/<name>_<timestamp>/   brains you deleted (soft delete, restorable)
 models/trash_backups/legacy_zips/          old .zip checkpoints and the pre-refactor backup, moved out of the active list after migration
 models/trash_backups/update_backups/       what the updater (UPDATE_REPAIR.bat / update-repair.sh) backed up before pulling
@@ -151,12 +152,13 @@ models/trash_backups/update_backups/       what the updater (UPDATE_REPAIR.bat /
 Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. In the dashboard open **Brains & Skills** (the Control Hub drawer tab, or click the save status chip):
 
 * **Create New Brain** - a genuinely fresh, untrained policy (random weights, 0 steps). It never copies another brain.
-* **Duplicate** - clones `models/<source>/` into `models/<copy>/` (the only way to copy a brain).
+* **Duplicate** - clones `models/<source>/` into `models/<copy>/`; **Clone Brain** does the same in one click as `<source>_pro`. Both copy through a hidden temp folder and only read the source.
+* **Compare Brains** - two brains side by side (Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo, Pro Gauntlet tier) with a radar chart.
 * **Rename** - renames the folder and updates `metadata.json` and the active / sparring selection.
 * **Set Active Brain** - switches live (the outgoing brain is saved first; each brain keeps its own Elo, rounds and skill set). **Set Sparring Opponent** makes Team B play a frozen copy.
 * **Delete (Move to Trash)** - soft delete into `models/trash_backups/`; the **Trash / Restore** tab has **Restore** (never overwrites a brain with the same name) and **Delete Forever** for one entry.
 
-A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. Command line: `python -m rl.brains list|create|select|rename|duplicate|delete|restore|purge|verify|migrate|skills|skill-mode|skill-reset` (`select <brain>` also loads that brain's skill modes into `config/settings.json`; `verify` checks every brain's `weights.pt` (CPU-loadable), `metadata.json`, `rewards_snapshot.json` and `frozen_skills/`, and warns about `.zip` files in `models/` and skill modes that differ from `config/settings.json`). Pausing the trainer drops queued swings, and a swing with no opponent in melee range does nothing (no missed-swing penalty). API: `GET /api/models`, `POST /api/models/select | create | rename | duplicate | delete | restore | purge`.
+A brain trained with a different observation layout is rejected with a message. `python -m rl.brains inspect default_brain` strict-loads a brain against the frozen network contract (172 inputs, action heads `[3,3,2,2,2,9,7,2,10]`, `[256, 256]` layers) and prints its steps, Elo and shape check without changing anything. `metadata.json` also keeps `training_history` (one point per autosave) and `gauntlet_history` (Pro Gauntlet scorecards); saves never drop keys they do not own. Autosave overwrites only the active brain's folder. Command line: `python -m rl.brains list|create|select|rename|duplicate|delete|restore|purge|verify|migrate|skills|skill-mode|skill-reset` (`select <brain>` also loads that brain's skill modes into `config/settings.json`; `verify` checks every brain's `weights.pt` (CPU-loadable), `metadata.json`, `rewards_snapshot.json` and `frozen_skills/`, and warns about `.zip` files in `models/` and skill modes that differ from `config/settings.json`). Pausing the trainer drops queued swings, and a swing with no opponent in melee range does nothing (no missed-swing penalty). API: `GET /api/models` (read-only alias `GET /api/brains`), `POST /api/models/select | create | rename | duplicate | clone | delete | restore | purge`.
 
 ### Skills: add your own in `skills/`
 
@@ -203,16 +205,18 @@ Typical multi-skill workflow: train `sword_pvp` as **Train**, switch it to **Fre
 
 | Key | Default | Meaning |
 |---|---|---|
-| `optimal_spacing_per_tick` | `0.03` | small reward per tick at the ideal 2.5 - 3 block distance; it stops after 200 engaged ticks (10 s) in which the bot neither landed nor took a hit and resumes after the next hit, so it cannot be farmed without fighting |
+| `optimal_spacing_per_tick` | `0.03` | small reward per tick at the ideal 2.75 - 3.15 block distance (`spacing_min` / `spacing_max`); it stops after 200 engaged ticks (10 s) in which the bot neither landed nor took a hit and resumes after the next hit, so it cannot be farmed without fighting |
 | `facing_away_per_tick` | `-0.05` | penalty per tick for looking away from the enemy |
 | `missed_swing` | `-0.05` | penalty for swinging at nothing |
-| `early_swing_penalty` | `-0.15` | penalty for swinging before the weapon is 90 % charged (`combat.min_attack_cooldown`) |
+| `early_swing_penalty` | `-0.28` | penalty for swinging before the weapon is 90 % charged (`combat.min_attack_cooldown`) |
+| `passive_stall_per_s` | `-0.15` | per second of standing off without hitting or being hit, after a `stall_grace_s` (2.5 s) grace; capped per round |
+| `empty_jump_penalty` | `-0.1` | a jump that is neither a jump-reset, a falling-crit set-up nor a gap close |
 
 Positive engagement rewards: `hit_landed`, `sprint_crit_bonus`, `w_tap_combo_bonus`, `hit_select_bonus`, `jump_reset_bonus`, `kill_win`. Penalties: `damage_taken`, `death_loss`, `ring_out_penalty`, `missed_swing`, `early_swing_penalty`, `facing_away_per_tick`. All are sliders in Advanced mode, grouped per skill / item profile (Outcome, Melee, Sword, Axe & Shield, Bow & Crossbow, Pearls & Wind Charges, Cobwebs, Potions & Golden Apples, Movement, Team, Spacing & Aim), and editable in `config/rewards.json`.
 
 ### Best Optimization (Recommended)
 
-The shipped defaults are a tuned 1.21.11 PvP setup, and the **Best Optimization (Recommended)** card at the top of the Tuning tab (also the first **Behavior** preset in Simple mode) restores and saves all of them in one click: the 26 rewards in `config/rewards.json` and every combat / aim / round value in `config/settings.json` (`POST /api/tuning/best`). Your kit and every other setting are kept. The card shows **Active** while everything matches and **Custom** (with the number of differences) after an edit. Existing installs keep their own `config/*.json` values until you click it.
+The shipped defaults are a tuned 1.21.11 PvP setup, and the **Best Optimization (Recommended)** card at the top of the Tuning tab (also the first **Behavior** preset in Simple mode) restores and saves all of them in one click: the 34 rewards in `config/rewards.json` and every combat / aim / round value in `config/settings.json` (`POST /api/tuning/best`). Your kit and every other setting are kept. The card shows **Active** while everything matches and **Custom** (with the number of differences) after an edit. Existing installs keep their own `config/*.json` values until you click it.
 
 | Setting | Before | Best | Why |
 |---|---|---|---|
@@ -222,16 +226,30 @@ The shipped defaults are a tuned 1.21.11 PvP setup, and the **Best Optimization 
 | `humanize_aim` + aim | 0.5 / 0.55 / 35° / 25° | **Snappy: 0.65 / 0.8 / 50° / 35°** | GCD-aligned flicks fast enough for a strafing target; 50° never cuts the brain's 30° turn |
 | `episode.max_steps` / `stalemate_s` | 2400 / 20 | 2400 / **15** | a Full Utility fight fits in 120 s; stalling for 15 s ends the round |
 | `kill_win` / `death_loss` | 12 / -8 | **15 / -10** | the result outweighs every farmable bonus |
-| `ring_out_penalty` | -5 | **-12** | falling out was cheaper than dying, an escape hatch |
+| `ring_out_penalty` | -5 | **-22** | falling out was cheaper than dying, an escape hatch |
 | `damage_taken` | -0.5 | **-0.8** | an even trade still nets ≥ 0, losing one 1-for-2 is negative |
-| `pearl_play_bonus` | 0.7 | **1.2** | a pearl costs 5 HP (`damage_taken`), so a good one used to be net negative |
-| `wind_charge_play_bonus` | 1 | **0.8** | a stack of 16 can no longer out-pay a win |
-| `shield_disable_bonus` | 1.4 | **2** | breaking a shield with the axe opens 5 s of free hits |
+| `pearl_play_bonus` | 0.7 | **1.3** | a pearl costs 5 HP (`damage_taken`), so a good one used to be net negative |
+| `wind_charge_play_bonus` | 1 | **0.5** | a stack of 16 can no longer out-pay a win |
+| `shield_disable_bonus` | 1.4 | **1.8** | breaking a shield with the axe opens 5 s of free hits |
 | `hit_select_bonus` / `bow_hit_bonus` / `smart_heal_bonus` | 0.3 / 0.6 / 0.6 | **0.5 / 1 / 0.8** | worth learning without beating a clean melee combo |
 
-The other rewards (hit 1.3, crit 2, W-tap 1.1, jump-reset 0.6, strafe 0.05, block 0.3, cobweb 0.6, wasted heal -0.5, retreat 0.1) and the four pinned anti-pacifist values are unchanged. A test (`scripts/tests/best-optimization.test.js`) checks every preset against these rules: ring-out ≤ death, a good pearl pays more than its 5 HP, an even trade is never negative, and wind charges, heals and cobwebs can never out-pay a win. These values are principled from the game mechanics, not measured on a long training run: if a brain trains better with your own values, keep them. Crystal and Mace PvP are not part of the kit or the action space, so there are no rewards for them.
+The pro combat rewards (falling crit 1.8, combo x2 / x3 / x4+ 0.6 / 1.0 / 1.4, forward pressure 0.35, empty jump -0.1, passive stall -0.15 per second) shape real 1.21.11 PvP habits, and the other rewards (hit 1.3, crit 2, W-tap 1.1, jump-reset 0.5, strafe 0.05, block 0.3, cobweb 0.6, wasted heal -0.5, retreat 0.1) and the four pinned anti-pacifist values are unchanged. A test (`scripts/tests/best-optimization.test.js`) checks every preset against these rules: ring-out ≤ death, a good pearl pays more than its 5 HP, an even trade is never negative, and wind charges, heals and cobwebs can never out-pay a win. These values are principled from the game mechanics, not measured on a long training run: if a brain trains better with your own values, keep them. Crystal and Mace PvP are not part of the kit or the action space, so there are no rewards for them.
 
 **Defaults vs. your files.** `config/settings.default.json` and `config/rewards.default.json` are tracked. `config/settings.json` and `config/rewards.json` are your local copies (git-ignored): they are created from the defaults when missing, new default keys are merged in on start and after updates, your values are never overwritten, and **Apply Best Optimization** restores them from the `.default.json` files. **Self-healing:** the shipped defaults are also built into the code (`bot/defaults.js`, kept identical to the two `.default.json` files by a test), so deleting or corrupting `config/settings.json`, `settings.default.json`, `rewards.default.json` (or the whole `config/` folder) never stops `START.bat` / `start.sh`, `UPDATE_REPAIR.bat` / `update-repair.sh`, `scripts/setup_local_server.js`, the bot server or the Python trainer: every entry point recreates the missing files on start (Python asks `node bot/defaults.js`), and an unreadable file is first kept next to it as `<name>.broken` (git-ignored). `node bot/defaults.js` repairs the folder by hand.
+
+### Pro League, Auto Arena Optimizer, Pro Gauntlet, Coach and Replays
+
+**LEARN 6/6 8-Archetype Pro League.** Once a brain reaches the last stage (`team_selfplay`, LEARN 6/6), each arena's opponent is picked by prioritized fictitious self-play (PFSP): about 35 % of arenas play the current brain (self-play), about 35 % play one of 8 scripted pro archetypes (W-Tap Rusher, Hit-Select Baiter, Crit Jump-Reset, Strafe Mix-up, Shield-Axe Breaker, Aggro Punisher, Utility Duelist, Adaptive Hybrid) and the rest play saved checkpoints of the brain itself (taken every 204,800 steps and at 2000 / 2500 / 2800 / 3100 Elo, kept in `models/<brain>/league/`, at most 6). Opponents the brain beats less often are picked more often. Rounds against archetypes are **unrated**: they never move Elo or the rolling win rate, so a scripted bot cannot inflate the rating. Watch it in **Advanced > Telemetry > Pro League**: games, live win % (last 10), rolling win % (last 50), pick chance and arenas per opponent. Nothing to switch on: train as usual (`league.enabled`, `self_play_share`, `archetype_share` in `config/settings.json`). It is off while a sparring brain is pinned.
+
+**Auto Arena Optimizer.** Click **Auto** next to the **Arenas** slider (or `POST /api/arenas/auto {"enabled": true}`). Every 15 s it measures EQT = learner steps per second x share of swings at >= 0.90 charge and moves the number of active arenas (2 - 16) up or down to the best value for this PC. Extra arenas are parked, not restarted: their round ends as a truncation and they come back instantly. The choice is saved (`auto_optimize.enabled`); **Advanced > Telemetry > Arena optimizer** shows active arenas, EQT and the best so far. Click **Auto** again to use every arena. The speed preset **Max** paces the local server between 20 and 200 TPS by itself; 1x and 5x stay fixed.
+
+**50-Match Pro Gauntlet.** Pick the brain you want graded as the active brain (Brains & Skills), then click **Run 50-Match Pro Gauntlet** (Brains & Skills or Advanced > Telemetry). The brain plays 10 deterministic rounds against each of W-Tap Rusher, Hit-Select Baiter, Crit Jump-Reset, Strafe Mix-up and Shield-Axe Breaker on 5 local arenas at once (PaperMC starts on demand; the trainer must be running, as with every mode). Progress shows live; at the end you get a tier (**F** < 20 %, **D** 20 - 35 %, **C** 35 - 50 %, **B** 50 - 65 %, **A** 65 - 80 %, **S** 80 - 92 %, **S+** >= 92 % with >= 90 % cooldown accuracy), overall and per-archetype win %, average combo, max combo streak, falling-crit rate, damage dealt / taken, cooldown accuracy and shield-break conversion. It is inference only: weights and Elo never change; the scorecard is added to `metadata.json` `gauntlet_history` (last 20), shown in the brain list and in **Compare Brains**. Stop (or any other mode) cancels it and saves nothing.
+
+**Live AI Combat Coach (Coach & Replays tab).** While training, it reads the last 100 finished rounds and flags early swings, retreating after landing a hit, few falling crits and, at 20+ arenas, tick jitter. Each finding has a 1-click fix (early-swing penalty -0.30, more forward pressure, a higher falling-crit bonus with a stronger empty-jump penalty, or the Auto Arena Optimizer starting at 5 arenas). Fixes only change `config/rewards.json` / `config/settings.json` (used from the next rollout), never a brain.
+
+**Replay Studio (Coach & Replays tab).** The last 15 1v1 Match and Fight Bot duels are kept in memory (until the dashboard restarts; nothing is written to disk): a top-down view with 3-block reach rings, damage and reward tags, both fighters' HP, attack charge and W A S D / SPRINT / JUMP / LMB / RMB keys, a scrub bar, 0.25x / 0.5x / 1x / 2x and frame-by-frame stepping.
+
+**Clone, Compare and history.** **Clone Brain** copies a brain to `<name>_pro` (then `_pro2` ...) to experiment on; the original is only read. **Compare Brains** puts two brains side by side (Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo, Gauntlet tier, radar chart). **Advanced > Charts > Training History** plots Elo, Win %, Hit %, Early-Swing % and Avg Combo from every autosave (`metadata.json` `training_history`). The top bar's **Access** pill shows how you are connected: Local host, Host (LAN), Host PIN or Spectator (tap it to enter the PIN).
 
 ### Updating
 
@@ -292,6 +310,10 @@ Close MC-RL-bot, then double-click **`UPDATE_REPAIR.bat`** (Windows) or run **`.
 | The RL environment | `rl/env.py` | One batched `step_all` per tick, rewards. Training: `rl/train.py`; curriculum: `rl/curriculum.py`; hardware: `rl/device.py`; screen control: `rl/screen_control.py`. |
 | Kits | `bot/kit.js` | Sword, Axe+Shield, Full Utility. |
 | Skills | `skills/<id>/skill.json`, `rl/skills.py`, `bot/skills.js` | Discovery, validation and gating; see [Skills](#skills-add-your-own-in-skills). |
+| Pro League | `bot/archetypes.js`, `rl/league.py`, `config/settings.json` `league` | The 8 scripted archetypes (ids must match in both files) and PFSP. |
+| Speed, Auto Arena Optimizer | `bot/pacer.js`, `bot/optimizer.js`, `pacer` / `auto_optimize` in `config/settings.json` | Max speed pacing, arena hill-climbing, soft parking. |
+| Pro Gauntlet | `rl/gauntlet.py`, `gauntlet` in `config/settings.json` | Archetypes, rounds per archetype, tiers and KPIs. |
+| Coach, Replay Studio | `bot/coach.js`, `bot/replays.js` | Coach thresholds and 1-click fixes; replays kept (`replay.keep`). |
 
 ```
  local_server/paper.jar  127.0.0.1:25565   (PaperMC 1.21.11, started / stopped by scripts/supervisor.js)
