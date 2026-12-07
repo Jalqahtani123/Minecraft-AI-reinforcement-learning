@@ -389,4 +389,21 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
   #keys { padding: 3px; transform-origin: left bottom; transform: scale(.85); }
   #keys kbd { min-width: 22px; padding: 2px 4px; }
 }
+
+/* narrow screens: nothing in the header or the drawer tab bar is cut off */
+.conn { min-width: 0; max-width: 100%; }
+.conn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drawer > .tabs { flex-wrap: wrap; row-gap: 4px; overflow-x: visible; } /* every tab stays reachable, no sideways scrolling */
+@media (max-width: 760px) {
+  .actions button { padding: 5px 7px; }
+}
+
+/* the page itself never scrolls sideways (a focused control used to drag the whole dashboard off the left edge) */
+html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
+@media (max-width: 760px) {
+  .actions { flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; min-width: 0; }
+  #topbar > * { min-width: 0; }
+  #topbar .pills { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+  .conn span { max-width: 62vw; }
+}
 `;

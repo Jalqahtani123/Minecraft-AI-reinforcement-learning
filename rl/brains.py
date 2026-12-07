@@ -208,9 +208,9 @@ class BrainStore:
         if rewards is not None:
             write_json_atomic(folder / REWARDS, rewards)
         write_json_atomic(folder / META, meta)
-        sel = self.selection()
-        if sel.get("new") and sel["active"] == name:  # the pending brain now exists
-            write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": sel["opponent"]})
+        raw = read_json(self.dir / ACTIVE_FILE, {}) or {}  # (selection() hides `new` once the folder exists, so read the file itself)
+        if raw.get("new") and raw.get("active") == name:  # the pending brain now exists: drop the flag, or deleting it later would re-create it
+            write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": self.selection()["opponent"]})
         return folder
 
     def unique_name(self, base) -> str:

@@ -25,7 +25,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
 from rl.config import CONFIG_DIR, ROOT, load_settings
-from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, Curriculum, team_size_for, warmup_done
+from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, team_size_for, warmup_done
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
@@ -51,6 +51,7 @@ class Session:
         self.model = None
         self.pool = None
         self.paused = False
+        self.warmed = False  # LEARN 1/6: the sparring partner has been replaced by neural self-play (survives restarts)
         self.deterministic = False
         self.next_request = None
         self.dash = None
@@ -87,7 +88,8 @@ class Session:
 
     def carry(self) -> dict:
         """State to resume with after a restart (team size / arena count change)."""
-        base = {"arenas": self.n, "team_size": self.team, "kit": self.kit, "resume": True}  # continue this model
+        base = {"arenas": self.n, "team_size": self.team, "kit": self.kit, "resume": True, "paused": self.paused,
+                "warmed": self.warmed}  # continue this model
         if self.fixed:
             return {**base, "mode": "mannequin", "variant": self.variant}
         return {**base, "mode": "train", "stage": self.cur.stage, "curriculum": self.cur.enabled}
@@ -337,6 +339,10 @@ class Session:
     def process(self):
         """Handle every pending command/event. Returns the first stop reason or None."""
         cmds, events = self.terminal.poll(self.bridge)
+        for cmd, _arg, _source in cmds:  # pause / resume first: a restart in the same batch (arena resize) must carry the final state
+            if cmd in ("pause", "resume"):
+                self.set_paused(cmd == "pause")
+        cmds = [c for c in cmds if c[0] not in ("pause", "resume")]
         for ev in events:
             reason = self.handle_event(ev)
             if reason:
@@ -409,8 +415,9 @@ class TrainCallback(BaseCallback):
                 node, variant = s.cur.node_mode(new)
                 s.apply_stage(node, variant, new)
             elif (not s.fixed and s.node_mode == "scripted" and s.variant == "spar"
-                  and warmup_done(s.cur.stage, s.stats.hit_pct)):
+                  and warmup_done(s.cur.stage, s.stats.hit_pct, s.stats.swing_count)):
                 print(f"\n[curriculum] hit {s.stats.hit_pct:.0f}% >= {WARMUP_HIT_PCT:.0f}% - sparring partner replaced by neural self-play")
+                s.warmed = True
                 s.apply_stage("selfplay", "stand", s.cur.stage)
             s.notify_hud()
         s.dash.tick(self.num_timesteps)
@@ -523,6 +530,8 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         cur = Curriculum(cc, start=request.get("stage") or meta.get("stage"), enabled=enabled)
         node, variant = cur.node_mode()
         stage, fixed = cur.stage, False
+        if request.get("warmed") and stage == WARMUP_STAGE:  # an arena / team-size restart must not bring the sparring partner back
+            node, variant = "selfplay", "stand"
         if not request.get("team_size"):
             team = team_size_for(stage, team, cc)
 
@@ -552,6 +561,9 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     venv.opponents = sess.pool
     sess.pin_sparring()
     sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team
+    sess.warmed = bool(request.get("warmed")) and stage == WARMUP_STAGE
+    sess.paused = bool(request.get("paused"))  # a pause survives an arena / team-size restart
+    sess._node({"type": "pause", "value": sess.paused})  # ...and Node always learns the truth (it would otherwise keep the old session's pause)
     print(
         f"{n} arena(s) x {team}v{team} -> one [{n_bots}, {venv.obs_dim * settings['env']['frame_stack']}] tensor per "
         f"{settings['episode']['step_ms']} ms tick on {device_label(device)}; rollout {t['n_steps'] * n_bots} steps, "

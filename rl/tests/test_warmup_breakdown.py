@@ -22,6 +22,10 @@ class WarmupTests(unittest.TestCase):
         self.assertTrue(warmup_done("standing_dummy", 15.0))
         self.assertFalse(warmup_done("strafing_dummy", 80.0))
 
+    def test_a_hit_rate_over_a_handful_of_swings_is_noise(self):
+        self.assertFalse(warmup_done("standing_dummy", 40.0, swings=10))
+        self.assertTrue(warmup_done("standing_dummy", 40.0, swings=150))
+
 
 class BreakdownTests(unittest.TestCase):
     def _calc(self):
@@ -55,3 +59,32 @@ class BreakdownTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseRestartTests(unittest.TestCase):
+    """A resume that arrives in the same poll as an arena resize must not be lost to the restart."""
+
+    def _session(self, paused, cmds, events):
+        from rl.train import Session
+
+        sess = object.__new__(Session)
+        sess.paused = paused
+        sess.sent = []
+        sess._node = lambda msg, timeout=30.0: sess.sent.append(msg)
+        sess.notify_hud = lambda: None
+        sess.carry = lambda: {"paused": sess.paused}
+        sess.bridge = None
+        sess.terminal = type("T", (), {"poll": lambda self, bridge=None: (cmds, events)})()
+        return sess
+
+    def test_resume_then_resize_restarts_unpaused(self):
+        s = self._session(True, [("pause", None, "dashboard"), ("resume", None, "dashboard")], [{"type": "resize", "n": 3}])
+        self.assertEqual(s.process(), "restart")
+        self.assertFalse(s.next_request["paused"])
+        self.assertEqual(s.next_request["arenas"], 3)
+        self.assertIn({"type": "pause", "value": False}, s.sent)
+
+    def test_pause_survives_the_restart(self):
+        s = self._session(False, [("pause", None, "dashboard")], [{"type": "resize", "n": 2}])
+        self.assertEqual(s.process(), "restart")
+        self.assertTrue(s.next_request["paused"])

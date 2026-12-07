@@ -26,7 +26,7 @@ test('arena defaults agree everywhere: 20 on Enter, 1-60, default config, slider
   assert.match(html, /id="arena-range" min="1" max="60" step="1" value="20"/);
   assert.match(read('rl', 'scaling.py'), /MAX_ARENAS = 60/);
   assert.match(read('scripts', 'launcher.js'), /press Enter|Enter = \$\{DEFAULT_ARENAS\}/);
-  const r = spawnSync(py, ['-B', '-c', 'from rl.scaling import MAX_ARENAS, validate_arenas; from rl.config import load_settings; print(MAX_ARENAS, load_settings()["parallel_arenas"])'], { cwd: ROOT, encoding: 'utf8' });
+  const r = spawnSync(py, ['-B', '-c', 'import json; from rl.scaling import MAX_ARENAS, validate_arenas; print(MAX_ARENAS, json.load(open("config/settings.default.json"))["parallel_arenas"])'], { cwd: ROOT, encoding: 'utf8' });
   assert.strictEqual(r.stdout.trim(), '60 20', r.stderr);
 });
 

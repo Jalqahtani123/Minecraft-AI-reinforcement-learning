@@ -15,6 +15,7 @@ import numpy as np
 from gymnasium import spaces
 from stable_baselines3.common.vec_env import VecEnv
 
+from rl.bridge import BridgeError
 from rl.delay import FrameStacker, ObsDelay
 from rl.rewards import RewardCalculator
 
@@ -103,9 +104,17 @@ class ArenaVecEnv(VecEnv):
             self.blue_stack.reset_rows(rows)
         self._blue_obs = self.blue_stack.push(self.blue_delay.push(blue_obs)).copy()
 
+    @staticmethod
+    def _results(reply: dict) -> list:
+        """The per-arena results of a reset_all / step_all reply. Anything else means the bot server is shutting down or
+        switched mode mid-request: a clean BridgeError (the runner reconnects) instead of a KeyError traceback."""
+        if "results" not in reply:
+            raise BridgeError(f"bot server answered {reply.get('type', '?')!r} instead of arena results: {str(reply)[:200]}")
+        return reply["results"]
+
     # ---- VecEnv API ---------------------------------------------------------------------------
     def reset(self):
-        res = self.bridge.request({"type": "reset_all"}, timeout=900)["results"]
+        res = self._results(self.bridge.request({"type": "reset_all"}, timeout=900))
         red_obs, blue_obs, bots, _ = self._split(res)
         self._ready = np.array([bool(b.get("ready")) for b in bots])
         all_rows = np.arange(self.num_envs)
@@ -119,7 +128,7 @@ class ArenaVecEnv(VecEnv):
 
     def step_wait(self):
         msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions()}
-        res = self.bridge.request(msg, timeout=120)["results"]
+        res = self._results(self.bridge.request(msg, timeout=120))
         self._ticks += 1
         if self._ticks % 400 == 0:
             self.rewards.reload()

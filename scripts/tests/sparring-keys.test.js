@@ -62,3 +62,18 @@ test('/api/state carries the trainer reward breakdown', async () => {
   Viewer.prototype.setInfo.call(v, { type: 'hud', reward_breakdown: { terms: { damage_dealt: { episode: 1, live: null } }, episodes: 3, window: 50 } });
   assert.strictEqual(v.info.reward_breakdown.episodes, 3);
 });
+
+test('the Brain dropdown lists a brand-new brain that has no folder yet', () => {
+  assert.match(app, /new, saves on first checkpoint/);
+});
+
+test('cobweb placing works with every mineflayer spelling (4.39 only has bot._placeBlockWithOptions)', () => {
+  const { Agent } = require('../../bot/agent');
+  for (const name of ['placeBlockWithOptions', '_placeBlockWithOptions', 'placeBlock']) {
+    const calls = [];
+    const agent = Object.create(Agent.prototype);
+    agent.bot = { [name]: function (...a) { calls.push([name, a.length]); return Promise.resolve(); } };
+    assert.doesNotThrow(() => agent._placeWeb({ name: 'stone' }));
+    assert.strictEqual(calls.length, 1, name);
+  }
+});

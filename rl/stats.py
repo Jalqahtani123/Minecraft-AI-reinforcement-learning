@@ -65,6 +65,11 @@ class TrainingStats:
         return sum(self._returns) / len(self._returns) if self._returns else None
 
     @property
+    def swing_count(self):
+        """Swings in the rolling hit window."""
+        return sum(s for s, _ in self._swing_hit)
+
+    @property
     def hit_pct(self):
         swings = sum(s for s, _ in self._swing_hit)
         return 100.0 * sum(h for _, h in self._swing_hit) / swings if swings else None

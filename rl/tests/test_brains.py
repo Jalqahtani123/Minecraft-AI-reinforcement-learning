@@ -175,6 +175,16 @@ class BrainFolderTests(unittest.TestCase):
         finally:
             cfg.CONFIG_DIR = old
 
+    def test_pending_flag_is_cleared_by_the_first_save_so_a_deleted_brain_is_not_recreated(self):
+        self.store.mark_pending("fresh-1")
+        self.assertTrue(self.store.selection().get("new"))
+        self.store.save(self.model, "fresh-1")
+        raw = json.loads((Path(self.tmp.name) / ".active.json").read_text())
+        self.assertEqual(raw["active"], "fresh-1")
+        self.assertNotIn("new", raw)
+        self.store.soft_delete("fresh-1")
+        self.assertFalse(self.store.selection().get("new"))
+
     def test_clean_name(self):
         self.assertEqual(clean_name("../evil name"), "evil-name")
         self.assertNotIn(clean_name("trash_backups"), ("trash_backups",))

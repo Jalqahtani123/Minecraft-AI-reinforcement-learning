@@ -12,7 +12,10 @@ import time
 
 from websockets.sync.client import connect
 
-PUSHED = {"mode", "skill", "resize", "command"}
+# Replies to Python's own requests. EVERY other message from Node is a pushed event (mode, skill, resize, command, brain,
+# settings, device, ...): routing by this closed set means a new event type can never be mistaken for a reply and desync the
+# strict request/reply stream (that used to crash training when a brain, tuning or hardware change was made on the dashboard).
+RESPONSES = {"ack", "reset_all_result", "step_all_result", "ok", "error", "closed"}
 
 
 class BridgeError(RuntimeError):
@@ -50,12 +53,16 @@ class Bridge:
         try:
             for raw in ws:
                 msg = json.loads(raw)
-                (self._events if msg.get("type") in PUSHED else self._responses).put(msg)
+                self.route(msg)
         except Exception:
             pass
         finally:
             self._closed.set()
             self._responses.put({"type": "closed"})
+
+    def route(self, msg: dict) -> None:
+        """A reply goes to the waiting request, anything else is a pushed event."""
+        (self._responses if msg.get("type") in RESPONSES else self._events).put(msg)
 
     def send(self, msg: dict) -> None:
         if self._closed.is_set() or self._ws is None:

@@ -570,6 +570,11 @@ document.querySelectorAll('[data-keys-for]').forEach((b) => b.addEventListener('
   document.querySelectorAll('[data-keys-for]').forEach((x) => x.classList.toggle('on', x === b));
 }));
 function updateKeys(fr) {
+  for (const [side, team] of [['red', 'TeamA'], ['blue', 'TeamB']]) {
+    const first = [...fighters.values()].filter((v) => v.data && v.data.team === team).map((v) => v.data.name).sort()[0];
+    const btn = document.querySelector(`[data-keys-for="${side}"]`);
+    if (first && btn.textContent !== first) btn.textContent = first; // Red_01 | Blue_01 normally, Red_02 | Blue_02 when watching arena 2
+  }
   const i = fr.info || {};
   let keys = null;
   let who = '--';
@@ -1282,6 +1287,7 @@ document.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('clic
 function fillBrainSelect(d) {
   const sel = $('brain-select');
   sel.replaceChildren(...d.models.map((m) => new Option(`${m.display_name || m.name} (Elo ${m.elo === null ? '--' : Math.round(m.elo)})`, m.name)));
+  if (d.active && !d.models.some((m) => m.name === d.active)) sel.append(new Option(`${d.active} (new, saves on first checkpoint)`, d.active)); // a brand-new brain has no folder until its first save
   sel.value = d.active;
 }
 async function fetchBrains() {

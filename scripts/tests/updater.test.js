@@ -54,7 +54,7 @@ test('updating keeps every models/<name>/ folder (weights, metadata, rewards sna
   git(work, 'commit', '-qm', 'v2');
   git(work, 'push', '-q', 'origin', 'HEAD:main');
 
-  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js')], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: clone } });
+  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), '--force'], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: clone } });
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /verified: 2 brain folder\(s\) are intact/);
   assert.ok(fs.existsSync(path.join(clone, 'README.md')), 'the pull happened');
@@ -91,7 +91,7 @@ test('if files of a brain vanish during the update, they are restored from the p
   git(work, 'commit', '-qm', 'v2');
   git(work, 'push', '-q', 'origin', 'HEAD:main');
 
-  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js')], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: clone } });
+  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), '--force'], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: clone } });
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /restored models\/oldbrain\/weights\.pt/);
   assert.strictEqual(fs.readFileSync(path.join(clone, 'models', 'oldbrain', 'weights.pt'), 'utf8'), 'TRACKED W');
@@ -142,7 +142,7 @@ test('brain folders stranded in update_backups/ by an older updater are moved ba
   put(dir, `${old}/starter/metadata.json`, '{"elo":null,"total_steps":2500}');
   put(dir, `${old}/kept/weights.pt`, 'OLD COPY');
   put(dir, 'models/kept/weights.pt', 'CURRENT');
-  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), '--no-pull'], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: dir } });
+  const r = spawnSync(process.execPath, [path.join(REAL, 'scripts', 'updater.js'), '--no-pull', '--force'], { cwd: dir, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: dir } });
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /recovered brain lost/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'models', 'lost', 'weights.pt'), 'utf8'), 'LOST W');

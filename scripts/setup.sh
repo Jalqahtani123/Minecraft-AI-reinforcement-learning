@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 java_ok() {
   command -v java >/dev/null 2>&1 || return 1
   local v major
-  v=$(java -version 2>&1 | head -n 1 | sed -n 's/.*version "\([0-9]*\)\(\.\([0-9]*\)\)\{0,1\}.*/\1 \3/p')
+  v=$(java -version 2>&1 | grep -v '^Picked up' | head -n 1 | sed -n 's/.*version "\([0-9]*\)\(\.\([0-9]*\)\)\{0,1\}.*/\1 \3/p')
   [ -n "$v" ] || return 1
   set -- $v
   major=$1; [ "$major" = "1" ] && major=${2:-0}

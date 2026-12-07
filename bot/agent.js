@@ -459,7 +459,7 @@ class Agent extends EventEmitter {
       const at = this.bot.blockAt(feet);
       if (!below || below.boundingBox !== 'block' || !at || at.name !== 'air') return false;
       this._select('cobweb');
-      this.bot.placeBlockWithOptions(below, new Vec3(0, 1, 0), { forceLook: 'ignore', swingArm: 'right' }).catch(() => {});
+      this._placeWeb(below);
       this.webEval = { at: now, id: target.id };
       return true;
     }
@@ -521,6 +521,16 @@ class Agent extends EventEmitter {
       return null;
     }
     return { dyawDeg: 0, dpitchDeg: -88 - pitchDeg };
+  }
+
+  /** Places the selected block on top of `below` without turning the camera. mineflayer 4.39 only exposes the options form as
+   *  `bot._placeBlockWithOptions`; older releases used `bot.placeBlockWithOptions`; `bot.placeBlock` is the public fallback. */
+  _placeWeb(below) {
+    const up = new Vec3(0, 1, 0);
+    const opts = { forceLook: 'ignore', swingArm: 'right' };
+    const place = this.bot.placeBlockWithOptions || this.bot._placeBlockWithOptions;
+    const done = place ? place.call(this.bot, below, up, opts) : this.bot.placeBlock(below, up);
+    if (done && typeof done.catch === 'function') done.catch(() => {});
   }
 
   /** Apply decoded controls (obs.decodeAction shape). */

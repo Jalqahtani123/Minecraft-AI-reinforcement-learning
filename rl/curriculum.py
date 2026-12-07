@@ -25,8 +25,13 @@ WARMUP_STAGE = "standing_dummy"
 WARMUP_HIT_PCT = 15.0  # rolling HIT % at which the LEARN 1/6 sparring partner is replaced by the neural opponent
 
 
-def warmup_done(stage: str, hit_pct) -> bool:
-    """True while in the first stage once the learner lands >= WARMUP_HIT_PCT of its swings."""
+WARMUP_MIN_SWINGS = 100  # a hit % over only a handful of swings is noise
+
+
+def warmup_done(stage: str, hit_pct, swings: int | None = None) -> bool:
+    """True in the first stage once the learner lands >= WARMUP_HIT_PCT of its swings (over at least WARMUP_MIN_SWINGS)."""
+    if swings is not None and swings < WARMUP_MIN_SWINGS:
+        return False
     return stage == WARMUP_STAGE and hit_pct is not None and hit_pct >= WARMUP_HIT_PCT
 
 

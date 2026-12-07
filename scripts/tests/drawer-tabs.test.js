@@ -98,3 +98,42 @@ test('display name is MC-RL-bot everywhere users see it', () => {
     assert.ok(!/vexbot/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/VEXBOT_(ROOT|NO_BROWSER)/g, '')), `${f} still shows the old name`);
   }
 });
+
+test('live DOM: on 320-768 px screens nothing in the header or the drawer tabs is cut off and the page never scrolls sideways', { skip: !chromium && 'playwright not installed' }, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [320, 360, 390, 768]) {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      await page.route('**/*', (r) => {
+        const u = new URL(r.request().url());
+        if (u.pathname === '/style.css') return r.fulfill({ body: css, contentType: 'text/css' });
+        if (u.pathname === '/') return r.fulfill({ body: html.replace(/<script type="module"[^>]*><\/script>/, ''), contentType: 'text/html' });
+        return r.fulfill({ status: 204, body: '' });
+      });
+      await page.goto('http://127.0.0.1:3999/');
+      await page.evaluate(() => {
+        document.body.dataset.ui = 'advanced';
+        document.getElementById('drawer').classList.remove('closed');
+        document.getElementById('conn-text').textContent = 'Connected - localhost:3001';
+      });
+      await page.waitForTimeout(400); // the drawer slides in over 180 ms
+      const bad = await page.evaluate((w) => {
+        const out = [];
+        for (const sel of ['#topbar *', '#drawer .tabs *']) {
+          document.querySelectorAll(sel).forEach((e) => {
+            if (!e.offsetParent) return;
+            const r = e.getBoundingClientRect();
+            if (r.width && (r.right > w + 1 || r.left < -1)) out.push(`${e.id || e.className || e.tagName}:${Math.round(r.left)}-${Math.round(r.right)}`);
+          });
+        }
+        const app = document.getElementById('app');
+        if (app.scrollWidth > w) out.push(`#app scrollWidth ${app.scrollWidth}`);
+        return out;
+      }, width);
+      assert.deepStrictEqual(bad, [], `${width}px: ${bad.join(', ')}`);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
