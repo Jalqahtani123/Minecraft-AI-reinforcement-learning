@@ -74,6 +74,9 @@ class Bridge {
         case 'hud':
           m.viewer.setInfo(msg);
           break;
+        case 'screen_debug': // ~5 FPS JPEG of what the vision detector sees (served at /api/screen/debug.jpg)
+          m.viewer.setScreenDebug(msg.jpg);
+          break;
         case 'notice': // fire-and-forget from Python (no reply): shown in the dashboard banner
           m.report(String(msg.text || ''), msg.level === 'info' ? 'info' : 'error');
           break;

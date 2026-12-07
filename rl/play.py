@@ -14,6 +14,7 @@ import sys
 sys.dont_write_bytecode = True  # zero disk writes in play mode
 
 import argparse
+import base64
 import collections
 import os
 import shutil
@@ -250,6 +251,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 if seen:
                     obs[0], ready[0] = row, True
                     screen.patch_obs(obs[0])
+            jpg = screen.pipeline.debug_jpeg() if screen.active else None  # ~5 FPS live preview for the dashboard
+            if jpg:
+                bridge.notify({"type": "screen_debug", "jpg": base64.b64encode(jpg).decode("ascii")})
             time.sleep(0.05)  # the policy runs at the arenas' 20 ticks per second; frames are captured at 30-60 FPS on their own thread
         else:
             res = bridge.request({"type": "step_all", "red": [actions], "blue": None}, timeout=30)["results"]

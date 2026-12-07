@@ -317,6 +317,7 @@ module.exports = String.raw`<!doctype html>
       </div>
       <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
       <p class="hint" id="screen-vision">Vision: waiting for Minecraft</p>
+      <img id="screen-debug" class="screen-debug" alt="What the detector sees: the Minecraft frame with the target box, confidence and crosshair" hidden>
       <p class="hint" id="screen-state">Screen Control: not running</p>
       <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
       <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>

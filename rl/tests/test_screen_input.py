@@ -133,6 +133,44 @@ class TestMove(unittest.TestCase):
         self.assertIn("privilege", msg)
 
 
+class TitleAndInstantStart(unittest.TestCase):
+    def make(self, backend, countdown=4):
+        km = build_keymap()
+        km.update(found=False, path=None, player=None)
+        return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=countdown, keymap=km, active=False)
+
+    def test_titles_starting_with_minecraft_match_including_the_asterisk(self):
+        from rl.screen_vision import title_matches
+        for t in ("Minecraft 1.21.11", "Minecraft* 1.21.11 - Singleplayer", "minecraft* 1.21.11", "*Minecraft 1.21.11", "Minecraft 1.8.9"):
+            self.assertTrue(title_matches(t), t)
+        for t in ("Notes about Minecraft", "Discord", "", None, "My Minecraft* guide"):
+            self.assertFalse(title_matches(t), t)
+        self.assertTrue(self.make(Backend(title="Minecraft* 1.21.11 - Singleplayer")).in_minecraft())
+
+    def test_f8_f9_while_minecraft_is_focused_starts_with_no_countdown(self):
+        b = Backend(title="Minecraft* 1.21.11 - Singleplayer")
+        presses = [True]
+        b.hotkey_pressed = lambda: presses.pop(0) if presses else False
+        c = self.make(b, countdown=4)  # an old config/settings.json may still say 4 s
+        self.assertEqual(c.poll_hotkey(), "started")
+        self.assertEqual(c.countdown_left(), 0)
+        self.assertEqual(c.status(), "in control")
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertTrue(any(e[0] == "key" and e[2] for e in b.events), "input flows on the very first tick")
+
+    def test_the_countdown_only_runs_when_started_from_the_dashboard_with_minecraft_unfocused(self):
+        b = Backend(title="Google Chrome")
+        c = self.make(b, countdown=4)
+        c.start()  # dashboard button
+        self.assertEqual(c.countdown_left(), 4)
+        self.assertIn("starting in 4s", c.status())
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(b.events, [], "nothing is pressed during the countdown")
+        b2 = Backend(title="Minecraft* 1.21.11 - Singleplayer")
+        c2 = self.make(b2, countdown=4)
+        c2.start()  # dashboard button while the game is already in front
+        self.assertEqual(c2.countdown_left(), 0)
+
 class Hotkeys(unittest.TestCase):
     def windows_input(self, down):
         """A WindowsInput whose GetAsyncKeyState reports the virtual keys in `down` (no real Windows needed)."""

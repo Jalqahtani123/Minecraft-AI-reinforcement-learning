@@ -102,6 +102,69 @@ class LowContrast(unittest.TestCase):
         self.assertIsNone(gone.info()["distance"])
 
 
+def stander(x, top, h, shirt=(40, 40, 200), horizon=True):
+    """A stationary player with contrasting clothes (red shirt, blue trousers) standing across the grass / sky line."""
+    f = scene() if horizon else np.full((H, W, 3), (60, 150, 70), np.uint8)
+    u = h / 32.0
+
+    def box(x0, y0, x1, y1, color):
+        f[int(y0):int(y1), int(x0):int(x1)] = color
+    box(x - 4 * u, top, x + 4 * u, top + 8 * u, (130, 160, 210))
+    box(x - 4 * u, top + 8 * u, x + 4 * u, top + 20 * u, shirt)
+    box(x - 8 * u, top + 8 * u, x - 4 * u, top + 20 * u, (130, 160, 210))
+    box(x + 4 * u, top + 8 * u, x + 8 * u, top + 20 * u, (130, 160, 210))
+    box(x - 4 * u, top + 20 * u, x + 4 * u, top + 32 * u, (150, 60, 40))
+    return f
+
+
+class RealGameTuning(unittest.TestCase):
+    def test_stationary_player_across_the_horizon_locks_at_2_to_10_blocks(self):
+        f = focal_px(H, 70)
+        for blocks in (2.5, 4, 7, 10):
+            h = 1.8 * f / blocks  # box height in pixels at that distance
+            top = H / 2 - h * 0.45  # the figure straddles the horizon (y = H / 2)
+            det = detect_target(stander(W / 2 - 30, top, h))
+            self.assertIsNotNone(det, f"no lock at {blocks} blocks")
+            d = measure(det)["dist"]
+            self.assertAlmostEqual(d, blocks, delta=0.35 * blocks, msg=f"{blocks} blocks measured as {d:.1f}")
+            self.assertFalse(det.nameplate, "no nameplate and no motion needed")
+
+    def test_searches_only_the_centre_band_and_never_the_hand_corner(self):
+        f = focal_px(H, 70)
+        h = 1.8 * f / 4
+        far_left = detect_target(stander(W * 0.06, H / 2 - h * 0.45, h))
+        self.assertTrue(far_left is None or far_left.cx > W * 0.15, "outside the centre 70 % band")
+        corner = stander(W * 0.88, H * 0.58, h * 0.7, horizon=False)
+        self.assertIsNone(detect_target(corner), "bottom-right hand / item region is masked")
+
+    def test_size_limits_reject_specks_and_walls(self):
+        tiny = detect_target(stander(W / 2, H / 2 - 14, 28))  # < 8 % of the frame height
+        self.assertIsNone(tiny)
+
+    def test_debug_preview_is_a_jpeg_with_the_box_and_crosshair(self):
+        import cv2
+        from rl.screen_vision import render_debug
+        frame = stander(W / 2, 140, 200)
+        det = detect_target(frame)
+        jpg = render_debug(frame, det, "Target locked", width=480)
+        self.assertEqual(jpg[:2], b"\xff\xd8")
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(img.shape[1], 480)
+        self.assertEqual(img.shape[0], round(H * 480 / W), "same aspect as the DPI-cropped frame")
+        green = (img[:, :, 1] > 200) & (img[:, :, 0] < 80) & (img[:, :, 2] < 80)
+        self.assertGreater(int(green.sum()), 40, "the detection box is drawn")
+        empty = cv2.imdecode(np.frombuffer(render_debug(scene(), None), np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(empty.shape[:2], img.shape[:2])
+
+    def test_pipeline_debug_frames_are_throttled_to_about_5_fps(self):
+        pipe = Pipeline(ListSource([stander(W / 2, 140, 200)]), Observer(OBS_DIM))
+        self.assertIsNone(pipe.debug_jpeg(now=1.0), "no frame yet")
+        pipe.step(now=1.0)
+        self.assertIsNotNone(pipe.debug_jpeg(now=1.0))
+        self.assertIsNone(pipe.debug_jpeg(now=1.1), "max ~5 per second")
+        self.assertIsNotNone(pipe.debug_jpeg(now=1.25))
+
+
 class Dpi(unittest.TestCase):
     class FakeWin:
         """windll stand-in recording call order; GetWindowRect / GetClientRect return PHYSICAL pixels only if DPI awareness came first."""

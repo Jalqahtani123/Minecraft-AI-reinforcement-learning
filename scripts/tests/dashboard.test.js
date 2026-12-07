@@ -40,7 +40,7 @@ async function withServer(fn) {
   });
   await viewer.start();
   try {
-    await fn(viewer.server.address().port);
+    await fn(viewer.server.address().port, viewer);
   } finally {
     await viewer.stop();
   }
@@ -85,7 +85,7 @@ test('localhost:3001 serves the in-memory page and stylesheet plus bot/ui/ asset
 
 test('every /api route the frontend calls is implemented by the server', async () => {
   const server = read('bot', 'viewer.js');
-  const calls = new Set([...read('bot', 'ui', 'app.js').matchAll(/['"`](\/api\/[a-z/_-]+)/g)].map((m) => m[1].replace(/\/$/, '')));
+  const calls = new Set([...read('bot', 'ui', 'app.js').matchAll(/['"`](\/api\/[a-z/_.-]+)/g)].map((m) => m[1].replace(/\/$/, '')));
   assert.ok(calls.size >= 10);
   for (const c of calls) assert.ok(server.includes(`'${c}'`), `server has no handler for ${c}`);
   await withServer(async (port) => {
@@ -200,4 +200,25 @@ test('Screen Control panel has a Test Move button wired to /api/screen/test and 
   assert.match(app, /screen_warning/);
   assert.match(read('bot', 'viewer.js'), /case '\/api\/screen\/test'/);
   assert.match(read('rl', 'screen_control.py'), /Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight/);
+});
+
+test('/api/screen/debug.jpg serves the latest vision preview (404 before any frame, JPEG after, junk ignored) and the panel shows it', async () => {
+  await withServer(async (port, viewer) => {
+    const url = `http://127.0.0.1:${port}/api/screen/debug.jpg`;
+    assert.strictEqual((await fetch(url)).status, 404, 'no preview before Screen Control runs');
+    viewer.setScreenDebug(Buffer.from('not a jpeg').toString('base64'));
+    assert.strictEqual((await fetch(url)).status, 404, 'non-JPEG data is ignored');
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('preview'), Buffer.from([0xff, 0xd9])]);
+    viewer.setScreenDebug(jpg.toString('base64'));
+    const res = await fetch(url);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.headers.get('content-type'), 'image/jpeg');
+    assert.strictEqual(res.headers.get('cache-control'), 'no-store');
+    assert.deepStrictEqual(Buffer.from(await res.arrayBuffer()), jpg);
+  });
+  const page = require('../../bot/ui/page');
+  assert.match(page, /id="screen-debug"/);
+  assert.match(read('bot', 'ui', 'app.js'), /\/api\/screen\/debug\.jpg/);
+  assert.match(read('bot', 'bridge.js'), /case 'screen_debug'/);
+  assert.match(read('rl', 'play.py'), /"type": "screen_debug"/);
 });

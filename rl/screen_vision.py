@@ -23,7 +23,7 @@ import numpy as np
 
 PLAYER_HEIGHT = 1.8  # blocks (hitbox height)
 IDEAL_ASPECT = 2.0  # silhouette height : width of a Steve model (16 px wide with arms, 32 px tall)
-MIN_SCORE = 0.5
+MIN_SCORE = 0.42  # a stationary player 2-10 blocks away must lock without motion or a nameplate
 DEFAULT_VFOV = 70.0  # Minecraft's FOV option is the vertical field of view
 HUD_BOTTOM_FRAC = 0.14  # hotbar / hearts are never a target
 NO_TARGET = "No target visible in crosshair view"
@@ -61,6 +61,12 @@ def ensure_dependencies(install: bool = True) -> None:
     importlib.invalidate_caches()
     if r.returncode != 0 or any(importlib.util.find_spec(m) is None for m, _ in need):
         raise VisionError(f"Could not install {' '.join(pkgs)} automatically ({(r.stderr or r.stdout).strip()[-200:]}). Run: pip install {' '.join(pkgs)}")
+
+
+def title_matches(title: str, word: str = "minecraft") -> bool:
+    """True for any window title that starts with the word: "Minecraft 1.21.11", "Minecraft* 1.21.11 - Singleplayer"
+    (the asterisk Fabric / modded launches add) and "Minecraft Launcher"-style titles; case-insensitive, leading '*' ignored."""
+    return str(title or "").strip().lstrip("*").strip().lower().startswith(str(word).lower())
 
 
 def enable_dpi_awareness(windll=None) -> str:
@@ -156,7 +162,9 @@ def _nameplate_above(gray: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> in
 
 
 HAND_X, HAND_Y = 0.68, 0.58  # first-person hand / weapon lives in the bottom-right: never evidence
-CENTRE_X0, CENTRE_X1 = 0.2, 0.8  # the central 60 % of the field of view (weak vertical-edge cue)
+CENTRE_X0, CENTRE_X1 = 0.15, 0.85  # the central 70 % band: candidates outside it are ignored
+MIN_H_FRAC, MAX_H_FRAC = 0.08, 0.75  # a player 2-10 blocks away is 13 % - 64 % of the frame height
+ASPECT_MIN, ASPECT_MAX = 1.3, 3.8
 
 
 def _evidence(small: np.ndarray, prev_small: np.ndarray | None):
@@ -185,11 +193,22 @@ def _evidence(small: np.ndarray, prev_small: np.ndarray | None):
         m = (diff > 22).astype(np.uint8) * 255
         if 0.002 < float((m > 0).mean()) < 0.3:
             motion = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    # not grass / foliage, not sky / cloud: skin, hair, armour, contrasting clothing and trousers stand out in hue / saturation
+    grass = cv2.inRange(hsv, (25, 45, 25), (92, 255, 255))
+    sky = cv2.inRange(hsv, (92, 25, 110), (135, 255, 255)) | cv2.inRange(hsv, (0, 0, 190), (180, 28, 255))
+    fg = cv2.bitwise_not(cv2.bitwise_or(grass, sky))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    # horizon row: the last row (from the top) that is still mostly sky, with ground below it
+    sky_rows = (sky > 0).mean(axis=1)
+    horizon = None
+    sky_idx = np.nonzero(sky_rows > 0.5)[0]
+    if sky_idx.size and sky_idx.max() < h * 0.85:
+        horizon = int(sky_idx.max())
     hud = int(h * (1 - HUD_BOTTOM_FRAC))
-    for m in (strong, weak, skin, motion):
+    for m in (strong, weak, skin, motion, fg):
         m[hud:, :] = 0
         m[int(h * HAND_Y):, int(w * HAND_X):] = 0  # own hand / weapon overlay
-    return {"strong": strong, "weak": weak, "skin": skin, "motion": motion, "gray": gray}
+    return {"strong": strong, "weak": weak, "skin": skin, "motion": motion, "fg": fg, "horizon": horizon, "gray": gray}
 
 
 def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320,
@@ -207,7 +226,7 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
     h, w = small.shape[:2]
     ev = _evidence(small, None if prev_frame is None else shrink(prev_frame))
     gray = ev["gray"]
-    combined = ev["strong"] | ev["weak"] | ev["skin"] | ev["motion"]
+    combined = ev["strong"] | ev["weak"] | ev["skin"] | ev["motion"] | ev["fg"]
     k = max(3, int(h * 0.025) | 1)
     closed = cv2.morphologyEx(combined, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     closed = cv2.morphologyEx(closed, cv2.MORPH_CLOSE, np.ones((k * 3, max(3, k - 2)), np.uint8))  # bridge vertical gaps (flat shirt)
@@ -216,10 +235,12 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
     for c in contours:
         x, y, bw, bh = cv2.boundingRect(c)
         area = bw * bh / float(w * h)
-        if bw < 5 or bh < 12 or area < 0.002 or area > 0.4 or (y <= 1 and y + bh >= h * (1 - HUD_BOTTOM_FRAC) - 1):
+        if bw < 5 or bh < 12 or area < 0.002 or (y <= 1 and y + bh >= h * (1 - HUD_BOTTOM_FRAC) - 1):
+            continue
+        if not MIN_H_FRAC <= bh / float(h) <= MAX_H_FRAC or not CENTRE_X0 * w <= x + bw / 2.0 <= CENTRE_X1 * w:
             continue
         aspect = bh / float(bw)
-        if not 1.2 <= aspect <= 3.6:
+        if not ASPECT_MIN <= aspect <= ASPECT_MAX:
             continue
         aspect_score = max(0.0, 1.0 - abs(aspect - IDEAL_ASPECT) / 1.6)
         patch = small[y:y + bh, x:x + bw]
@@ -243,7 +264,8 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
         skin_any = float((ev["skin"][box] > 0).mean())
         moving = float((ev["motion"][box] > 0).mean())
         vert = float((ev["weak"][box] > 0).mean())
-        cue = (0.12 if skin_top >= 0.03 or skin_any >= 0.04 else 0.0) + (0.10 if moving >= 0.05 else 0.0) + (0.06 if vert >= 0.04 else 0.0)
+        crosses = ev["horizon"] is not None and y < ev["horizon"] < y + bh  # a tall blob standing across the grass / sky line
+        cue = (0.10 if crosses else 0.0) + (0.12 if skin_top >= 0.03 or skin_any >= 0.04 else 0.0) + (0.10 if moving >= 0.05 else 0.0) + (0.06 if vert >= 0.04 else 0.0)
         score = 0.30 * aspect_score + 0.25 * contrast + 0.2 * shape + 0.1 * fill_score + 0.15 * centre + (0.15 if plate else 0.0) + cue
         if score > best_score:
             best, best_score = (x, y, bw, bh, plate, plate_row), score
@@ -385,7 +407,7 @@ class MssCapture:
         with mss.mss() as sct:  # mss objects belong to the thread that made them
             while not self._stop.is_set():
                 t0 = time.monotonic()
-                rect = self.backend.client_rect() if self.backend.foreground_title().lower().lstrip("*").startswith(self.window_word) else None
+                rect = self.backend.client_rect() if title_matches(self.backend.foreground_title(), self.window_word) else None
                 if rect and rect[2] > 16 and rect[3] > 16:
                     try:
                         shot = sct.grab({"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]})
@@ -429,6 +451,29 @@ class ListSource:
         return 0.0
 
 
+def render_debug(frame: np.ndarray, det: Detection | None, status: str = "", width: int = 480, quality: int = 70) -> bytes:
+    """JPEG of exactly what the detector sees (the DPI-cropped Minecraft client area) with the centre crosshair, the target box
+    and the confidence drawn on it - the dashboard's live preview."""
+    cv2 = _cv2()
+    fh, fw = frame.shape[:2]
+    k = min(1.0, width / float(fw))
+    img = cv2.resize(frame, (max(8, round(fw * k)), max(8, round(fh * k))), interpolation=cv2.INTER_AREA) if k < 1.0 else frame.copy()
+    h, w = img.shape[:2]
+    cv2.line(img, (w // 2 - 10, h // 2), (w // 2 + 10, h // 2), (255, 255, 255), 1)  # crosshair
+    cv2.line(img, (w // 2, h // 2 - 10), (w // 2, h // 2 + 10), (255, 255, 255), 1)
+    cv2.rectangle(img, (int(w * CENTRE_X0), 0), (int(w * CENTRE_X1), h - 1), (90, 90, 90), 1)  # search band
+    cv2.rectangle(img, (int(w * HAND_X), int(h * HAND_Y)), (w - 1, h - 1), (60, 60, 160), 1)  # masked hand / item region
+    if det is not None:
+        x0, y0, x1, y1 = (int(v * k) for v in (det.x0, det.y0, det.x1, det.y1))
+        cv2.rectangle(img, (x0, y0), (x1, y1), (0, 255, 0), 2)
+        cv2.putText(img, f"{det.score:.0%}", (x0, max(12, y0 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1, cv2.LINE_AA)
+    cv2.putText(img, (status or NO_TARGET)[:60], (4, h - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255) if det else (0, 200, 255), 1, cv2.LINE_AA)
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    if not ok:
+        raise VisionError("could not encode the debug preview")
+    return buf.tobytes()
+
+
 class Pipeline:
     """Source -> detector -> observation, with a plain-language status for the dashboard."""
 
@@ -438,6 +483,8 @@ class Pipeline:
         self.status = "Waiting for the Minecraft window"
         self.detection = None
         self._prev = None  # previous frame (motion cue)
+        self.last_frame = None  # newest frame the detector looked at (debug preview)
+        self._debug_at = 0.0
 
     def start(self):
         self.source.start()
@@ -456,6 +503,7 @@ class Pipeline:
         else:
             self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
             self._prev = frame
+            self.last_frame = frame
             if self.detection is None:
                 self.status = NO_TARGET
             else:
@@ -463,6 +511,14 @@ class Pipeline:
                 self.status = (f"Target locked: {m['dist']:.1f} blocks, yaw {m['yaw_offset']:+.2f}, confidence {self.detection.score:.0%}"
                                f"{', nameplate' if self.detection.nameplate else ''}")
         return self.observer.observation(self.detection, now, own_turn_rad, own_pitch_rad), self.detection is not None
+
+    def debug_jpeg(self, now: float | None = None, min_interval: float = 0.2) -> bytes | None:
+        """The preview JPEG, at most ~5 per second (None when throttled or there is no frame yet)."""
+        now = time.monotonic() if now is None else now
+        if self.last_frame is None or now - self._debug_at < min_interval:
+            return None
+        self._debug_at = now
+        return render_debug(self.last_frame, self.detection, self.status)
 
     def info(self) -> dict:
         d = self.detection

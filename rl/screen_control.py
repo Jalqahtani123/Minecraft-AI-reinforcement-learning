@@ -110,12 +110,14 @@ class ScreenController:
         return out
 
     def arm(self) -> None:
-        """(Re)start the countdown (0 s by default) - called when control begins."""
-        self.armed_at = self.clock() + self.countdown_s
+        """Control begins: immediately when Minecraft is already the focused window (F8 / F9, or the dashboard button while the game
+        is in front); the countdown (screen.countdown_s) only runs when it is NOT focused, e.g. started from the browser."""
+        self.armed_at = self.clock() + (0.0 if self.in_minecraft() else self.countdown_s)
 
     def in_minecraft(self) -> bool:
         """The focused window's title starts with the window word ("Minecraft") - Fabric / Forge / vanilla titles do."""
-        return self.backend.foreground_title().lower().lstrip("*").startswith(self.window_word)
+        from rl.screen_vision import title_matches
+        return title_matches(self.backend.foreground_title(), self.window_word)
 
     def input_ready(self) -> bool:
         """Minecraft is focused AND the mouse is grabbed (a visible cursor means Esc menu / inventory / chat)."""
@@ -123,6 +125,7 @@ class ScreenController:
 
     def start(self) -> None:
         self.active = True
+        self.focused = self.input_ready()  # "in control" at once when the game is already in front
         self.arm()
 
     def stop(self) -> None:

@@ -143,6 +143,8 @@ class Viewer {
     this.share.pinHint = this.access.pin;
     this.wsSame = null;
     this._rw = { mtime: -1, values: null };
+    this.screenDebug = null;
+    this.screenDebugAt = 0;
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
     this.hitBuckets = []; // [{t (second), swings, hits}] over the last 60 s, all arenas
@@ -289,6 +291,15 @@ class Viewer {
     this.wsSame = null;
     this.wss = null;
     this.server = null;
+  }
+
+  /** Latest Screen Control debug frame (base64 JPEG from Python); bounded to 2 MB and dropped when it is not valid base64. */
+  setScreenDebug(b64) {
+    if (typeof b64 !== 'string' || b64.length > 2800000) return;
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return;
+    this.screenDebug = buf;
+    this.screenDebugAt = Date.now();
   }
 
   setInfo(partial) {
@@ -450,6 +461,12 @@ class Viewer {
       if (p === '/api/combat') return send(res, 200, this.combatState());
       if (p === '/api/skills') return send(res, 200, this.skills.list());
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
+      if (p === '/api/screen/debug.jpg') {
+        const img = this.screenDebug;
+        if (!img || Date.now() - this.screenDebugAt > 5000) return send(res, 404, { error: 'No Screen Control preview yet: start Screen Control and focus Minecraft.' });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': img.length });
+        return res.end(img);
+      }
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });

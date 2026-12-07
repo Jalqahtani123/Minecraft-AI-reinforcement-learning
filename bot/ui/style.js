@@ -165,6 +165,8 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 .binds td { padding: 2px 6px; }
 .binds kbd { font: 700 12px var(--mono); padding: 1px 6px; border: 1px solid var(--cyan); border-radius: 4px; }
 .f8k { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid var(--amber); border-radius: 4px; }
+#screen-debug { width: 100%; max-width: 480px; border: 1px solid var(--line, #333); border-radius: 6px; display: block; margin: 6px 0; image-rendering: auto; }
+#screen-debug[hidden] { display: none; }
 #screen-vision.locked { color: var(--green, #3ddc84); font-weight: 700; }
 #wizard-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }

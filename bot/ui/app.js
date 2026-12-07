@@ -602,6 +602,7 @@ function updateHud(fr) {
       $('screen-vision').textContent = `Vision: ${lock} | capture ${v.fps} FPS`;
       $('screen-vision').classList.toggle('locked', !!v.target_found);
     }
+    screenPreview(fr.mode === 'screen' && i.screen_active);
   }
   const badge = gpuText(i);
   $('gpu').textContent = badge;
@@ -1637,3 +1638,28 @@ renderer.setAnimationLoop(() => {
 });
 new ResizeObserver(resize).observe(view);
 boot();
+
+// Live "what the detector sees" preview (about 5 FPS while Screen Control is running).
+let previewTimer = null;
+function screenPreview(running) {
+  const img = $('screen-debug');
+  if (!img) return;
+  if (!running) {
+    if (previewTimer) clearInterval(previewTimer);
+    previewTimer = null;
+    img.hidden = true;
+    return;
+  }
+  if (previewTimer) return;
+  const tick = () => {
+    img.src = `/api/screen/debug.jpg?t=${Date.now()}`;
+  };
+  img.onload = () => {
+    img.hidden = false;
+  };
+  img.onerror = () => {
+    img.hidden = true;
+  };
+  tick();
+  previewTimer = setInterval(tick, 200);
+}
