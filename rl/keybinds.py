@@ -89,7 +89,18 @@ def build_keymap(options: dict | None = None) -> dict:
         sens = float(options.get("mouseSensitivity", DEFAULT_SENSITIVITY))
     except ValueError:
         sens = DEFAULT_SENSITIVITY
-    return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens))}
+    return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens)), "fov": parse_fov(options.get("fov"))}
+
+
+def parse_fov(value) -> float:
+    """Vertical FOV in degrees from options.txt `fov` (30-110 degrees, or the older 0-1 slider value); 70 by default."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 70.0
+    if 30.0 <= v <= 110.0:
+        return v
+    return 30.0 + 80.0 * v if 0.0 < v <= 1.0 else 70.0
 
 
 def candidate_dirs(env=None, home=None, platform=None) -> list[Path]:

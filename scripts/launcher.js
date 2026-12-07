@@ -4,7 +4,7 @@
 //
 //   node scripts/launcher.js                                   shows the menu
 //   node scripts/launcher.js --choice 1 --brain my_bot [--new-brain name] [--opponent other] [--arenas 20]
-//   node scripts/launcher.js --choice 2 --brain my_bot [--player MyName]   Screen Control (no host / port prompts, no PaperMC)
+//   node scripts/launcher.js --choice 2 --brain my_bot   Screen Control (screen capture, no server, no PaperMC)
 //   add --no-browser (or VEXBOT_NO_BROWSER=1, or viewer.open_browser=false) to skip opening the browser
 //   node scripts/launcher.js --choice 3 | --choice 4           setup / repair, update repository
 //   add --dry-run to print the command instead of running it
@@ -41,7 +41,7 @@ const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
 
 function parseArgs(argv) {
   const out = { dryRun: false, skipCheck: false, noBrowser: false };
-  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--player': 'player', '--arenas': 'arenas' };
+  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--arenas': 'arenas' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
@@ -56,8 +56,10 @@ function parseArgs(argv) {
 }
 
 /** Upfront prerequisite check. Prints every missing runtime at once; returns true when all are present. */
-function checkPrerequisites() {
-  const { missing, lines } = report(checkAll());
+function checkPrerequisites(choice) {
+  const result = checkAll();
+  if (choice === 2) result.java = { ...result.java, ok: true }; // Screen Control never starts PaperMC, so Java is not needed for it
+  const { missing, lines } = report(result);
   if (!missing.length) return true;
   console.log(lines.join('\n'));
   return false;
@@ -173,13 +175,11 @@ function buildPlan(choice, opts, settings) {
   }
   if (choice === 5) return { request: { mode: 'play', bots: 1, kit: 'sword', host: '127.0.0.1', port }, text: `Join 127.0.0.1:${port} in Minecraft 1.21.11 (Multiplayer > Direct Connection) to duel the bot.` };
   if (choice === 2) {
-    // Screen Control: no host / port here (the dashboard's Deploy tab owns server addresses). The helper joins the local
-    // server; F8 in the Minecraft window or the dashboard's Start Screen Control button starts it, F8 / Stop hands control back.
-    const player = String(opts.player || '').trim();
-    if (player && !/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('--player must be your Minecraft name (3-16 letters, digits or _)');
+    // Screen Control: no host / port, no server, no player name. F8 in the Minecraft window or the dashboard's
+    // Start Screen Control button starts it, F8 / Stop hands control back.
     return {
-      request: { mode: 'screen', standby: true, ...(player ? { player } : {}) },
-      text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC server; Training / Fight Bot in the dashboard start it on request).\nYour keybinds are read from Minecraft\'s options.txt automatically.\nFocus your Minecraft window and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nUse it only on your own / authorized servers.',
+      request: { mode: 'screen', standby: true },
+      text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC, no server, no observer bot).\nIt captures your Minecraft window (Singleplayer or any server) and drives your own keybinds from options.txt.\nFocus Minecraft and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nTraining / Fight Bot in the dashboard start PaperMC on request.',
     };
   }
   return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };
@@ -272,7 +272,7 @@ async function main() {
   }
 
   // Upfront prerequisite check: every missing runtime is listed together, before anything is installed or started.
-  if (!opts.skipCheck && !checkPrerequisites()) process.exit(1);
+  if (!opts.skipCheck && !checkPrerequisites(choice)) process.exit(1);
   if (choice === 3 || (NEEDS_RUNTIME.has(choice) && !environmentReady())) {
     if (choice !== 3) console.log('\nFirst run detected: the environment (.venv / node_modules) is not set up yet.');
     if (interactive && choice !== 3 && !/^(y|)$/i.test(await ask('Run Setup now? It takes several minutes and needs internet. (Y/n): ', 'y'))) {

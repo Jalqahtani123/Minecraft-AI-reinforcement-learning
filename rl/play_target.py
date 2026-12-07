@@ -48,10 +48,10 @@ def parse_team_size(text) -> int:
 def choose_team_size(input_fn=input, print_fn=print) -> int:
     """How many PvpBot bots join: 1v1 / 2v2 / 3v3 / custom NvN. Humans fill the other side
     (or join the bots' side: allies are read from the server's scoreboard teams)."""
-    print_fn("Match format (PvpBot bots on one team, humans on the server fight them or alongside them):")
-    print_fn("  [1] 1v1   (1 PvpBot bot)")
-    print_fn("  [2] 2v2   (2 PvpBot bots)")
-    print_fn("  [3] 3v3   (3 PvpBot bots)")
+    print_fn("Match format (MC-RL-bot bots on one team, humans on the server fight them or alongside them):")
+    print_fn("  [1] 1v1   (1 MC-RL-bot bot)")
+    print_fn("  [2] 2v2   (2 MC-RL-bot bots)")
+    print_fn("  [3] 3v3   (3 MC-RL-bot bots)")
     print_fn("  [4] Custom NvN")
     while True:
         choice = _ask("Choose 1-4 [1]: ", input_fn) or "1"
@@ -107,7 +107,7 @@ def server_target(address: str, microsoft: bool = False) -> PlayTarget:
 
 def choose_target(input_fn=input, print_fn=print) -> PlayTarget:
     """Interactive launcher menu."""
-    print_fn("Where should PvpBot play?")
+    print_fn("Where should MC-RL-bot play?")
     print_fn("  [1] Singleplayer World (Open to LAN)")
     print_fn("  [2] Multiplayer Server")
     while True:

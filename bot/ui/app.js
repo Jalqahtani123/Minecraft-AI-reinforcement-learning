@@ -596,6 +596,8 @@ function updateHud(fr) {
   if (fr.mode === 'screen') {
     if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
+    const v = i.screen_vision;
+    if (v) $('screen-vision').textContent = `Vision: ${v.status} | capture ${v.fps} FPS`;
   }
   const badge = gpuText(i);
   $('gpu').textContent = badge;
@@ -888,7 +890,6 @@ function showScreenBinds(b) {
     td.appendChild(kbd);
     if (!k.supported) td.appendChild(document.createTextNode(' (cannot be sent)'));
   }
-  if (b.player && !$('screen-player').value) $('screen-player').placeholder = `detected: ${b.player}`;
 }
 function showChooser(card = null) {
   chooserDismissed = false;
@@ -969,10 +970,7 @@ $('fight-form').addEventListener('submit', (e) => {
 });
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const f = new FormData(e.target);
-  const player = String(f.get('player') || '').trim();
-  if (player) localStorage.setItem('mcrl-player', player);
-  startMode({ mode: 'screen', player }, 'Starting Screen Control - focus Minecraft (F8 stops)');
+  startMode({ mode: 'screen' }, 'Starting Screen Control - focus Minecraft (F8 stops)');
 });
 $('btn-screen-test').addEventListener('click', async () => {
   try {
@@ -991,7 +989,6 @@ $('btn-screen-stop').addEventListener('click', async () => {
     showError(e.message);
   }
 });
-$('screen-player').value = localStorage.getItem('mcrl-player') || '';
 $('btn-stop').addEventListener('click', async () => {
   try {
     await post('/api/stop', {});

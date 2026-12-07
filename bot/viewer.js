@@ -123,11 +123,8 @@ function buildStartRequest(body = {}) {
     return req;
   }
   if (mode === 'screen') {
-    // No host / port: the helper joins the local server (or screen.host / screen.port). The player name is optional here:
-    // Python detects it from the launcher's account files when it is left out.
-    const player = String(body.player || '').trim();
-    if (player && !/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('your Minecraft name is 3-16 letters, digits or _');
-    return { type: 'mode', mode: 'screen', ...(player ? { player } : {}), source: 'dashboard' };
+    // Client-side screen capture: no server, no host / port and no player name (the opponent is found on screen).
+    return { type: 'mode', mode: 'screen', source: 'dashboard' };
   }
   throw new Error('mode must be train, fight or screen');
 }
@@ -319,7 +316,7 @@ class Viewer {
       fighters = arena.telemetry();
       center = arena.center;
     } else {
-      const solo = m.mode === 'screen' ? m.screen : m.play;
+      const solo = m.mode === 'play' ? m.play : null;
       if (solo && solo.active) {
         fighters = solo.telemetry();
         const first = fighters[0];
@@ -382,7 +379,7 @@ class Viewer {
     try {
       value = JSON.parse(r.stdout.trim().split('\n').pop());
     } catch (_) {
-      value = { found: false, path: null, sensitivity: 0.5, player: null, keys: [], error: 'could not read the Minecraft keybinds' };
+      value = { found: false, path: null, sensitivity: 0.5, keys: [], error: 'could not read the Minecraft keybinds' };
     }
     this._binds = { at: now, value };
     return value;
@@ -600,7 +597,7 @@ class Viewer {
         }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
-        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
+        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} MC-RL-bot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
         return { message: `${label}...` };
       }
       case '/api/screen/target': {
@@ -608,8 +605,8 @@ class Viewer {
         const value = body.require_nameplate === true || body.require_nameplate === 'true';
         persistRequireNameplate(this.settingsFile, value);
         if (this.cfg.screen) this.cfg.screen.require_nameplate = value;
-        if (m.screen) m.screen.requireNameplate = value;
-        return { require_nameplate: value, message: value ? 'Screen Control now locks onto players with a nameplate only' : 'Screen Control now locks onto any player or humanoid model' };
+        if (m.mode === 'screen') m.push({ type: 'screen_target', require_nameplate: value, source: 'dashboard' }); // live, no restart
+        return { require_nameplate: value, message: value ? 'Screen Control now needs a visible nameplate above the target' : 'Screen Control now tracks any player or humanoid silhouette' };
       }
       case '/api/screen/test':
         if (!this._isThisPc(req)) throw fail(403, 'Test Move moves the mouse of this PC, so it can only be started from this PC (http://localhost:3001).');

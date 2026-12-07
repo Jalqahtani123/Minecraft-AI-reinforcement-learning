@@ -83,9 +83,7 @@ test('launcher plans: training with up to 60 arenas, Screen Control with zero ho
   assert.ok(!('host' in screen.request) && !('port' in screen.request), 'Screen Control has no host / port');
   assert.match(screen.text, /F8/);
   assert.match(screen.text, /options\.txt/);
-  assert.deepStrictEqual(buildPlan(2, { player: 'Steve_1' }, settings).request, { mode: 'screen', standby: true, player: 'Steve_1' });
-  assert.throws(() => buildPlan(2, { player: 'a' }, settings), /Minecraft name/);
-  for (const gone of ['--server', '--microsoft', '--screen']) assert.throws(() => parseArgs([gone, 'x']), /unknown flag/, `${gone} is gone: servers live in the dashboard's Deploy tab`);
+    for (const gone of ['--server', '--microsoft', '--screen']) assert.throws(() => parseArgs([gone, 'x']), /unknown flag/, `${gone} is gone: servers live in the dashboard's Deploy tab`);
   assert.strictEqual(parseArenas(undefined), undefined);
   assert.throws(() => parseArgs(['--nope']), /unknown flag/);
 });

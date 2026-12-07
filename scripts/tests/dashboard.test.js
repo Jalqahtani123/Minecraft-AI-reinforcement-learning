@@ -180,8 +180,8 @@ test('Screen Control panel: keybind map endpoint, one Start button, no host / po
   assert.match(form, /id="btn-screen-stop"/);
   const { buildStartRequest } = require('../../bot/viewer');
   assert.deepStrictEqual(buildStartRequest({ mode: 'screen' }), { type: 'mode', mode: 'screen', source: 'dashboard' });
-  assert.strictEqual(buildStartRequest({ mode: 'screen', player: 'Steve_1' }).player, 'Steve_1');
-  assert.throws(() => buildStartRequest({ mode: 'screen', player: 'a b' }), /Minecraft name/);
+  assert.ok(!('player' in buildStartRequest({ mode: 'screen', player: 'Steve_1' })), 'no player lookup: the opponent is found on screen');
+  assert.ok(!/name="player"|Minecraft name/.test(form), 'no player-name field in the panel');
   await withServer(async (port) => {
     const r = await get(port, '/api/screen/keybinds');
     assert.strictEqual(r.status, 200);

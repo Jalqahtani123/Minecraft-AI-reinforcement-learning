@@ -12,3 +12,5 @@ gymnasium>=0.29
 stable-baselines3>=2.3
 websockets>=13.0
 numpy
+opencv-python-headless>=4.9
+mss>=9.0

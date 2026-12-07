@@ -315,8 +315,8 @@ module.exports = String.raw`<!doctype html>
         <p class="hint" id="screen-binds-src">Reading your Minecraft keybinds...</p>
         <table id="screen-binds" aria-label="Detected Minecraft keybinds"></table>
       </div>
-      <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = lock onto any player or humanoid model in front of the crosshair, e.g. Singleplayer or custom skins; ON = only players with a visible nameplate)</label>
-      <label>Your Minecraft name <input name="player" id="screen-player" placeholder="detected automatically" maxlength="16" spellcheck="false"></label>
+      <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
+      <p class="hint" id="screen-vision">Vision: waiting for Minecraft</p>
       <p class="hint" id="screen-state">Screen Control: not running</p>
       <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
       <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>

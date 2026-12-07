@@ -1,4 +1,5 @@
-"""Screen Control: turn PvpBot's actions into real keyboard / mouse input for YOUR Minecraft window.
+"""Screen Control: turn MC-RL-bot's actions into real keyboard / mouse input for YOUR Minecraft window.
+The opponent is found on screen by rl/vision.py (no server, no observer bot, no PaperMC).
 
 Safety first:
   * F8 starts control (once the Minecraft window is focused) and stops it again: every key and mouse button
@@ -14,6 +15,7 @@ Windows only (SendInput / GetAsyncKeyState through ctypes, no extra packages). T
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -95,9 +97,17 @@ class ScreenController:
         self.warning = None  # focus / injection problem to show in the terminal and dashboard
         self._announced = None
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
+        self.turn_deg = self.pitch_deg = 0.0  # camera turn we sent since the last take_turn() (vision removes it from d_yaw)
+        self.pipeline = None  # rl.vision.Pipeline, set by make_screen_controller (frames come from your own window)
+
+    def take_turn(self) -> tuple[float, float]:
+        """(yaw, pitch) in radians we turned the camera since the last call (+yaw = left, +pitch = up)."""
+        out = (math.radians(self.turn_deg), math.radians(self.pitch_deg))
+        self.turn_deg = self.pitch_deg = 0.0
+        return out
 
     def arm(self) -> None:
-        """(Re)start the countdown (0 s by default) - called once the helper bot has joined and control begins."""
+        """(Re)start the countdown (0 s by default) - called when control begins."""
         self.armed_at = self.clock() + self.countdown_s
 
     def in_minecraft(self) -> bool:
@@ -273,6 +283,8 @@ class ScreenController:
         self.rest_x, self.rest_y = fx - dx, fy - dy
         if dx or dy:
             self.backend.move(dx, dy)
+            self.turn_deg += -dx / self.cpd  # mouse left (negative dx) = +yaw
+            self.pitch_deg += -dy / self.cpd
 
         if a[8] in (1, 2):
             slot = "slot1" if a[8] == 1 else "slot2"  # kit layout: sword in slot 1, axe in slot 2
@@ -360,16 +372,42 @@ class WindowsInput:
         self.user32.GetWindowTextW(hwnd, buf, 256)
         return buf.value
 
+    def client_rect(self):
+        """(left, top, width, height) of the focused window's client area in physical screen pixels (what mss captures)."""
+        from ctypes import wintypes
+        hwnd = self.user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        rect, pt = wintypes.RECT(), wintypes.POINT(0, 0)
+        if not self.user32.GetClientRect(hwnd, self.ct.byref(rect)) or not self.user32.ClientToScreen(hwnd, self.ct.byref(pt)):
+            return None
+        return (pt.x, pt.y, rect.right - rect.left, rect.bottom - rect.top)
 
-def make_screen_controller(settings: dict, active: bool = True) -> ScreenController:
+
+def make_screen_controller(settings: dict, active: bool = True, source=None) -> ScreenController:
+    """Controller + the vision pipeline that feeds it. `source` replaces the live window capture (tests / dry runs)."""
+    from rl.vision import MssCapture, Observer, Pipeline
     if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
-        raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). "
-                          "Use Fight Bot instead.")
+        raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). Use Fight Bot instead.")
     if os.name != "nt":
         backend = _NullInput()  # MCPVP_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:
+        try:  # physical pixels everywhere: the capture rectangle and the SendInput deltas must agree with the real screen
+            __import__("ctypes").windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
         backend = WindowsInput()
-    return ScreenController(settings, backend, keymap=load_keybinds(settings), active=active)
+    sc = settings.get("screen", {})
+    keymap = load_keybinds(settings)
+    ctl = ScreenController(settings, backend, keymap=keymap, active=active)
+    fov = float(sc.get("fov") or keymap.get("fov") or 70.0)
+    if source is None:
+        if not hasattr(backend, "client_rect"):
+            raise ScreenError("Screen Control needs the Windows screen capture; this dry run has no window to capture.")
+        source = MssCapture(backend, float(sc.get("fps", 30)), ctl.window_word)
+    ctl.pipeline = Pipeline(source, Observer(settings["env"]["obs_dim"], fov), bool(sc.get("require_nameplate", False)),
+                            int(sc.get("detect_width", 320)))
+    return ctl
 
 
 class _NullInput:

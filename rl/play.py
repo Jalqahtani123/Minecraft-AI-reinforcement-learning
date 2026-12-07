@@ -29,7 +29,7 @@ from rl.brains import build_inference_model, ensure_brains
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
-from rl.lan import detect_lan
+from rl.vision import VisionError
 from rl.netinfo import dashboard_banner
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
@@ -67,28 +67,11 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     screen = None
     if mode == "screen":
         standby = bool(request.get("standby"))  # launcher option 2: wait for F8 / the dashboard button
-        try:
+        try:  # no server, no observer bot: the opponent is found on screen (rl/vision.py)
             screen = (controller_factory or make_screen_controller)(settings, active=not standby)
-        except ScreenError as exc:
+        except (ScreenError, VisionError) as exc:
             print(f"\n{exc}")
             _notice(bridge, str(exc))
-            return {"mode": "idle"}
-        sc = settings.get("screen", {})
-        request = dict(request)
-        # No host / port prompts: the helper joins the local server unless screen.host / screen.port say otherwise.
-        if not request.get("host") and sc.get("host"):
-            request.update(host=sc["host"], port=sc.get("port") or 25565)
-        elif not request.get("host"):
-            lan = detect_lan(screen.keymap.get("path"))  # your own world opened to LAN (no PaperMC involved)
-            if lan:
-                request.update(lan)
-                print(f"\nScreen Control: watching your LAN world on {lan['host']}:{lan['port']} (from Minecraft's latest.log)")
-        if not request.get("player"):
-            request["player"] = sc.get("player") or screen.keymap.get("player")
-        if not request.get("player"):
-            msg = "Screen Control could not find your Minecraft name. Type it once in the Screen Control panel (or set screen.player in config/settings.json)."
-            print(f"\n{msg}")
-            _notice(bridge, msg)
             return {"mode": "idle"}
     hello = {"type": "hello", "mode": mode}
     if request.get("bots") and mode == "play":
@@ -113,6 +96,8 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     finally:
         if screen is not None:
             screen.release()
+            if screen.pipeline is not None:
+                screen.pipeline.stop()
 
 
 def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen) -> dict:
@@ -133,7 +118,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     obs_dim = env_cfg["obs_dim"]
     flat = int(model.observation_space.shape[0])
     if flat % obs_dim:
-        print(f"Brain {ckpt} was trained with a different observation layout. Retrain it.")
+        msg = f"Brain {ckpt} was trained with a different observation layout ({flat} inputs, this build uses {obs_dim} per tick). Retrain it."
+        print(msg)
+        _notice(bridge, msg)
         return {"mode": "idle"}
     n_stack = flat // obs_dim
     k = 1 if screen is not None else max(1, int(ack.get("bots") or request.get("bots") or 1))
@@ -157,7 +144,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         _notice(bridge, screen_warning)
     if screen is not None:
         km = screen.keymap
-        print(f"SCREEN CONTROL for {request.get('player')}: keybinds from {km['path'] or 'defaults (options.txt not found)'}. "
+        print(f"SCREEN CONTROL (real-time screen capture, no server): keybinds from {km['path'] or 'defaults (options.txt not found)'}. "
               f"{'Press F8 in Minecraft to start' if not screen.active else 'Running'}; press F8 again to stop and take over.")
     print(dashboard_banner(settings))
     print(HELP)
@@ -170,7 +157,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                        "screen": screen.status() if screen is not None else None,
                        "screen_active": screen.active if screen is not None else None,
                        "screen_warning": (screen.warning or screen_warning) if screen is not None else None,
-                       "screen_binds": screen.binds_info() if screen is not None else None, **hud_info(device)})
+                       "screen_binds": screen.binds_info() if screen is not None else None,
+                       "screen_vision": screen.pipeline.info() if screen is not None else None, **hud_info(device)})
 
     while True:
         if screen is not None:
@@ -191,6 +179,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if ev.get("type") == "mode":
                 sys.stdout.write("\n")
                 return ev
+            if ev.get("type") == "screen_target" and screen is not None:  # Require Nameplate toggle from the dashboard
+                screen.pipeline.require_nameplate = bool(ev.get("require_nameplate"))
+                hud()
             if ev.get("type") == "screen_test" and screen is not None:
                 _notice(bridge, "Test Move: click into the Minecraft window now - the camera nudges in a moment.", "info")
                 ok, msg = screen.self_test()
@@ -239,22 +230,34 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             elif cmd == "team":
                 print("\n[team] restart the fight to change the number of bots")
             elif cmd == "watch":
-                print("\n[watch] the dashboard follows the PvpBot bots in play mode")
+                print("\n[watch] the dashboard follows the MC-RL-bot bots in play mode")
             elif cmd == "status":
-                print(f"\n{k} PvpBot bot(s) | {ckpt} | skill {skills[0].skill}/10 | deterministic={deterministic}"
+                print(f"\n{k} MC-RL-bot bot(s) |{ckpt} | skill {skills[0].skill}/10 | deterministic={deterministic}"
                       f"{' | PAUSED' if paused else ''} | Elo {meta.get('elo', '--')} | 0 B collected")
             hud()
 
-        res = bridge.request({"type": "step_all", "red": [actions], "blue": None}, timeout=30)["results"]
-        bots = res[0]["red"] if res and res[0].get("red") else []
         obs = np.zeros((k, obs_dim), dtype=np.float32)
         ready = np.zeros(k, dtype=bool)
-        for i, b in enumerate(bots[:k]):
-            ready[i] = bool(b.get("ready"))
-            if ready[i]:
-                obs[i] = b["obs"]
-                if screen is not None:
-                    screen.patch_obs(obs[i])
+        if screen is not None:
+            # Vision instead of a server: capture (only while control is on) -> detect -> the same observation vector as in arenas.
+            if screen.active and not screen.pipeline.source.running:
+                screen.pipeline.start()
+            elif not screen.active and screen.pipeline.source.running:
+                screen.pipeline.stop()
+            if screen.active:
+                yaw_turn, pitch_turn = screen.take_turn()
+                row, seen = screen.pipeline.step(own_turn_rad=yaw_turn, own_pitch_rad=pitch_turn)
+                if seen:
+                    obs[0], ready[0] = row, True
+                    screen.patch_obs(obs[0])
+            time.sleep(0.05)  # the policy runs at the arenas' 20 ticks per second; frames are captured at 30-60 FPS on their own thread
+        else:
+            res = bridge.request({"type": "step_all", "red": [actions], "blue": None}, timeout=30)["results"]
+            bots = res[0]["red"] if res and res[0].get("red") else []
+            for i, b in enumerate(bots[:k]):
+                ready[i] = bool(b.get("ready"))
+                if ready[i]:
+                    obs[i] = b["obs"]
         fresh = np.nonzero(ready & ~was_ready)[0]
         if fresh.size:
             delay.reset_rows(fresh, obs[fresh])
@@ -272,7 +275,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 actions[i] = list(neutral)
         if screen is not None:
             screen.apply(actions[0] if ready[0] and not paused else None,
-                         "paused" if paused else None if ready[0] else "no opponent player in range - the brain needs a target to aim at")
+                         "paused" if paused else None if ready[0] else screen.pipeline.status)
             tick_no += 1
             if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard
                 bridge.notify({"type": "hud", "keys": screen.keys()})
@@ -357,7 +360,7 @@ def main(argv=None) -> None:
     settings = load_settings()
     device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
-    print(f"Connecting {target.bots} PvpBot bot(s) ({target.bots}v{target.bots}) to {target.label()} "
+    print(f"Connecting {target.bots} MC-RL-bot bot(s) ({target.bots}v{target.bots}) to {target.label()} "
           "- inference only, nothing is stored.")
 
     proc, tail = start_bot_server(target)

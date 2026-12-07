@@ -135,7 +135,8 @@
     "skill": 10
   },
   "screen": {
-    "observer_name": "PvpEyes",
+    "fps": 30,
+    "detect_width": 320,
     "mc_sensitivity": 0.5,
     "use_options_txt": true,
     "options_path": "",

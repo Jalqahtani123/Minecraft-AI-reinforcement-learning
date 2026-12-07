@@ -25,7 +25,7 @@ const RULES = [
   {
     test: /white.?list|not white-?listed/i,
     title: 'The bots are not on the whitelist',
-    help: 'This server only lets in whitelisted players. In the server console run: whitelist add PvpBot (and PvpBot_2, PvpBot_3, ... for bigger teams, or PvpEyes for screen control).',
+    help: 'This server only lets in whitelisted players. In the server console run: whitelist add PvpBot (the account name MC-RL-bot uses; also PvpBot_2, PvpBot_3, ... for bigger teams).',
   },
   {
     test: /\bbanned\b/i,
@@ -40,7 +40,7 @@ const RULES = [
   {
     test: /already (logged|connected|online)|name.*(taken|in use)|same (name|username)|duplicate/i,
     title: 'A player with that name is already online',
-    help: 'Another PvpBot copy (or someone using the same name) is still connected. Wait 30 seconds and try again, or stop the other copy.',
+    help: 'Another MC-RL-bot copy (or someone using the same name) is still connected. Wait 30 seconds and try again, or stop the other copy.',
   },
   {
     test: /ECONNREFUSED|connection refused/i,
@@ -66,11 +66,6 @@ const RULES = [
     test: /flying|spam|cheat|anti.?bot|illegal|kicked for/i,
     title: 'The server kicked the bot (anti-cheat or anti-spam)',
     help: 'This server does not allow bots. Use the bundled local server or your own world opened to LAN.',
-  },
-  {
-    test: /not found in this world|player .* not found/i,
-    title: "PvpBot can't see your player",
-    help: 'Join the same server with your Minecraft client and check that the name you typed matches your in-game name exactly.',
   },
   {
     test: /windows only/i,
