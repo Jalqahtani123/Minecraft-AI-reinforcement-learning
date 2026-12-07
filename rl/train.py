@@ -87,6 +87,17 @@ class Session:
         print(f"\n[stage] {stage} ({node_mode}/{variant}) on {self.n} arena(s) of {self.team}v{self.team}")
         self.setup_league()
 
+    def anneal_entropy(self) -> None:
+        """training.ent_anneal: the entropy bonus follows the brain's Elo (training.ent_schedule), applied between rollouts."""
+        t = self.settings["training"]
+        if not t.get("ent_anneal", False) or self.model is None:
+            return
+        want = round(ent_coef_for(float(self.stats.elo), t.get("ent_schedule"), t["ent_coef"]), 5)
+        if abs(float(self.model.ent_coef) - want) > 1e-6:
+            if abs(float(self.model.ent_coef) - want) >= 0.0005:
+                print(f"\n[ppo] entropy bonus {float(self.model.ent_coef):.4f} -> {want:.4f} (Elo {self.stats.elo:.0f})")
+            self.model.ent_coef = want
+
     # ---- Pro League (rl/league.py) ------------------------------------------------------------------
     def league_cfg(self) -> dict:
         from rl.league import DEFAULTS
@@ -469,6 +480,20 @@ class Session:
         return None
 
 
+def ent_coef_for(elo: float, schedule, default: float) -> float:
+    """PPO entropy bonus annealed by Elo: piecewise-linear over training.ent_schedule [[elo, ent_coef], ...] (flat outside).
+    A strong brain explores less (default: 0.01 up to 1500 Elo, 0.006 at 2500, 0.004 from 3000), a new one keeps 0.01."""
+    pts = sorted((float(e), float(c)) for e, c in (schedule or []) if c is not None)
+    if not pts:
+        return float(default)
+    if elo <= pts[0][0]:
+        return pts[0][1]
+    for (e0, c0), (e1, c1) in zip(pts, pts[1:]):
+        if elo <= e1:
+            return c0 + (c1 - c0) * (elo - e0) / (e1 - e0) if e1 > e0 else c1
+    return pts[-1][1]
+
+
 class TrainCallback(BaseCallback):
     """Commands, pause, dashboard/HUD, curriculum, opponent pool refresh, reward reload, autosave."""
 
@@ -533,6 +558,7 @@ class TrainCallback(BaseCallback):
             s.refresh_opponent()
             self._last_opp = self.num_timesteps
         s.maybe_league_snapshot()
+        s.anneal_entropy()
         if self.num_timesteps - self._last_ckpt >= self.every:
             s.save()
             self._last_ckpt = self.num_timesteps
@@ -659,6 +685,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         sess.episodes_base = 0
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
     venv.opponents = sess.pool
+    sess.anneal_entropy()  # a 3,000+ Elo brain starts with its annealed entropy bonus, not the beginner one
     sess.pin_sparring()
     sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team
     sess.warmed = bool(request.get("warmed")) and stage == WARMUP_STAGE
@@ -712,7 +739,13 @@ def main(argv=None) -> None:
     p.add_argument("--kit", choices=["sword", "axe", "utility", "uhc", "smp", "mace"], default=None, help="kit preset")
     p.add_argument("--no-curriculum", action="store_true", help="stay on the chosen stage")
     p.add_argument("--no-resume", action="store_true", help="ignore the saved brain and start fresh")
+    p.add_argument("--n-steps", type=int, default=None,
+                   help=f"PPO rollout length per bot (default: training.n_steps = {settings['training']['n_steps']}; 16-4096)")
     args = p.parse_args(argv)
+    if args.n_steps is not None:
+        if not 16 <= args.n_steps <= 4096:
+            p.error("--n-steps must be 16-4096")
+        settings["training"]["n_steps"] = args.n_steps  # this run only (config/settings.json training.n_steps keeps the default)
     try:
         arenas = validate_arenas(args.arenas or settings["parallel_arenas"])
         team = validate_team_size(args.team_size or settings["team_size"])

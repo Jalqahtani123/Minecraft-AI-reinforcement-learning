@@ -58,10 +58,11 @@ module.exports = String.raw`<!doctype html>
     <div class="quick" data-control>
       <button id="btn-run" class="primary" disabled>Start</button>
       <button id="btn-save" data-cmd="save">Save Brain</button>
-      <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Experimental: sets the local server tick rate (20 x preset). Bot physics stays at 20 Hz, so cooldown timing can drift at 5x and above.">
-        <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20">20x+</button>
+      <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Local server tick rate. 1x = 20 TPS, 5x = 100 TPS, Max = adaptive Step-Ack pacing (20-200 TPS: climbs while 99 %+ of the arenas keep up, backs off on lag). Bot physics stays at 20 Hz, so more arenas, not more TPS, is what adds steps per second.">
+        <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="max">Max</button>
       </div>
-      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="20"><output id="arena-out">--</output></label>
+      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="20"><output id="arena-out">--</output>
+        <button type="button" id="btn-auto-arenas" class="mini" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-16) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart.">Auto</button></label>
       <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains &amp; Skills.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
       <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
       <label class="slider">Kit
@@ -303,6 +304,8 @@ module.exports = String.raw`<!doctype html>
             <dt>System RAM</dt><dd id="t-ram">--</dd>
             <dt>Bot server (Node)</dt><dd id="t-node">--</dd>
             <dt>PaperMC TPS</dt><dd id="t-tps">--</dd>
+            <dt>Tick pacer</dt><dd id="t-pacer" title="Speed preset, server tick rate, arenas that answered every step (Step-Ack), mean step time">--</dd>
+            <dt>Arena optimizer</dt><dd id="t-optimizer" title="Auto Arena Optimizer: active arenas, EQT = learner steps/s x valid-swing share, best so far">--</dd>
           </dl>
           <h3>Reward breakdown <small>per round, reward paid by each term (rolling <span id="rb-n">0</span> rounds)</small></h3>
           <table class="rbreak" id="reward-breakdown">

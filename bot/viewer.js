@@ -241,7 +241,7 @@ class Viewer {
     const bot = m.referee && m.referee.bot;
     const age = bot && bot.time && bot.time.age !== undefined ? Number(bot.time.age) : null;
     if (age !== null && c.tpsAge !== null && now - c.tpsT >= 900) {
-      c.tps = Math.min(20, Math.max(0, ((age - c.tpsAge) / (now - c.tpsT)) * 1000));
+      c.tps = Math.min(1000, Math.max(0, ((age - c.tpsAge) / (now - c.tpsT)) * 1000)); // up to the pacer's 200 TPS and beyond
       c.tpsAge = age;
       c.tpsT = now;
     } else if (age !== null && c.tpsAge === null) {
@@ -252,7 +252,7 @@ class Viewer {
     const workers = (m.arenas || []).map((a) => {
       const seen = this.arenaSeen.get(a.index);
       const age_ms = seen ? now - seen : null;
-      const state = !a.isReady() ? 'starting' : age_ms !== null && age_ms > 5000 && !m.paused ? 'stalled' : 'ok';
+      const state = a.parked ? 'parked' : !a.isReady() ? 'starting' : age_ms !== null && age_ms > 3000 && !m.paused ? 'stalled' : 'ok';
       return { arena: a.index, state, age_ms };
     });
     c.t = now;
@@ -264,6 +264,11 @@ class Viewer {
       workers,
     };
     return c.value;
+  }
+
+  /** Measured server ticks per second (null when unknown); the adaptive pacer compares it to the rate it asked for. */
+  serverTps() {
+    return this.sys().tps;
   }
 
   /** Current reward weights, re-read only when the file changed (onStep runs 20x per second). */
@@ -619,8 +624,25 @@ class Viewer {
         return { arenas: n, message: `resizing to ${n} parallel arenas (saved to config/settings.json)` };
       }
       case '/api/speed': {
-        const mult = m.setSpeed(parseInt(body.preset, 10));
-        return { speed: mult, message: `speed ${mult}x (local server tick rate ${20 * mult})` };
+        const r = m.setSpeed(body.preset);
+        const message = r.preset === 'max'
+          ? `speed Max: adaptive Step-Ack pacing from ${r.tps} TPS (up to ${m.pacer.cfg.max_tps}, backs off when an arena lags)`
+          : `speed ${r.preset}x (local server tick rate ${r.tps} TPS)`;
+        return { speed: r.preset, tps: r.tps, message };
+      }
+      case '/api/arenas/auto': {
+        const on = body.enabled === true || body.enabled === 'true';
+        const start = body.start === undefined ? null : validateCount(body.start);
+        updateSettings(this.settingsFile, (s) => {
+          s.auto_optimize = { ...(s.auto_optimize || {}), enabled: on };
+        });
+        const st = m.setAutoOptimize(on, start);
+        return {
+          optimizer: st,
+          message: on
+            ? `Auto Arena Optimizer on: ${st.active} of ${st.connected} arenas active, re-tuned every ${st.window_s} s (saved)`
+            : 'Auto Arena Optimizer off: every arena active again (saved)',
+        };
       }
       case '/api/command':
         return { message: await m.handleCommand(String(body.cmd || ''), body.arg, 'dashboard') };

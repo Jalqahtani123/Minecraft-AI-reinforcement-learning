@@ -16,6 +16,7 @@ button { font: inherit; color: var(--text); background: var(--panel2); border: 1
 button:hover:not(:disabled) { border-color: var(--cyan); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.on { border-color: var(--cyan); color: #fff; box-shadow: inset 0 0 0 1px var(--cyan); }
+button.mini { padding: 1px 7px; margin-left: 4px; font: 10px var(--mono); letter-spacing: 0; text-transform: none; border-radius: 999px; }
 button.ghost { background: transparent; }
 button.primary { background: var(--cyan); color: #04111a; border-color: var(--cyan); font-weight: 700; }
 select, input[type="text"], input:not([type]), input[type="number"], input[type="file"] { font: 13px var(--mono); color: #fff; background: #060b14;
@@ -229,6 +230,7 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 .workers span.ok { color: var(--green); border-color: var(--green); }
 .workers span.starting { color: var(--amber); border-color: var(--amber); }
 .workers span.stalled { color: var(--red); border-color: var(--red); }
+.workers span.parked { opacity: .45; border-style: dashed; }
 .chart { margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--panel2); }
 .chart-h { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); }
 .chart-h b { font-family: var(--mono); color: #fff; }

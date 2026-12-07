@@ -73,6 +73,9 @@ class Arena {
     this.mannequins = this.blue.map(() => new Mannequin('stand'));
     this.scripted = this.blue.map(() => new ScriptedFighter());
     this.spar = this.blue.map(() => new SparPartner());
+    this.parked = false; // Auto Arena Optimizer: connected but idle (no steps, no resets) until unparked
+    this.parkNotice = false;
+    this.resetSince = null;
     this.blueCtrl = null; // Pro League / Gauntlet: a scripted pro archetype plays Blue in place of the network (self-play only)
     this.archCtrls = [];
     this.mode = 'selfplay'; // mannequin | scripted | selfplay
@@ -191,6 +194,7 @@ class Arena {
   async reset() {
     if (this.resetting) return;
     this.resetting = true;
+    this.resetSince = Date.now();
     try {
       this.release();
       await Promise.all(this.agents().map((a) => a.waitAlive(3000)));
@@ -232,12 +236,40 @@ class Arena {
       log.warn(`${this.name} reset failed: ${err.message}`);
     } finally {
       this.resetting = false;
+      this.resetSince = null;
     }
+  }
+
+  /** Auto Arena Optimizer: park (the running round ends as 'parked', keys released) or bring back (a fresh round). */
+  setParked(value) {
+    value = !!value;
+    if (value === this.parked) return;
+    this.parked = value;
+    if (value) {
+      this.parkNotice = this.isReady() || this.needsReset;
+      this.release();
+    } else {
+      this.needsReset = true;
+    }
+  }
+
+  /** What a parked arena reports: once a truncated round end (reason 'parked'), then not-ready filler ticks. */
+  parkedResult() {
+    if (!this.parkNotice) return this._notReady();
+    this.parkNotice = false;
+    this.needsReset = true;
+    const bot = (a) => ({ obs: this.lastObs.get(a.username) || zeroObs(OBS_DIM), events: blankEvents(), ready: true, done: true });
+    return { ready: true, done: true, reason: 'parked', winner: null, red: this.red.map(bot), blue: this.blue.map(bot) };
+  }
+
+  /** The trainer was away (PPO update) for `ms`: the stalemate clock skips that time. */
+  shiftClock(ms) {
+    if (ms > 0) this.lastDamageAt += ms;
   }
 
   /** Start an async reset if one is due; never blocks the batched step. */
   kickReset() {
-    if (this.wantsReset()) this.reset().catch(() => {});
+    if (!this.parked && this.wantsReset()) this.reset().catch(() => {});
   }
 
   /** Training pause: every fighter lets go of its keys and swings nothing until resumed. */

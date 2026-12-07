@@ -26,6 +26,10 @@ class Referee {
       if (version) opts.version = version;
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
+      this.ended = false;
+      bot.once('end', () => {
+        if (this.bot === bot) this.ended = true;
+      });
       const timer = setTimeout(() => reject(new Error('Referee join timed out')), 45000);
       bot.once('spawn', () => {
         clearTimeout(timer);
@@ -51,6 +55,11 @@ class Referee {
 
   onChat(handler) {
     this.chatHandler = handler;
+  }
+
+  /** Connected and spawned (the arena watchdog reconnects a referee that dropped). */
+  isUp() {
+    return !!(this.bot && this.bot.entity && !this.ended);
   }
 
   run(cmd) {
@@ -130,6 +139,10 @@ class NullReferee {
 
   onChat(handler) {
     this.chatHandler = handler;
+  }
+
+  isUp() {
+    return true;
   }
 
   run() {}

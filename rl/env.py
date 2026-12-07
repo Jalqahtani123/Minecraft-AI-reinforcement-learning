@@ -114,6 +114,8 @@ class ArenaVecEnv(VecEnv):
             if not r.get("done") or i >= self.n_arenas:
                 continue
             opp = self.arena_opp[i]
+            if r.get("reason") == "parked":  # the Auto Arena Optimizer stopped this round: no result, same opponent later
+                continue
             ratings[i] = self.league.rating(opp, own)
             w = r.get("winner")
             self.league.record(opp, "win" if w == "red" else "loss" if w == "blue" else "draw")
@@ -189,7 +191,7 @@ class ArenaVecEnv(VecEnv):
             if bool(b.get("done")):
                 dones[j] = True
                 self.rewards.end_round(j)
-                infos[j]["TimeLimit.truncated"] = res[j // self.team_size].get("reason") in ("timeout", "stalemate")
+                infos[j]["TimeLimit.truncated"] = res[j // self.team_size].get("reason") in ("timeout", "stalemate", "parked")
             infos[j]["ev"] = ev
             self._ready[j] = ready and not dones[j]
         for j, bl in enumerate(blues):

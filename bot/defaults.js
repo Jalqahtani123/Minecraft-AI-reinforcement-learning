@@ -234,7 +234,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "max_tps": 200,
     "target_ack_pct": 99,
     "max_lag_ms": 60,
-    "arena_stall_s": 3
+    "arena_stall_s": 3,
+    "window_ms": 2000,
+    "gap_ms": 250
   },
   "auto_optimize": {
     "enabled": false,
@@ -274,14 +276,15 @@ const CANONICAL_SETTINGS = deepFreeze({
     "dashboard_interval_s": 1.0,
     "frozen_kl_coef": 1.0,
     "frozen_kl_steps": 16,
+    "ent_anneal": true,
     "ent_schedule": [
       [
         0,
-        0.02
+        0.01
       ],
       [
         1500,
-        0.015
+        0.01
       ],
       [
         2500,

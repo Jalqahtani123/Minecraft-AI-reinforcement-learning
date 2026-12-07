@@ -1,0 +1,123 @@
+'use strict';
+
+// Auto Arena Optimizer (dashboard toggle next to the Arenas slider; settings auto_optimize).
+//
+// Hill-climbs the number of ACTIVE arenas every `window_s` (15 s) on
+//     EQT = learner steps/s x Valid_Hit_Factor
+// where learner steps/s counts the ready Red bots stepped per second and Valid_Hit_Factor is the share of swings made at
+// >= 0.90 attack charge (lag and tick jitter make swings land early, which is what the cooldown discipline punishes).
+// More arenas raise steps/s until the PC (CPU, the PaperMC main thread, the trainer) saturates; past that point the
+// timing degrades and EQT falls, so the climber turns around. Bounds: auto_optimize.min_arenas..max_arenas (2-16),
+// never more than the arenas that are connected.
+//
+// "Soft parking": the arena count Python trains on does not change (no restart, no reconnects). A parked arena ends its
+// round (reason 'parked', a truncation), its fighters let go of their keys and it reports not-ready filler ticks until
+// it is unparked, which starts a fresh round.
+
+const DEFAULTS = { enabled: false, min_arenas: 2, max_arenas: 16, window_s: 15, step: 2 };
+
+class ArenaOptimizer {
+  constructor(cfg = {}) {
+    this.cfg = { ...DEFAULTS, ...cfg };
+    this.enabled = !!this.cfg.enabled;
+    this.active = null; // active arena count (null = all)
+    this.dir = -1; // first move: fewer arenas (the default 20 is usually past the sweet spot on a laptop)
+    this.prev = null; // {active, eqt}
+    this.best = null;
+    this.history = [];
+    this._resetWindow(null);
+  }
+
+  _resetWindow(now) {
+    this.windowStart = now;
+    this.botSteps = 0;
+    this.swings = 0;
+    this.valid = 0;
+    this.pausedMs = 0;
+  }
+
+  bounds(connected) {
+    const hi = Math.max(1, Math.min(this.cfg.max_arenas, connected));
+    const lo = Math.max(1, Math.min(this.cfg.min_arenas, hi));
+    return [lo, hi];
+  }
+
+  /** Turn on (optionally starting from `start` active arenas) or off (every arena active again). */
+  setEnabled(on, connected, start = null) {
+    this.enabled = !!on;
+    this.prev = null;
+    this.best = null;
+    this.dir = -1;
+    if (!this.enabled) {
+      this.active = null;
+      return null;
+    }
+    const [lo, hi] = this.bounds(connected);
+    this.active = Math.min(hi, Math.max(lo, Number.isInteger(start) ? start : hi));
+    this._resetWindow(null);
+    return this.active;
+  }
+
+  /** One batched step: ready learner bots stepped, swings, and swings at >= 0.90 charge. */
+  record(botSteps, swings, valid) {
+    this.botSteps += botSteps;
+    this.swings += swings;
+    this.valid += valid;
+  }
+
+  eqt(seconds) {
+    const sps = seconds > 0 ? this.botSteps / seconds : 0;
+    const vhf = this.swings ? this.valid / this.swings : 1;
+    return { sps, vhf, eqt: sps * vhf };
+  }
+
+  /** Timer: at the end of each window decide the next active count. Returns the new count when it changed, else null. */
+  update(now, connected, paused = false) {
+    if (!this.enabled) return null;
+    if (this.windowStart === null) this._resetWindow(now);
+    if (paused) {
+      this._resetWindow(now); // a paused window says nothing about throughput
+      return null;
+    }
+    const secs = (now - this.windowStart) / 1000;
+    if (secs < this.cfg.window_s) return null;
+    const m = this.eqt(secs);
+    this._resetWindow(now);
+    const [lo, hi] = this.bounds(connected);
+    const cur = Math.min(hi, Math.max(lo, this.active ?? hi));
+    if (m.sps === 0) {
+      this.active = cur;
+      return null; // nothing stepped (reconnects, resets): no verdict
+    }
+    this.history.push({ t: now, active: cur, eqt: Math.round(m.eqt * 10) / 10, sps: Math.round(m.sps * 10) / 10, vhf: Math.round(m.vhf * 1000) / 1000 });
+    if (this.history.length > 40) this.history.shift();
+    if (!this.best || m.eqt > this.best.eqt) this.best = { active: cur, eqt: m.eqt };
+    if (this.prev && m.eqt < this.prev.eqt * 0.98) this.dir = -this.dir; // worse than the last setting: turn around
+    this.prev = { active: cur, eqt: m.eqt };
+    let next = cur + this.dir * this.cfg.step;
+    if (next > hi || next < lo) {
+      this.dir = -this.dir;
+      next = cur + this.dir * this.cfg.step;
+    }
+    next = Math.min(hi, Math.max(lo, next));
+    const changed = next !== this.active ? next : null;
+    this.active = next;
+    return changed;
+  }
+
+  state(connected) {
+    const last = this.history[this.history.length - 1] || null;
+    return {
+      enabled: this.enabled,
+      active: this.enabled ? this.active : connected,
+      connected,
+      eqt: last ? last.eqt : null,
+      sps: last ? last.sps : null,
+      vhf: last ? last.vhf : null,
+      best: this.best ? { active: this.best.active, eqt: Math.round(this.best.eqt * 10) / 10 } : null,
+      window_s: this.cfg.window_s,
+    };
+  }
+}
+
+module.exports = { ArenaOptimizer, OPTIMIZER_DEFAULTS: DEFAULTS };

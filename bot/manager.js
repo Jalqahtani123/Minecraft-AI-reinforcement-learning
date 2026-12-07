@@ -7,6 +7,8 @@ const { Viewer } = require('./viewer');
 const { VARIANTS, ARENA_VARIANTS } = require('./opponents');
 const { presetName, PRESETS } = require('./kit');
 const { persistArenaCount, validateCount, validateTeamSize } = require('./counts');
+const { Pacer, StepGapGuard, arenaVerdict } = require('./pacer');
+const { ArenaOptimizer } = require('./optimizer');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,7 +43,13 @@ class Manager {
     this.mode = 'idle';
     this.variant = 'stand';
     this.paused = false;
-    this.speed = 1; // dashboard speed preset (1 / 5 / 20): local-server tick rate = 20 x speed
+    this.speed = 1; // dashboard speed preset: 1 (20 TPS), 5 (100 TPS) or 'max' (adaptive 20-200 TPS, bot/pacer.js)
+    this.pacer = new Pacer(cfg.pacer || {}, (tps) => this.referee.run(`tick rate ${tps}`));
+    this.gapGuard = new StepGapGuard((cfg.pacer && cfg.pacer.gap_ms) || 250);
+    this.optimizer = new ArenaOptimizer(cfg.auto_optimize || {});
+    this.downSince = new Map(); // fighter -> when it was last seen going down (3 s arena watchdog)
+    this._flowTimer = null;
+    this._refereeRetryAt = 0;
     this.skill = cfg.play.skill;
     this.watchIndex = cfg.viewer.default_arena;
     this.bridge = null;
@@ -94,6 +102,7 @@ class Manager {
    */
   async init(opts = {}) {
     await this.viewer.start();
+    this.startFlowControl();
     if (this.standalone) return; // dashboard only: PaperMC starts on demand (ensureLocalServer)
     this._ready = this._connectReferee(opts.waitForServer ? opts.waitForServerS || 600 : 0);
     await this._ready;
@@ -300,6 +309,10 @@ class Manager {
         break;
     }
     this.mode = mode;
+    if (this.optimizer.enabled && this.arenas.length) {
+      if (this.optimizer.active === null) this.optimizer.setEnabled(true, this.arenas.length);
+      this.applyParking(); // new / resized arenas follow the Auto Arena Optimizer
+    } else this.arenas.forEach((a) => a.setParked(false));
     if (mode !== 'idle') this.notice = null; // a fresh start clears the last problem
     if (mode === 'mannequin') this.variant = variant;
     if (source === 'chat') this.push({ type: 'mode', mode, variant: this.variant });
@@ -365,13 +378,97 @@ class Manager {
     this.viewer.setInfo({ paused: this.paused });
   }
 
-  /** Speed preset 1x / 5x / 20x: `/tick rate` on the local server (needs the op'd referee; no-op on external servers). */
-  setSpeed(mult) {
-    if (![1, 5, 20].includes(mult)) throw new Error('speed must be 1, 5 or 20');
-    this.speed = mult;
-    this.referee.run(`tick rate ${20 * mult}`);
-    this.viewer.setInfo({ speed_preset: mult });
-    return mult;
+  /** Speed preset: 1x (20 TPS), 5x (100 TPS) or 'max' (adaptive Step-Ack pacing, 20-200 TPS). Legacy 20 means 'max'.
+   *  Needs the op'd referee; a no-op on external servers. Bot physics stays at 20 Hz, so arenas are the throughput lever. */
+  setSpeed(preset) {
+    const p = preset === 'max' || preset === 20 || preset === '20' ? 'max' : parseInt(preset, 10);
+    if (p !== 'max' && ![1, 5].includes(p)) throw new Error('speed must be 1, 5 or max');
+    this.speed = p;
+    const tps = this.pacer.setPreset(p);
+    this.viewer.setInfo({ speed_preset: p, pacer: this.pacer.state() });
+    return { preset: p, tps };
+  }
+
+  // ---- flow control: step-gap guard, adaptive pacer, Auto Arena Optimizer, 3 s arena watchdog (250 ms timer) ----------
+  startFlowControl() {
+    if (this._flowTimer) return;
+    this._flowTimer = setInterval(() => {
+      try {
+        this._flowTick(Date.now());
+      } catch (err) {
+        log.warn(`flow control: ${err.message}`);
+      }
+    }, 250);
+    if (this._flowTimer.unref) this._flowTimer.unref();
+  }
+
+  stopFlowControl() {
+    clearInterval(this._flowTimer);
+    this._flowTimer = null;
+  }
+
+  _arenaTraining() {
+    return this.arenas.length > 0 && !this._solo() && !['idle', 'screen'].includes(this.mode);
+  }
+
+  _flowTick(now) {
+    if (!this._arenaTraining()) {
+      this.gapGuard.stop();
+      return;
+    }
+    if (!this.paused && this.gapGuard.check(now)) this.arenas.forEach((a) => a.release()); // trainer busy (PPO update)
+    const tps = this.viewer.serverTps();
+    const rate = this.pacer.update(now, tps);
+    if (rate !== null) log.info(`pacer: server tick rate -> ${rate} TPS (${JSON.stringify(this.pacer.state())})`);
+    if (this.optimizer.update(now, this.arenas.length, this.paused) !== null) this.applyParking();
+    this.watchdog(now);
+    this.viewer.setInfo({ pacer: this.pacer.state(), optimizer: this.optimizer.state(this.arenas.length) });
+  }
+
+  /** Auto Arena Optimizer on / off (dashboard toggle next to the Arenas slider). */
+  setAutoOptimize(on, start = null) {
+    this.optimizer.setEnabled(on, this.arenas.length || this.count, start);
+    this.applyParking();
+    const st = this.optimizer.state(this.arenas.length || this.count);
+    this.viewer.setInfo({ optimizer: st });
+    return st;
+  }
+
+  applyParking() {
+    const active = this.optimizer.enabled && this.optimizer.active ? this.optimizer.active : this.arenas.length;
+    this.arenas.forEach((a, i) => a.setParked(i >= active));
+    if (this.optimizer.enabled) log.info(`auto arena optimizer: ${Math.min(active, this.arenas.length)}/${this.arenas.length} arenas active`);
+  }
+
+  /** Per-arena 3 s watchdog: reconnect fighters that stay down, unstick hung resets, bring a dropped referee back. */
+  watchdog(now) {
+    const stallS = (this.cfg.pacer && this.cfg.pacer.arena_stall_s) || 3;
+    for (const a of this.arenas) {
+      const agents = a.agents().map((g) => {
+        const up = g.isUp();
+        if (up) this.downSince.delete(g.username);
+        else if (!this.downSince.has(g.username)) this.downSince.set(g.username, now);
+        return { up, reconnecting: !!g.reconnecting, downSince: up ? null : this.downSince.get(g.username) };
+      });
+      const v = arenaVerdict({ started: a.started, parked: a.parked, resetting: a.resetting, resetSince: a.resetSince, agents }, now, stallS);
+      for (const k of v.reconnect) {
+        const g = a.agents()[k];
+        this.downSince.set(g.username, now); // one attempt per stall window
+        log.warn(`watchdog: ${g.username} down for ${stallS}+ s, reconnecting`);
+        a._scheduleReconnect(g, 0);
+      }
+      if (v.unstick) {
+        log.warn(`watchdog: ${a.name} reset hung, retrying`);
+        a.resetting = false;
+        a.resetSince = null;
+        a.needsReset = true;
+      }
+    }
+    if (this.serverReady && !this.external && !this.referee.isUp() && now >= this._refereeRetryAt) {
+      this._refereeRetryAt = now + 10000;
+      log.warn('watchdog: the referee left the server, reconnecting');
+      this.referee.connect().then(() => log.info('referee reconnected')).catch((err) => log.warn(`referee reconnect failed: ${err.message || err}`));
+    }
   }
 
   setKit(preset) {
@@ -398,8 +495,8 @@ class Manager {
     await this._lock;
     if (this.mode === 'play' || (this.mode === 'match' && this.play)) return this.play ? [this.play.collect()] : [];
     if (this.mode === 'idle' || this.mode === 'screen') return this._blank();
-    await Promise.all(this.arenas.filter((a) => a.wantsReset()).map((a) => a.reset()));
-    return this.arenas.map((a) => a.freshResult());
+    await Promise.all(this.arenas.filter((a) => !a.parked && a.wantsReset()).map((a) => a.reset()));
+    return this.arenas.map((a) => (a.parked ? a._notReady() : a.freshResult()));
   }
 
   /**
@@ -421,18 +518,51 @@ class Manager {
       await sleep(stepMs);
       return this._blank();
     }
+    const t0 = Date.now();
+    const gap = this.gapGuard.onStep(t0); // keys were released while the trainer was away: the round clocks skip that time
+    if (gap > 0) this.arenas.forEach((a) => a.shiftClock(gap));
     if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null));
-    this.arenas.forEach((a, i) => a.applyActions(red && red[i], blue && blue[i]));
+    const live = this.arenas.map((a) => !a.parked && a.isReady());
+    this.arenas.forEach((a, i) => {
+      if (live[i]) a.applyActions(red && red[i], blue && blue[i]);
+    });
     await sleep(stepMs);
     const results = this.arenas.map((a) => {
+      if (a.parked) return a.parkedResult();
       const r = a.collect();
       a.kickReset();
       return r;
     });
+    this._flowSample(live, results, Date.now() - t0, stepMs);
     this.viewer.recordStats(this.arenas, results); // dashboard: hit %, per-arena health (all arenas)
     const w = this.currentArena();
     if (w) this.viewer.onStep(w, results[w.index - 1]);
     return results;
+  }
+
+  /** Step-Ack sample for the pacer and the optimizer: live arenas that answered, learner bot steps, valid (>= 0.90) swings. */
+  _flowSample(live, results, ms, stepMs) {
+    let total = 0;
+    let acked = 0;
+    let botSteps = 0;
+    let swings = 0;
+    let valid = 0;
+    results.forEach((r, i) => {
+      if (!live[i]) return;
+      total += 1;
+      if (r && r.ready) acked += 1;
+      for (const b of (r && r.red) || []) {
+        if (!b.ready) continue;
+        botSteps += 1;
+        const ev = b.events || {};
+        if (ev.swing) {
+          swings += 1;
+          if (ev.charge === null || ev.charge === undefined || ev.charge >= 0.9) valid += 1;
+        }
+      }
+    });
+    this.pacer.record({ total, acked, ms, stepMs });
+    this.optimizer.record(botSteps, swings, valid);
   }
 
   // ---- commands (terminal / dashboard / chat all end up here or in Python) ---------------

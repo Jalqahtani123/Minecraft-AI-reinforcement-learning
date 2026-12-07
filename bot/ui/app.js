@@ -682,11 +682,18 @@ function updateHero(fr) {
   $('kpi-hit-sub').textContent = hit.swings ? `${hit.hits}/${hit.swings} swings, last 60 s` : 'last 60 s';
   $('kpi-sps').textContent = i.sps ? Math.round(i.sps) : '--';
   const bots = Math.max(1, (fr.active_arenas || 0) * (fr.team_size || 1)); // learner bots; real time = 20 steps/s each
-  $('kpi-speed').textContent = i.sps ? `x${(i.sps / (20 * bots)).toFixed(1)} real time (preset ${fr.speed || 1}x)` : `preset ${fr.speed || 1}x`;
+  const pace = i.pacer || {};
+  const preset = fr.speed === 'max' ? `Max ${pace.tps || 20} TPS` : `${fr.speed || 1}x`;
+  $('kpi-speed').textContent = i.sps ? `x${(i.sps / (20 * bots)).toFixed(1)} real time (preset ${preset})` : `preset ${preset}`;
   $('kpi-arenas').textContent = `${fr.active_arenas ?? 0}/${fr.arenas ?? 0}`;
   run = { mode: fr.mode, paused: !!fr.paused };
   $('btn-run').textContent = fr.mode === 'idle' ? 'Start' : fr.paused ? 'Resume' : 'Pause';
-  document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === (fr.speed || 1)));
+  document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', b.dataset.speed === String(fr.speed || 1)));
+  const opt = i.optimizer || {};
+  const auto = $('btn-auto-arenas');
+  auto.classList.toggle('on', !!opt.enabled);
+  auto.setAttribute('aria-pressed', opt.enabled ? 'true' : 'false');
+  auto.textContent = opt.enabled && opt.active ? `Auto ${opt.active}` : 'Auto';
   const range = $('arena-range');
   range.max = String(Math.min(fr.max_arenas || 60, 60));
   if (document.activeElement !== range) range.value = String(fr.arenas || range.value);
@@ -704,12 +711,22 @@ $('btn-run').addEventListener('click', async () => {
 document.querySelectorAll('[data-speed]').forEach((b) =>
   b.addEventListener('click', async () => {
     try {
-      status('quick-status', (await post('/api/speed', { preset: Number(b.dataset.speed) })).message, 'ok');
+      const v = b.dataset.speed;
+      status('quick-status', (await post('/api/speed', { preset: v === 'max' ? 'max' : Number(v) })).message, 'ok');
     } catch (e) {
       status('quick-status', e.message, 'err');
     }
   }),
 );
+$('btn-auto-arenas').addEventListener('click', async (e) => {
+  e.preventDefault(); // inside the Arenas label: never moves the slider
+  try {
+    const on = $('btn-auto-arenas').getAttribute('aria-pressed') !== 'true';
+    status('quick-status', (await post('/api/arenas/auto', { enabled: on })).message, 'ok');
+  } catch (err) {
+    status('quick-status', err.message, 'err');
+  }
+});
 $('arena-range').addEventListener('input', () => {
   $('arena-out').textContent = $('arena-range').value;
 });
@@ -784,7 +801,16 @@ function updateTelemetry(fr) {
   $('t-node').textContent = sys.node_rss_mb ? mbText(sys.node_rss_mb) : '--';
   const tps = $('t-tps');
   tps.textContent = sys.tps === null || sys.tps === undefined ? '--' : sys.tps.toFixed(1);
-  tps.className = sys.tps === null || sys.tps === undefined ? '' : sys.tps < 12 ? 'bad' : sys.tps < 18 ? 'warn' : '';
+  const pace = i.pacer || {};
+  const want = pace.tps || 20; // the rate the pacer asked for
+  tps.className = sys.tps === null || sys.tps === undefined ? '' : sys.tps < 0.6 * want ? 'bad' : sys.tps < 0.9 * want ? 'warn' : '';
+  $('t-pacer').textContent = pace.tps
+    ? `${pace.mode === 'adaptive' ? 'Max (adaptive)' : 'fixed'} ${pace.tps} TPS | ack ${pace.ack_pct ?? '--'}% | step ${pace.ack_ms ?? '--'} ms`
+    : '--';
+  const opt = i.optimizer || {};
+  $('t-optimizer').textContent = opt.enabled
+    ? `${opt.active}/${opt.connected} active | EQT ${opt.eqt ?? '--'}${opt.best ? ` (best ${opt.best.eqt} @ ${opt.best.active})` : ''}`
+    : 'off (all arenas active)';
   const box = $('workers');
   const list = sys.workers || [];
   if (box.children.length !== list.length) box.replaceChildren(...list.map(() => document.createElement('span')));
