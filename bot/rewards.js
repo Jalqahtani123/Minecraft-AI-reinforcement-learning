@@ -12,28 +12,28 @@ const DEFAULTS_FILE = path.join(__dirname, '..', 'config', 'rewards.default.json
 // Built-in canonical copy of config/rewards.default.json (a test keeps both identical). It is only used to RECREATE the file
 // if it was deleted or corrupted locally, so the bot never crashes on startup with ENOENT.
 const CANONICAL_REWARDS = Object.freeze({
-  hit_landed: 1,
-  sprint_crit_bonus: 1.5,
-  w_tap_combo_bonus: 0.7,
+  hit_landed: 1.3,
+  sprint_crit_bonus: 2,
+  w_tap_combo_bonus: 1.1,
   jump_reset_bonus: 0.6,
-  hit_select_bonus: 0.5,
+  hit_select_bonus: 0.3,
   strafe_switch_bonus: 0.05,
   shield_disable_bonus: 1.4,
   shield_block_bonus: 0.3,
-  wind_charge_play_bonus: 0.8,
-  pearl_play_bonus: 0.5,
+  wind_charge_play_bonus: 1,
+  pearl_play_bonus: 0.7,
   cobweb_trap_bonus: 0.6,
   bow_hit_bonus: 0.6,
-  smart_heal_bonus: 1,
+  smart_heal_bonus: 0.6,
   wasted_heal_penalty: -0.5,
-  outnumbered_retreat_bonus: 0.4,
-  kill_win: 10,
-  death_loss: -10,
-  damage_taken: -0.8,
+  outnumbered_retreat_bonus: 0.1,
+  kill_win: 12,
+  death_loss: -8,
+  damage_taken: -0.5,
   ring_out_penalty: -5,
-  missed_swing: -0.25,
-  early_swing_penalty: -0.25,
-  optimal_spacing_per_tick: 0.003,
+  missed_swing: -0.05,
+  early_swing_penalty: -0.15,
+  optimal_spacing_per_tick: 0.03,
   facing_away_per_tick: -0.05,
   spacing_min: 2.5,
   spacing_max: 3,
@@ -144,9 +144,8 @@ const PRESET_OVERRIDES = {
     label: 'Aggressive Combo',
     about: 'Pushes forward: bigger rewards for hits, crits and W-tap combos, smaller fear of taking damage.',
     values: {
-      hit_landed: 1.3, sprint_crit_bonus: 2.0, w_tap_combo_bonus: 1.1, hit_select_bonus: 0.3, wind_charge_play_bonus: 1.0,
-      pearl_play_bonus: 0.7, smart_heal_bonus: 0.6, outnumbered_retreat_bonus: 0.1, kill_win: 12, death_loss: -8,
-      damage_taken: -0.5, missed_swing: -0.05, early_swing_penalty: -0.15, optimal_spacing_per_tick: 0.03,
+      hit_landed: 1.6, sprint_crit_bonus: 2.6, w_tap_combo_bonus: 1.5, kill_win: 14, death_loss: -6, damage_taken: -0.3,
+      missed_swing: -0.03, early_swing_penalty: -0.1, outnumbered_retreat_bonus: 0.05,
     },
   },
   smart_tactical: {
@@ -206,8 +205,8 @@ function mergeRewards(current, update) {
   const out = { ...DEFAULT_REWARDS, ...current };
   for (const [k, raw] of Object.entries(update)) {
     if (!(k in SPEC)) throw new Error(`unknown reward "${k}"`);
-    const v = Number(raw);
-    if (!Number.isFinite(v)) throw new Error(`"${k}" must be a number`);
+    const v = typeof raw === 'boolean' || raw === null || typeof raw === 'object' || (typeof raw === 'string' && !raw.trim()) ? NaN : Number(raw);
+    if (!Number.isFinite(v)) throw new Error(`"${k}" must be a number`); // null / true / '' / [] used to become 0 or 1 silently
     const [min, max] = SPEC[k];
     if (v < min || v > max) throw new Error(`"${k}" must be between ${min} and ${max}`);
     out[k] = v;

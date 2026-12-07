@@ -192,3 +192,12 @@ class BrainFolderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrainNames(unittest.TestCase):
+    def test_windows_device_names_and_trailing_dots_are_not_brain_names(self):
+        from rl.brains import valid_name
+        for bad in ("CON", "nul", "com1", "LPT9.txt", "aux.log", "brain.", "..", "", None, "a/b", "../x", "x" * 65):
+            self.assertFalse(valid_name(bad), repr(bad))
+        for ok in ("console", "my_bot", "a.b", "com10", "cat-2", "default_brain"):
+            self.assertTrue(valid_name(ok), ok)

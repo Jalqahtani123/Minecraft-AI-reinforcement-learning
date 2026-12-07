@@ -97,3 +97,10 @@ test('a paused fighter ignores actions and drops anything queued', () => {
   a.setPaused(false);
   assert.strictEqual(a.paused, false);
 });
+
+test('audit regression: --arenas accepts digits only (1e1 / 0x10 / 2.5 used to be accepted as 10 / 16 / error)', () => {
+  for (const bad of ['1e1', '0x10', '2.5', '20abc', '0', '61', '-3', 'true', ' ']) assert.throws(() => parseArenas(bad), /whole number from 1 to 60/, bad);
+  assert.strictEqual(parseArenas(' 7 '), 7);
+  assert.strictEqual(parseArenas('60'), 60);
+  assert.strictEqual(parseArenas(undefined), undefined);
+});

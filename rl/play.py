@@ -58,7 +58,6 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     request = request or {}
     mode = "screen" if request.get("mode") == "screen" else "play"
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
-    s, env_cfg = settings["storage"], settings["env"]
     ckpts = ensure_brains(settings)  # also migrates legacy .zip checkpoints once
     ckpt = ckpts.selection()["active"]  # brain folder name: models/<name>/
     if not ckpts.exists(ckpt):

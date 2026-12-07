@@ -19,6 +19,8 @@ const TRASH_HOUSEKEEPING = new Set(['legacy_zips', 'update_backups']); // live i
 const ACTIVE_FILE = '.active.json';
 const DEFAULT_BRAIN = 'default_brain';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i; // cannot be folders on Windows
+const validName = (n) => NAME_RE.test(n) && !n.endsWith('.') && !WINDOWS_DEVICE.test(n); // 'x.' loses its dot on Windows
 const TRASH_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -32,7 +34,7 @@ class Models {
   /** Validated brain folder path (throws on anything that is not a plain folder name: no traversal). */
   folder(name) {
     const n = String(name || '');
-    if (!NAME_RE.test(n) || RESERVED.has(n.toLowerCase())) throw fail(400, 'not a valid brain name (letters, digits, _ - . only)');
+    if (!validName(n) || RESERVED.has(n.toLowerCase())) throw fail(400, 'not a valid brain name (letters, digits, _ - . only)');
     return path.join(this.dir, n);
   }
 
@@ -201,4 +203,4 @@ class Models {
   }
 }
 
-module.exports = { Models, NAME_RE, DEFAULT_BRAIN };
+module.exports = { Models, NAME_RE, validName, DEFAULT_BRAIN };

@@ -197,10 +197,10 @@ Typical multi-skill workflow: train `sword_pvp` as **Train**, switch it to **Fre
 
 | Key | Default | Meaning |
 |---|---|---|
-| `optimal_spacing_per_tick` | `0.003` | tiny reward per tick at the ideal 2.5 - 3 block distance (too small to farm by standing still) |
+| `optimal_spacing_per_tick` | `0.03` | small reward per tick at the ideal 2.5 - 3 block distance; it stops after 200 engaged ticks (10 s) in which the bot neither landed nor took a hit and resumes after the next hit, so it cannot be farmed without fighting |
 | `facing_away_per_tick` | `-0.05` | penalty per tick for looking away from the enemy |
-| `missed_swing` | `-0.25` | penalty for swinging at nothing |
-| `early_swing_penalty` | `-0.25` | penalty for swinging before the weapon is 88 % charged |
+| `missed_swing` | `-0.05` | penalty for swinging at nothing |
+| `early_swing_penalty` | `-0.15` | penalty for swinging before the weapon is 88 % charged |
 
 Positive engagement rewards: `hit_landed`, `sprint_crit_bonus`, `w_tap_combo_bonus`, `hit_select_bonus`, `jump_reset_bonus`, `kill_win`. Penalties: `damage_taken`, `death_loss`, `ring_out_penalty`, `missed_swing`, `early_swing_penalty`, `facing_away_per_tick`. All are sliders in Advanced mode (grouped Melee / Movement / Abilities / Healing / Team / Outcome / Shaping) and editable in `config/rewards.json`.
 

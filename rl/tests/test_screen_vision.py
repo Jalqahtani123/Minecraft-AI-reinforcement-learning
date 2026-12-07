@@ -165,6 +165,38 @@ class RealGameTuning(unittest.TestCase):
         self.assertIsNotNone(pipe.debug_jpeg(now=1.25))
 
 
+class BadFrames(unittest.TestCase):
+    """Regression: a zero-size / grey / float frame used to raise (ZeroDivisionError, OpenCV channel errors) and end the control loop."""
+
+    def test_detector_accepts_every_frame_shape_without_raising(self):
+        from rl.screen_vision import as_bgr
+        for frame in (np.zeros((0, 0, 3), np.uint8), np.zeros((480, 854), np.uint8), np.zeros((480, 854, 4), np.uint8),
+                      np.zeros((480, 854, 3), np.float32), np.zeros((480, 854, 1), np.uint8), np.full((4, 4, 3), np.nan), None):
+            self.assertIsNone(detect_target(frame), repr(None if frame is None else frame.shape))
+        self.assertEqual(as_bgr(np.zeros((5, 6), np.uint8)).shape, (5, 6, 3))
+        self.assertEqual(as_bgr(np.zeros((5, 6, 4), np.uint8)).shape, (5, 6, 3))
+        self.assertEqual(as_bgr(np.full((2, 2, 3), 300.0)).max(), 255)
+        self.assertIsNone(as_bgr(np.zeros((5, 6, 2), np.uint8)))
+
+    def test_a_bgra_or_float_frame_still_finds_the_target(self):
+        frame = stander(W / 2 - 30, 140, 200)
+        bgra = np.dstack([frame, np.full(frame.shape[:2], 255, np.uint8)])
+        self.assertIsNotNone(detect_target(bgra))
+        self.assertIsNotNone(detect_target(frame.astype(np.float32)))
+
+    def test_pipeline_survives_garbage_frames_and_recovers(self):
+        pipe = Pipeline(ListSource([np.zeros((0, 0, 3), np.uint8), np.zeros((9, 9, 7), np.uint8), stander(W / 2 - 30, 140, 200)]), Observer(OBS_DIM))
+        for expected_seen in (False, False, True):
+            obs, seen = pipe.step(now=1.0)
+            self.assertEqual(obs.shape, (OBS_DIM,))
+            self.assertEqual(seen, expected_seen, pipe.status)
+        self.assertTrue(pipe.status.startswith("Target locked"))
+        pipe2 = Pipeline(ListSource([np.zeros((0, 0, 3), np.uint8)]), Observer(OBS_DIM))
+        pipe2.step(now=1.0)
+        self.assertIn("skipped a frame", pipe2.status)
+        self.assertIsNone(pipe2.debug_jpeg(now=5.0), "no preview from a bad frame, and no exception")
+
+
 class Dpi(unittest.TestCase):
     class FakeWin:
         """windll stand-in recording call order; GetWindowRect / GetClientRect return PHYSICAL pixels only if DPI awareness came first."""

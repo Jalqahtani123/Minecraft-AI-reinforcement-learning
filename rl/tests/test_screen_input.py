@@ -133,6 +133,35 @@ class TestMove(unittest.TestCase):
         self.assertIn("privilege", msg)
 
 
+class MalformedActions(unittest.TestCase):
+    """Regression: a short / NaN / out-of-range policy action raised IndexError / ValueError and ended Screen Control."""
+
+    def make(self):
+        km = build_keymap()
+        km.update(found=False, path=None)
+        b = Backend()
+        return b, ScreenController(settings(), b, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=True)
+
+    def test_bad_actions_release_everything_instead_of_raising(self):
+        b, c = self.make()
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertTrue(any(e[0] == "key" and e[2] for e in b.events))
+        for bad in ([1, 0], [], [float("nan")] * 9, [float("inf")] * 9, "abc", 5, [[1]] * 9):
+            c.apply(bad)
+            self.assertFalse(c.held, repr(bad))
+
+    def test_out_of_range_camera_bins_are_clamped(self):
+        b, c = self.make()
+        c.apply([0, 0, 0, 0, 0, 999, -999, 0, 0])
+        c.apply([0, 0, 0, 0, 0, 999, 999, 0, 0])
+        self.assertTrue(all(isinstance(e[1], int) for e in b.events if e[0] == "move"))
+
+    def test_non_finite_mouse_deltas_become_zero(self):
+        p = mouse_move_payload(float("nan"), float("inf"))
+        self.assertEqual((p["dx"], p["dy"]), (0, 0))
+        self.assertEqual(mouse_move_payload(3.9, -4.2)["dx"], 3)
+
+
 class TitleAndInstantStart(unittest.TestCase):
     def make(self, backend, countdown=4):
         km = build_keymap()

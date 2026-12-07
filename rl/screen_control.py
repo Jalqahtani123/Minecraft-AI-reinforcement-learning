@@ -52,7 +52,9 @@ def untrained_warning(meta: dict | None) -> str | None:
 
 def mouse_move_payload(dx: int, dy: int) -> dict:
     """MOUSEINPUT fields for a relative camera move (what Minecraft's raw mouse input reads)."""
-    clamp = lambda v: max(-_INT32, min(_INT32, int(v)))
+    def clamp(v):
+        v = float(v)
+        return 0 if not math.isfinite(v) else max(-_INT32, min(_INT32, int(v)))  # NaN / inf never reach SendInput
     return {"dx": clamp(dx), "dy": clamp(dy), "mouseData": 0, "dwFlags": MOUSEEVENTF_MOVE, "time": 0, "dwExtraInfo": 0}
 
 
@@ -248,6 +250,19 @@ class ScreenController:
                 "sprint": "sprint" in h, "jump": "jump" in h,
                 "lmb": self.clock() - self.last_click < 0.15, "rmb": bool(self.right_down)}
 
+    def _clean_action(self, action):
+        """Nine finite ints with the camera bins inside their tables, or None for an unusable action."""
+        try:
+            a = [int(x) for x in action]
+        except (TypeError, ValueError, OverflowError):  # NaN / inf / not a sequence
+            return None
+        if len(a) < 9:
+            return None
+        a = a[:9]
+        a[5] = max(0, min(len(self.yaw_bins) - 1, a[5]))
+        a[6] = max(0, min(len(self.pitch_bins) - 1, a[6]))
+        return a
+
     def apply(self, action, reason: str | None = None) -> None:
         """One policy action (MultiDiscrete list) -> input. None (no target / paused) releases everything."""
         if not self.active or self.countdown_left() > 0:
@@ -266,7 +281,10 @@ class ScreenController:
         if action is None or not self.focused:
             self.release()
             return
-        a = [int(x) for x in action]
+        a = self._clean_action(action)
+        if a is None:  # malformed policy output: release everything instead of crashing the control loop
+            self.release()
+            return
         want = set()
         if a[0] == 1:
             want.add("forward")

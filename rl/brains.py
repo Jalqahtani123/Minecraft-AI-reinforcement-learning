@@ -38,6 +38,12 @@ LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip
 RESERVED = {TRASH, BACKUP, "backups"}
 FROZEN_DIR, SNAPSHOT_META, SNAPSHOT_POLICY = "frozen_skills", "skill_snapshot.json", "policy.pt"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+WINDOWS_DEVICE_RE = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)  # cannot be folders on Windows
+
+
+def valid_name(name) -> bool:
+    n = str(name or "")
+    return bool(NAME_RE.match(n)) and not n.endswith(".") and not WINDOWS_DEVICE_RE.match(n)
 
 
 def clean_name(name) -> str:
@@ -122,7 +128,7 @@ class BrainStore:
 
     # ---- discovery -------------------------------------------------------------------------------
     def path(self, name) -> Path:
-        if not NAME_RE.match(str(name or "")) or str(name).lower() in RESERVED:
+        if not valid_name(name) or str(name).lower() in RESERVED:
             raise ValueError(f"'{name}' is not a valid brain name")
         return self.dir / str(name)
 

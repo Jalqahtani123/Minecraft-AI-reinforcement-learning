@@ -61,6 +61,9 @@ VALUE_LIMIT = 100.0  # a hand-edited config/rewards.json can never put a bigger 
 # Per-tick shaping must never cost more than dying: otherwise ending the round early (dying / ringing out) is the
 # "best" move for a policy that mostly faces away. The facing-away penalty is capped per round at this share of |death_loss|.
 FACING_AWAY_BUDGET = 0.4
+# Spacing is only paid while the fight is live: after this many engaged ticks (20 per second) in which this bot neither landed
+# nor took a hit, optimal_spacing_per_tick stops until the next hit, so two bots cannot farm it by standing 2.5-3 blocks apart.
+SPACING_STALL_TICKS = 200
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
     "optimal_spacing_per_tick": "optimal_spacing_per_tick",
@@ -79,6 +82,7 @@ class RewardCalculator:
         self.skills = SkillSet()  # skills/ + config/settings.json: switched-off skills do not pay their rewards
         self._mtime: float | None = None
         self._away: dict = {}  # slot -> facing-away penalty paid so far this round
+        self._calm: dict = {}  # slot -> engaged ticks since this bot last landed or took a hit (spacing stall window)
         self._round: dict = {}  # slot -> {term: reward paid so far this round} (for the Telemetry breakdown)
         self._done = {k: deque(maxlen=BREAKDOWN_EPISODES) for k in BREAKDOWN}  # finished rounds, per term
         self.reload(force=True)
@@ -108,6 +112,7 @@ class RewardCalculator:
     def end_round(self, slot) -> None:
         """A round ended / started for this bot: its per-round shaping budget is refilled."""
         self._away.pop(slot, None)
+        self._calm.pop(slot, None)
         paid = self._round.pop(slot, None)
         if paid:  # fold the finished round into the rolling window
             for k in BREAKDOWN:
@@ -142,6 +147,11 @@ class RewardCalculator:
             r += v["damage_taken"]
         angle = ev.get("angle_deg")
         dist = ev.get("dist")
+        if slot is not None:
+            if ev.get("hit") or ev.get("damage_taken", 0) > 0 or ev.get("win") or ev.get("death"):
+                self._calm[slot] = 0  # real fighting: the stall clock restarts
+            elif angle is not None and dist:
+                self._calm[slot] = self._calm.get(slot, 0) + 1
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 if ok("facing_away_per_tick"):
@@ -152,7 +162,8 @@ class RewardCalculator:
                         self._away[slot] = self._away.get(slot, 0.0) + pay
                     r += pay
                     self._note(slot, "facing_away_per_tick", pay)
-            elif v["spacing_min"] <= dist <= v["spacing_max"] and ok("optimal_spacing_per_tick"):
+            elif (v["spacing_min"] <= dist <= v["spacing_max"] and ok("optimal_spacing_per_tick")
+                  and (slot is None or self._calm.get(slot, 0) <= SPACING_STALL_TICKS)):
                 r += v["optimal_spacing_per_tick"]
                 self._note(slot, "optimal_spacing_per_tick", v["optimal_spacing_per_tick"])
         return self.skills.adjust_reward(ev, r, v)

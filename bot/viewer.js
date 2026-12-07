@@ -69,9 +69,11 @@ function readBody(req, limit = 64 * 1024) {
     });
     req.on('end', () => {
       try {
-        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+        const parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('body must be a JSON object');
+        resolve(parsed);
       } catch (_) {
-        reject(new Error('body must be JSON'));
+        reject(new Error('body must be a JSON object'));
       }
     });
     req.on('error', reject);
@@ -106,7 +108,7 @@ function buildStartRequest(body = {}) {
   if (mode === 'train') {
     // No stage: resume the 6-stage learning cycle where the saved brain left off (stage 1 on a fresh install).
     const req = { type: 'mode', mode: 'train', source: 'dashboard' };
-    if (body.arenas !== undefined && body.arenas !== null && body.arenas !== '') req.arenas = validateCount(parseInt(body.arenas, 10));
+    if (body.arenas !== undefined && body.arenas !== null && body.arenas !== '') req.arenas = validateCount(body.arenas);
     return req;
   }
   if (mode === 'fight') {
@@ -245,16 +247,20 @@ class Viewer {
       });
       this.server.once('error', resolve);
     });
-    this.wss = new WebSocketServer({ host: this.v.host, port: this.v.ws_port });
+    this.wss = new WebSocketServer({ host: this.v.host, port: this.v.ws_port, maxPayload: 1024 }); // telemetry is send-only: tiny inbound limit (the default is 100 MiB)
     const wsUp = new Promise((resolve) => {
       this.wss.once('listening', resolve);
       this.wss.once('error', resolve);
     });
     this.wss.on('error', (e) => log.warn(`dashboard telemetry: ${e.message}`));
-    this.wss.on('connection', (ws) => ws.send(JSON.stringify(this.frame(false))));
+    const onConnect = (ws) => {
+      ws.on('error', () => {}); // an oversize / malformed inbound frame closes that socket; it must never be an uncaught exception
+      ws.send(JSON.stringify(this.frame(false)));
+    };
+    this.wss.on('connection', onConnect);
     // Same-origin telemetry at /ws (the only one that works through the public tunnel).
     this.wsSame = new WebSocketServer({ noServer: true, maxPayload: 1024 });
-    this.wsSame.on('connection', (ws) => ws.send(JSON.stringify(this.frame(false))));
+    this.wsSame.on('connection', onConnect);
     this.server.on('upgrade', (req, socket, head) => {
       if (new URL(req.url, 'http://localhost').pathname !== '/ws') return socket.destroy();
       this.wsSame.handleUpgrade(req, socket, head, (ws) => this.wsSame.emit('connection', ws, req));
@@ -530,7 +536,7 @@ class Viewer {
         return { ...list, message: `Reset ${body.id}: its saved snapshot was removed (the skill trains from the current policy again)` };
       }
       case '/api/arenas': {
-        const n = validateCount(parseInt(body.n, 10));
+        const n = validateCount(body.n);
         persistArenaCount(n, this.settingsFile); // remembered in config/settings.json even when no trainer is running yet
         if (!m.push({ type: 'resize', n, source: 'dashboard' })) return { arenas: n, message: `${n} parallel arenas saved - used when training starts` };
         return { arenas: n, message: `resizing to ${n} parallel arenas (saved to config/settings.json)` };

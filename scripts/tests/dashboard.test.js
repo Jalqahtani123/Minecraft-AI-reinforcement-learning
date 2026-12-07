@@ -222,3 +222,61 @@ test('/api/screen/debug.jpg serves the latest vision preview (404 before any fra
   assert.match(read('bot', 'bridge.js'), /case 'screen_debug'/);
   assert.match(read('rl', 'play.py'), /"type": "screen_debug"/);
 });
+
+const postRaw = (port, p, body) =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+
+test('audit regressions: non-object bodies, null / boolean / fractional numbers and Windows device names are rejected with a clear 400', async () => {
+  await withServer(async (port) => {
+    for (const body of ['null', '[]', '5', '"x"']) {
+      const r = await postRaw(port, '/api/models/create', body);
+      assert.strictEqual(r.status, 400, body);
+      assert.match(r.body, /body must be a JSON object/, `${body}: no "Cannot read properties of null"`);
+    }
+    for (const n of [2.5, '2.5', true, null, '', [] , {}]) {
+      const r = await postRaw(port, '/api/arenas', JSON.stringify({ n }));
+      assert.strictEqual(r.status, 400, `arena count ${JSON.stringify(n)}`);
+    }
+    assert.strictEqual((await postRaw(port, '/api/arenas', JSON.stringify({ n: '20' }))).status, 200, 'a numeric string is still fine');
+    for (const v of [null, true, '', [], {}]) {
+      const r = await postRaw(port, '/api/tuning', JSON.stringify({ rewards: { hit_landed: v } }));
+      assert.strictEqual(r.status, 400, `hit_landed ${JSON.stringify(v)} used to become 0 / 1`);
+      assert.match(r.body, /must be a number/);
+    }
+    assert.strictEqual((await postRaw(port, '/api/tuning', JSON.stringify({ rewards: { hit_landed: '1.5' } }))).status, 200);
+    for (const name of ['CON', 'nul', 'com1', 'LPT9.txt', 'aux.log', 'brain.', '..']) {
+      const r = await postRaw(port, '/api/models/create', JSON.stringify({ name }));
+      assert.strictEqual(r.status, 400, `${name} cannot be a folder on Windows`);
+      assert.match(r.body, /not a valid brain name/);
+    }
+  });
+  const { validName } = require('../../bot/models');
+  for (const ok of ['console', 'my_bot', 'a.b', 'com10', 'cat-2']) assert.ok(validName(ok), ok);
+});
+
+test('audit regression: the telemetry websockets accept only tiny inbound messages (they are send-only)', async () => {
+  const WebSocket = require('ws');
+  await withServer(async (port, viewer) => {
+    for (const url of [`ws://127.0.0.1:${viewer.ports().ws}`, `ws://127.0.0.1:${port}/ws`]) {
+      const closed = await new Promise((resolve, reject) => {
+        const ws = new WebSocket(url);
+        const timer = setTimeout(() => reject(new Error(`${url}: not closed`)), 5000);
+        ws.on('message', () => ws.send('x'.repeat(5000)));
+        ws.on('close', (code) => {
+          clearTimeout(timer);
+          resolve(code);
+        });
+        ws.on('error', () => {});
+      });
+      assert.strictEqual(closed, 1009, `${url} must close with "message too big"`);
+    }
+  });
+});

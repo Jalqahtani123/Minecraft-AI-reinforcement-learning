@@ -46,7 +46,6 @@ class VisionError(RuntimeError):
 
 def ensure_dependencies(install: bool = True) -> None:
     """opencv-python-headless and mss are imported lazily; if one is missing, pip-install it once (Screen Control startup)."""
-    import importlib
     import subprocess
     import sys
     need = [(mod, pkg) for mod, pkg in (("cv2", "opencv-python-headless>=4.9"), ("mss", "mss>=9.0"))
@@ -211,11 +210,35 @@ def _evidence(small: np.ndarray, prev_small: np.ndarray | None):
     return {"strong": strong, "weak": weak, "skin": skin, "motion": motion, "fg": fg, "horizon": horizon, "gray": gray}
 
 
+def as_bgr(frame) -> np.ndarray | None:
+    """Any frame a capture / test may hand over -> contiguous H x W x 3 uint8 BGR, or None when there is nothing usable
+    (empty / minimised window, wrong rank). Grey becomes BGR, BGRA loses its alpha, floats are clipped to 0-255."""
+    if frame is None:
+        return None
+    f = np.asarray(frame)
+    if f.ndim == 3 and f.shape[2] == 1:
+        f = f[:, :, 0]
+    if f.ndim not in (2, 3) or f.shape[0] < 1 or f.shape[1] < 1:
+        return None
+    if f.dtype != np.uint8:
+        f = np.clip(np.nan_to_num(f.astype(np.float64)), 0, 255).astype(np.uint8)
+    if f.ndim == 2:
+        f = np.repeat(f[:, :, None], 3, axis=2)
+    elif f.shape[2] >= 4:
+        f = f[:, :, :3]
+    elif f.shape[2] != 3:
+        return None
+    return np.ascontiguousarray(f)
+
+
 def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320,
                   prev_frame: np.ndarray | None = None) -> Detection | None:
     """Best humanoid silhouette in a BGR frame (H x W x 3, uint8), or None. Boxes are in the frame's own pixels.
     Cues: strong edges, weak vertical gradients, skin colour and motion against `prev_frame` (any subset may be missing)."""
     cv2 = _cv2()
+    frame, prev_frame = as_bgr(frame), as_bgr(prev_frame)
+    if frame is None:
+        return None
     fh, fw = frame.shape[:2]
     scale = min(1.0, detect_width / float(fw))
 
@@ -501,7 +524,16 @@ class Pipeline:
             self.detection = None
             self.status = getattr(self.source, "error", None) or "No Minecraft frame - click into the Minecraft window"
         else:
-            self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
+            try:
+                frame = as_bgr(frame)
+                if frame is None:
+                    raise VisionError("empty Minecraft frame (is the window minimised?)")
+                self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
+            except Exception as exc:  # a bad frame must never end the control loop: report it and keep running
+                self.detection, frame = None, None
+                self.status = f"Vision: skipped a frame ({str(exc).splitlines()[0][:80]})"
+                self._prev = self.last_frame = None
+                return self.observer.observation(None, now, own_turn_rad, own_pitch_rad), False
             self._prev = frame
             self.last_frame = frame
             if self.detection is None:
@@ -518,7 +550,10 @@ class Pipeline:
         if self.last_frame is None or now - self._debug_at < min_interval:
             return None
         self._debug_at = now
-        return render_debug(self.last_frame, self.detection, self.status)
+        try:
+            return render_debug(self.last_frame, self.detection, self.status)
+        except Exception:  # the preview is optional: never let it stop Screen Control
+            return None
 
     def info(self) -> dict:
         d = self.detection

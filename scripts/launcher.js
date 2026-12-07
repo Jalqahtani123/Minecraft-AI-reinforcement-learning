@@ -22,7 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { ROOT, load } = require('../bot/config');
-const { Models, NAME_RE } = require('../bot/models');
+const { Models, validName } = require('../bot/models');
 const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts');
 const { SkillStore } = require('../bot/skills');
 const { findPython } = require('../bot/python');
@@ -141,7 +141,7 @@ async function pickBrain(models, ask, label, { allowNew = false, allowNone = fal
 async function newName(models, ask) {
   for (;;) {
     const name = await ask('Name for the new brain (letters, digits, _ - .): ', 'my_brain');
-    if (NAME_RE.test(name) && !['trash_backups', 'backup_pre_refactor', 'backups'].includes(name.toLowerCase())) {
+    if (validName(name) && !['trash_backups', 'backup_pre_refactor', 'backups'].includes(name.toLowerCase())) {
       if (models.has(name)) console.log('  that brain already exists - pick it from the list instead');
       else return name;
     } else console.log('  use letters, digits, _ - . (max 64 characters)');
@@ -150,7 +150,7 @@ async function newName(models, ask) {
 
 function parseArenas(value) {
   if (value === undefined || value === '') return undefined;
-  const n = Number(value);
+  const n = /^\s*\d+\s*$/.test(String(value)) ? Number(value) : NaN; // digits only: no 1e1, 0x10, 2.5 or true
   if (!Number.isInteger(n) || n < 1 || n > MAX_ARENAS) throw new Error(`arenas must be a whole number from 1 to ${MAX_ARENAS}`);
   return n;
 }
@@ -231,7 +231,7 @@ async function chooseBrain(choice, opts, models, ask, interactive) {
     pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain for Screen Control' : 'Brain to fight', { allowNew: choice === 1 });
   }
   if (pick.create) {
-    if (!NAME_RE.test(pick.create)) throw new Error(`"${pick.create}" is not a valid brain name (letters, digits, _ - .)`);
+    if (!validName(pick.create)) throw new Error(`"${pick.create}" is not a valid brain name (letters, digits, _ - .)`);
     if (models.has(pick.create)) throw new Error(`brain "${pick.create}" already exists - pick it instead of creating it`);
     if (opts.dryRun) return; // a dry run never touches models/
     // Pending brain: the trainer starts it from scratch (random weights) and saves models/<name>/ on the first checkpoint.

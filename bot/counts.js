@@ -5,7 +5,7 @@ const MAX_TEAM = 10;
 
 /** Any whole number of parallel arenas from 1 upward (1, 4, 10, 20, 40, ...). */
 function validateCount(n) {
-  const v = Number(n);
+  const v = typeof n === 'boolean' || n === null || (typeof n === 'string' && !n.trim()) ? NaN : Number(n); // true / null / '' are not counts
   if (!Number.isInteger(v) || v < 1 || v > MAX_ARENAS) {
     throw new Error(`arena count must be an integer from 1 to ${MAX_ARENAS}`);
   }
