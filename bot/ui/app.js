@@ -559,6 +559,16 @@ function gpuText(i) {
   return i.gpu_warning ? 'CPU (fallback)' : 'CPU';
 }
 let lastGpuWarning = null;
+let keysFor = 'red'; // which bot the live key HUD shows: Red_01 (Team A) or Blue_01 (Team B)
+function keysFighter() {
+  const team = keysFor === 'blue' ? 'TeamB' : 'TeamA';
+  const mine = [...fighters.values()].filter((v) => v.data && v.data.team === team).sort((a, b) => (a.data.name < b.data.name ? -1 : 1));
+  return mine[0] || followed();
+}
+document.querySelectorAll('[data-keys-for]').forEach((b) => b.addEventListener('click', () => {
+  keysFor = b.dataset.keysFor;
+  document.querySelectorAll('[data-keys-for]').forEach((x) => x.classList.toggle('on', x === b));
+}));
 function updateKeys(fr) {
   const i = fr.info || {};
   let keys = null;
@@ -567,7 +577,7 @@ function updateKeys(fr) {
     keys = i.keys;
     who = 'your keyboard';
   } else {
-    const f = followed();
+    const f = keysFighter();
     if (f && f.data && f.data.keys) {
       keys = f.data.keys;
       who = f.data.name;
@@ -712,9 +722,23 @@ $('deploy-form').addEventListener('submit', async (e) => {
 
 // ---- Advanced: telemetry + rolling charts ---------------------------------------------------------------------------
 const mbText = (mb) => (mb === null || mb === undefined ? '--' : mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+const rbNum = (v) => (v === null || v === undefined ? '--' : (v > 0 ? '+' : '') + v.toFixed(2));
+function updateRewardBreakdown(i) {
+  const rb = i.reward_breakdown;
+  $('rb-n').textContent = rb ? rb.episodes : 0;
+  document.querySelectorAll('#reward-breakdown [data-rb]').forEach((row) => {
+    const t = rb && rb.terms && rb.terms[row.dataset.rb];
+    for (const [cls, v] of [['ep', t && t.episode], ['lv', t && t.live]]) {
+      const cell = row.querySelector('.' + cls);
+      cell.textContent = rbNum(t ? v : null);
+      cell.className = cls + (v > 0 ? ' pos' : v < 0 ? ' neg' : '');
+    }
+  });
+}
 function updateTelemetry(fr) {
   if (uiMode !== 'advanced') return;
   const i = fr.info || {};
+  updateRewardBreakdown(i);
   const sys = fr.sys || {};
   $('t-backend').textContent = i.gpu ? `${gpuText(i)} (${i.gpu_device || '?'})` : '--';
   $('t-dtype').textContent = i.dtype || (i.gpu ? 'float32' : '--');

@@ -5,7 +5,7 @@ const { PlaySession } = require('./play');
 const { ScreenSession } = require('./screen');
 const { Referee, NullReferee } = require('./referee');
 const { Viewer } = require('./viewer');
-const { VARIANTS } = require('./opponents');
+const { VARIANTS, ARENA_VARIANTS } = require('./opponents');
 const { presetName, PRESETS } = require('./kit');
 const { persistArenaCount, validateCount, validateTeamSize } = require('./counts');
 const log = require('./log');
@@ -184,7 +184,7 @@ class Manager {
     if (mode !== 'idle' && !remote && !this.serverReady && this._ready) await this._ready;
     if (n !== undefined && n !== null) this.count = validateCount(n);
     if (teamSize !== undefined && teamSize !== null) this.teamSize = validateTeamSize(teamSize);
-    variant = VARIANTS.includes(variant) ? variant : this.variant;
+    variant = ARENA_VARIANTS.includes(variant) ? variant : this.variant;
     const sameSize = this.arenas.length === 0 || (this.arenas.length === this.count && this.arenas[0].teamSize === this.teamSize);
     if (mode === this.mode && variant === this.variant && this._isActive(mode) && sameSize) return;
 

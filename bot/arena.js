@@ -1,7 +1,7 @@
 'use strict';
 
 const { Agent } = require('./agent');
-const { Mannequin, ScriptedFighter } = require('./opponents');
+const { Mannequin, ScriptedFighter, SparPartner } = require('./opponents');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const log = require('./log');
@@ -64,6 +64,7 @@ class Arena {
     this.blue = teamNames('Blue', index, teamSize).map((n) => new Agent(n, cfg, 'TeamB'));
     this.mannequins = this.blue.map(() => new Mannequin('stand'));
     this.scripted = this.blue.map(() => new ScriptedFighter());
+    this.spar = this.blue.map(() => new SparPartner());
     this.mode = 'selfplay'; // mannequin | scripted | selfplay
     this.variant = 'stand';
     this.kit = cfg.kit.preset;
@@ -272,7 +273,7 @@ class Arena {
       const target = this.nearestEnemy(a);
       let controls;
       if (this.mode === 'mannequin') controls = this.mannequins[k].next();
-      else if (this.mode === 'scripted') controls = this.scripted[k].next(a, target);
+      else if (this.mode === 'scripted') controls = (this.variant === 'spar' ? this.spar[k] : this.scripted[k]).next(a, target);
       else controls = decodeAction(blueActs && blueActs[k], env);
       a.act(controls, target);
     });

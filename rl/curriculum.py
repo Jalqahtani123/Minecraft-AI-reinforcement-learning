@@ -1,6 +1,7 @@
 """Automatic 6-stage curriculum: aim tracking -> movement -> scripted PvP -> 1v1 self-play -> team self-play.
 
-1. standing_dummy     learn to aim at, reach and hit a still target (aim tracking)
+1. standing_dummy     LEARN 1/6: learn to aim at, reach and hit a sparring partner that faces and walks up to you
+                      (never swings); switches to neural self-play once the rolling hit % reaches WARMUP_HIT_PCT
 2. strafing_dummy     track a target that strafes A/D
 3. jump_dummy         track a target that jumps and strafes (crit / vertical aim)
 4. scripted_pvp_bot   fight a rule-based PvP bot that hits back
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 # stage -> (bot server mode, variant)
 STAGE_NODE = {
-    "standing_dummy": ("mannequin", "stand"),
+    "standing_dummy": ("scripted", "spar"),  # warm-up partner: faces + approaches, never attacks
     "strafing_dummy": ("mannequin", "strafe"),
     "jump_dummy": ("mannequin", "jump"),
     "scripted_pvp_bot": ("scripted", "stand"),
@@ -20,6 +21,13 @@ STAGE_NODE = {
     "team_selfplay": ("selfplay", "stand"),
 }
 TEAM_STAGES = {"team_selfplay"}
+WARMUP_STAGE = "standing_dummy"
+WARMUP_HIT_PCT = 15.0  # rolling HIT % at which the LEARN 1/6 sparring partner is replaced by the neural opponent
+
+
+def warmup_done(stage: str, hit_pct) -> bool:
+    """True while in the first stage once the learner lands >= WARMUP_HIT_PCT of its swings."""
+    return stage == WARMUP_STAGE and hit_pct is not None and hit_pct >= WARMUP_HIT_PCT
 
 
 def team_size_for(stage: str, team: int, cfg: dict) -> int:

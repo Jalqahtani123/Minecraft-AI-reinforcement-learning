@@ -245,7 +245,6 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
   .pill { min-width: 0; }
   #drawer { width: 100%; }
   .team { width: 150px; }
-  #keys { display: none; }
 }
 
 /* Brains & Skills manager */
@@ -364,4 +363,30 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
   #drawer { width: 100%; max-width: 100%; }
 }
 @media (max-width: 360px) { #topbar { gap: 4px; padding: 6px 4px; } .pill { padding: 2px 6px; } .modeswitch button { padding: 6px 7px; } }
+
+/* Live key HUD owner toggle + reward breakdown */
+.keys-pick { pointer-events: auto; }
+.keys-pick button { padding: 2px 8px; font-size: 11px; }
+.rbreak { width: 100%; border-collapse: collapse; font: 11px var(--mono); }
+.rbreak th { text-align: right; color: var(--dim); font-weight: 400; padding: 2px 4px; }
+.rbreak th:first-child, .rbreak td:first-child { text-align: left; }
+.rbreak td { padding: 3px 4px; text-align: right; border-top: 1px solid var(--line); }
+.rbreak td:first-child { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.rbreak .pos { color: var(--green); } .rbreak .neg { color: var(--red); }
+
+/* Portrait phones: no empty band above the arena. Hero controls scroll in one row, the 3D canvas takes the rest. */
+@media (max-width: 760px) and (orientation: portrait) {
+  #hero { max-height: none; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; padding: 4px 8px; gap: 6px; }
+  .kpis { flex: none; grid-template-columns: repeat(4, 78px); gap: 4px; }
+  .kpi { padding: 2px 6px; }
+  .kpi b { font-size: 15px; }
+  .kpi small { display: none; }
+  .quick { flex: none; flex-wrap: nowrap; }
+  #hero .coreline { display: none; } /* skills stay one tap away in the drawer's Brains & Skills tab */
+  #arenas { height: 32px; }
+  #app { grid-template-rows: auto auto 32px minmax(0, 1fr); }
+  #stage-area { border-top: 0; }
+  #keys { padding: 3px; transform-origin: left bottom; transform: scale(.85); }
+  #keys kbd { min-width: 22px; padding: 2px 4px; }
+}
 `;

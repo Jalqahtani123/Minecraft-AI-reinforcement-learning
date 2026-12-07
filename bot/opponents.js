@@ -2,12 +2,15 @@
 
 // Scripted opponents for the first curriculum stages.
 //   Mannequin       practice target (stage 1-2): never attacks; stands, strafes or jumps.
+//   SparPartner     LEARN 1/6 warm-up: faces and approaches the learner but never attacks.
 //   ScriptedFighter imperfect fighter (stage 3) that already uses some human techniques (strafe switching, W-taps
 //                   after hits, shield blocks, low-HP apples).
 
 const { geometry, clamp, neutralControls, RAD2DEG } = require('./obs');
 
 const VARIANTS = ['stand', 'strafe', 'jump'];
+/** Variants the arena accepts: the mannequin ones plus `spar`, the stage-1 warm-up partner (SparPartner). */
+const ARENA_VARIANTS = [...VARIANTS, 'spar'];
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 
 class Mannequin {
@@ -90,4 +93,20 @@ class ScriptedFighter {
   }
 }
 
-module.exports = { Mannequin, ScriptedFighter, VARIANTS };
+/** LEARN 1/6 warm-up partner: turns to face the learner and walks up to sparring range, then stands its ground.
+ *  It never swings, blocks, strafes or jumps, so Red always has a close, active target to track and hit. */
+class SparPartner {
+  next(agent, target) {
+    const c = neutralControls();
+    const me = agent.entity();
+    if (!me || !target || !target.position) return c;
+    const g = geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
+    c.dyawDeg = clamp(g.relYaw * RAD2DEG, -30, 30);
+    c.dpitchDeg = clamp(g.pitchErr * RAD2DEG, -15, 15);
+    if (g.dist > SPAR_RANGE) c.forward = true;
+    return c;
+  }
+}
+const SPAR_RANGE = 2.6;
+
+module.exports = { Mannequin, ScriptedFighter, SparPartner, VARIANTS, ARENA_VARIANTS };

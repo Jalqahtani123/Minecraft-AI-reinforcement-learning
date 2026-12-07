@@ -89,7 +89,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 | # | Stage | Opponent | What the bot learns |
 |---|---|---|---|
-| 1 | `standing_dummy` | motionless mannequin | aim tracking, reach, charged hits |
+| 1 | `standing_dummy` (LEARN 1/6) | sparring partner (`Blue_01`): turns to face Red and walks up to sparring range, never swings | aim tracking, reach, charged hits. Once the rolling **Hit %** reaches **15%** (or the curriculum promotes to LEARN 2/6, which has its own opponents) the partner is replaced by neural self-play |
 | 2 | `strafing_dummy` | mannequin strafing A/D | tracking with predictive aim |
 | 3 | `jump_dummy` | jumping and strafing mannequin | vertical aim, crit timing |
 | 4 | `scripted_pvp_bot` | rule-based fighter | trading hits, shields, healing |
@@ -114,8 +114,8 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
   * An attack snaps the main arm forward with a glowing **slash arc**.
   * Blocking projects a **hexagonal shield** in front of the off-hand.
 * **Telemetry:** a halo ring under the feet and a **3.0-block reach circle**. An eye-level (Y + 1.62) **laser ray** turns **green `#2ed573`** when it is locked on an enemy hitbox. Arrows show velocity / knockback. The outer `0.6 × 1.8 × 0.6` collision box is hidden by default; tick **Hitboxes** in the drawer to show it.
-* **Bottom left:** team HP bars (with attack-cooldown bars) and the live **W A S D SPRINT JUMP LMB RMB** keystrokes of the followed fighter. In screen-control mode they show your own keyboard.
-* **Control Hub drawer (one collapsible panel on the right, closed by default, always docked beside the arena):** tabs **Deploy**, **Brains & Skills** (both also in Simple mode) and, in Advanced mode, Tuning, Telemetry, Charts and Share & View, with Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
+* **Bottom left:** team HP bars (with attack-cooldown bars) and the live **W A S D SPRINT JUMP LMB RMB** keystrokes. The **Red_01 | Blue_01** toggle under the keys switches whose inputs are shown (it also works on phones). In screen-control mode they show your own keyboard.
+* **Control Hub drawer (one collapsible panel on the right, closed by default, always docked beside the arena):** tabs **Deploy**, **Brains & Skills** (both also in Simple mode) and, in Advanced mode, Tuning, Telemetry (with a live **reward breakdown**: `optimal_spacing_per_tick`, `facing_away_per_tick`, `damage_dealt`, `missed_swing`, `early_swing_penalty`, rolling per round and for the live round; also in `/api/state` as `info.reward_breakdown`), Charts and Share & View, with Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
 * **Errors** appear in plain English in a banner, with the raw message underneath.
 
 ### Save, pause, duel and Ctrl+C

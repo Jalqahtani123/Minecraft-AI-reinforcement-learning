@@ -25,7 +25,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
 from rl.config import CONFIG_DIR, ROOT, load_settings
-from rl.curriculum import STAGE_NODE, Curriculum, team_size_for
+from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, Curriculum, team_size_for, warmup_done
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
@@ -156,6 +156,7 @@ class Session:
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
+            "reward_breakdown": self.venv.rewards.breakdown(),
             **memory_info(self.device),
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
@@ -407,6 +408,10 @@ class TrainCallback(BaseCallback):
                     return self._stop("restart")
                 node, variant = s.cur.node_mode(new)
                 s.apply_stage(node, variant, new)
+            elif (not s.fixed and s.node_mode == "scripted" and s.variant == "spar"
+                  and warmup_done(s.cur.stage, s.stats.hit_pct)):
+                print(f"\n[curriculum] hit {s.stats.hit_pct:.0f}% >= {WARMUP_HIT_PCT:.0f}% - sparring partner replaced by neural self-play")
+                s.apply_stage("selfplay", "stand", s.cur.stage)
             s.notify_hud()
         s.dash.tick(self.num_timesteps)
         return True

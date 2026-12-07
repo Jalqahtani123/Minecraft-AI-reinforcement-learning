@@ -101,6 +101,9 @@ module.exports = String.raw`<!doctype html>
         <div class="row"><kbd data-key="a">A</kbd><kbd data-key="s">S</kbd><kbd data-key="d">D</kbd></div>
         <div class="row"><kbd data-key="sprint" class="wide">SPRINT</kbd><kbd data-key="jump" class="wide">JUMP</kbd></div>
         <div class="row"><kbd data-key="lmb" class="wide">LMB</kbd><kbd data-key="rmb" class="wide">RMB</kbd></div>
+        <div class="seg keys-pick" role="group" aria-label="Whose inputs">
+          <button type="button" data-keys-for="red" class="on">Red_01</button><button type="button" data-keys-for="blue">Blue_01</button>
+        </div>
         <small id="keys-who">--</small>
       </div>
     </div>
@@ -187,6 +190,17 @@ module.exports = String.raw`<!doctype html>
             <dt>Bot server (Node)</dt><dd id="t-node">--</dd>
             <dt>PaperMC TPS</dt><dd id="t-tps">--</dd>
           </dl>
+          <h3>Reward breakdown <small>per round, reward paid by each term (rolling <span id="rb-n">0</span> rounds)</small></h3>
+          <table class="rbreak" id="reward-breakdown">
+            <thead><tr><th>Term</th><th>Rolling / round</th><th>Live round</th></tr></thead>
+            <tbody>
+              <tr data-rb="optimal_spacing_per_tick"><td>optimal_spacing_per_tick</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="facing_away_per_tick"><td>facing_away_per_tick</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="damage_dealt"><td>damage_dealt</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="missed_swing"><td>missed_swing</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="early_swing_penalty"><td>early_swing_penalty</td><td class="ep">--</td><td class="lv">--</td></tr>
+            </tbody>
+          </table>
           <h3>Per-worker health <small>one worker = one arena</small></h3>
           <div id="workers" class="workers"></div>
           <div data-control>
