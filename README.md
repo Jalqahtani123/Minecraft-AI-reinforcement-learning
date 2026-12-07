@@ -18,7 +18,7 @@ Pro PvP game sense, **no Mace**:
 
 > **License:** released under the **MIT License**, see [`LICENSE`](LICENSE). **Responsible use:** MC-PvP-RL-Bot (Vexbot) is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
 
-**Repository layout** (the root holds only the launchers, `README.md`, `LICENSE`, `.gitignore`, and `package.json` / `package-lock.json`, which npm needs there):
+**Repository layout** (the root holds only the launchers, `README.md`, `CLAUDE.md` (the repository's standing rules), `LICENSE`, `.gitignore`, and `package.json` / `package-lock.json`, which npm needs there):
 ```
 START.bat / start.sh                    interactive launcher (menu)
 update-repository.bat / .sh             one-click updater (keeps your brains, config and custom skills)
@@ -48,7 +48,7 @@ The launcher and every setup script check **all three upfront**, before creating
 1. Download the project (or `git clone` it), then double-click **`START.bat`** (Windows) or run **`./start.sh`** (Linux / macOS). The first run sets everything up (a few minutes): a `.venv` with the right PyTorch for your GPU, the Node packages and a local PaperMC 1.21.11 server in `local_server/`.
    `START.bat` runs from its own folder (works from any location, with spaces in the path), checks Node first (listing anything missing and pausing so the message stays readable), starts the backend on `http://localhost:3001`, opens the dashboard when it answers, and pauses with the exit code only if something failed.
 2. The menu:
-   1. **Start Training** - starts the local server, the bot bridge, the multi-arena environment (1 - 60 arenas) and the PPO trainer, and opens the dashboard at **http://localhost:3001**. It trains the brain you last selected (Enter to keep it, or type `N` for a brand-new, untrained one). Sparring opponents, arena count, skills and rewards are changed live on the dashboard.
+   1. **Start Training** - starts the local server, the bot bridge, the multi-arena environment (1 - 60 arenas) and the PPO trainer, and opens the dashboard at **http://localhost:3001**. It trains the brain you last selected (Enter to keep it, or type `N` for a brand-new, untrained one), then asks **`How many parallel arenas? (1-60, Enter = 20)`**: a blank Enter means 20, anything else must be a whole number from 1 to 60 (`--arenas N` skips the question). The answer is saved to `config/settings.json` (`parallel_arenas`), and so is every move of the dashboard's **Arenas** slider, so you never edit it by hand. Sparring opponents, skills and rewards are changed live on the dashboard.
    2. **Live Server / Screen Control Mode** - choose a brain from `models/<name>/`, then either **join a target Minecraft server** with the bot (`host:port`, optional Microsoft login) or **screen control**, where the brain plays in your own Minecraft window (5 s countdown, **F8** stops it instantly, Ctrl+C also stops it).
    3. **Setup / Repair Environment** - re-runs the prerequisite check, `.venv`, the PyTorch build for your hardware, the Python packages and the Node packages.
    4. **Update Repository** - the same as `update-repository.bat` / `.sh` (below).
@@ -106,7 +106,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 * **Look and feel:** dark, card-based layout, tabular numerals for Elo / steps / timers, one consistent control style and styled confirmation dialogs (Reset Skill, Delete forever). **Simple** shows the essentials: KPI cards, Start / Save, brain, arenas, the three **Sword / Axe / Shield** skill selectors (Train / Freeze / Off) and a **save status chip** (`Saved 8:06 PM - <brain> - 12,345 steps - Elo 1042`, red `NOT saved ...` if a save was refused). **Advanced** adds the deeper parameters.
 
 * **Simple / Advanced toggle (top bar, remembered in your browser):**
-  * **Simple** (default): the live 3D arena with **Team A vs Team B** health, status and Elo, four KPI cards (**Elo**, **Hit %**, **Steps/s**, **Active Arenas**), **Start / Pause**, **Save Brain**, a **Brain** selector, a **Behavior** preset (Balanced Pro / Aggressive Combo / Smart Tactical), a **Brains & Skills** button (create, rename, duplicate, delete / restore brains and switch skills on or off), **Speed**, an **Arenas** slider, a **Kit** selector and the **Deploy to Server** card.
+  * **Simple** (default): the live 3D arena with **Team A vs Team B** health, status and Elo, four KPI cards (**Elo**, **Hit %**, **Steps/s**, **Active Arenas**), **Start / Pause**, **Save Brain**, a **Brain** selector, a **Behavior** preset (Balanced Pro / Aggressive Combo / Smart Tactical), a **Brains & Skills** button (create, rename, duplicate, delete / restore brains and switch skills on or off), **Speed**, an **Arenas** slider, a **Kit** selector and the **Control Hub** button. Nothing floats over the 3D arena: **Deploy to Server** and **Brains & Skills** are tabs of the single collapsible right-hand drawer.
   * **Advanced** adds the full telemetry, **Fight Bot**, **Screen Control [F8]**, **Stop** and the **Control Hub** drawer: the arena inspector (`Arena 1` - `60`), the **Compute Hardware** selector (`auto` / `xpu` / `cuda` / `cpu`), arena count and simulation speed, and every reward and combat slider (min swing charge, reaction delay, humanize aim, max steps, stalemate timeout, kit, aim presets). **Save & Apply** writes `config/rewards.json` and `config/settings.json` and hot-applies them at the next rollout; **Reset to Defaults** restores both from `config/rewards.default.json` / `settings.default.json`. Also: charts (Elo, Steps/s, Win %, Hit %) and Share & View.
 * **Arena strip (40 px):** pick `Arena 01 … N` to watch. Switching arenas immediately disposes every fighter mesh, health bar, label, ray, arrow and floating text of the previous arena (and ignores its late frames) before the new arena is drawn, so no ghost bots remain, even while the new arena is idle or resetting.
 * **Fighter rigs:** each player is an articulated wireframe humanoid: head with a glowing visor, tapered torso, shoulder-pivot arms, hip-pivot legs. **TeamA is red `#ff4757`** (accent `#ff8fa3`), **TeamB is blue `#38bdf8`** (accent `#7dd3fc`), and the rig **flashes white** when hurt.
@@ -115,7 +115,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
   * Blocking projects a **hexagonal shield** in front of the off-hand.
 * **Telemetry:** a halo ring under the feet and a **3.0-block reach circle**. An eye-level (Y + 1.62) **laser ray** turns **green `#2ed573`** when it is locked on an enemy hitbox. Arrows show velocity / knockback. The outer `0.6 × 1.8 × 0.6` collision box is hidden by default; tick **Hitboxes** in the drawer to show it.
 * **Bottom left:** team HP bars (with attack-cooldown bars) and the live **W A S D SPRINT JUMP LMB RMB** keystrokes of the followed fighter. In screen-control mode they show your own keyboard.
-* **Control Hub drawer (Advanced, closed by default):** see above, plus Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
+* **Control Hub drawer (one collapsible panel on the right, closed by default, always docked beside the arena):** tabs **Deploy**, **Brains & Skills** (both also in Simple mode) and, in Advanced mode, Tuning, Telemetry, Charts and Share & View, with Compute Hardware, Team size (1v1 – 10v10), Share & Access and the camera / layer toggles.
 * **Errors** appear in plain English in a banner, with the raw message underneath.
 
 ### Save, pause, duel and Ctrl+C
@@ -143,7 +143,7 @@ models/trash_backups/legacy_zips/          old .zip checkpoints and the pre-refa
 models/trash_backups/update_backups/       what update-repository backed up before pulling
 ```
 
-Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. In the dashboard open **Brains & Skills** (Simple) or **Brains** (Advanced):
+Copy a folder into `models/` to add a brain, copy it out to share it: it is discovered automatically. In the dashboard open **Brains & Skills** (the drawer tab, or the button in the control row):
 
 * **Create New Brain** - a genuinely fresh, untrained policy (random weights, 0 steps). It never copies another brain.
 * **Duplicate** - clones `models/<source>/` into `models/<copy>/` (the only way to copy a brain).
@@ -151,7 +151,7 @@ Copy a folder into `models/` to add a brain, copy it out to share it: it is disc
 * **Set Active Brain** - switches live (the outgoing brain is saved first; each brain keeps its own Elo, rounds and skill set). **Set Sparring Opponent** makes Team B play a frozen copy.
 * **Delete (Move to Trash)** - soft delete into `models/trash_backups/`; the **Trash / Restore** tab has **Restore** (never overwrites a brain with the same name) and **Delete Forever** for one entry.
 
-A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. Command line: `python -m rl.brains list|create|rename|duplicate|delete|restore|purge|verify|migrate`. API: `GET /api/models`, `POST /api/models/select | create | rename | duplicate | delete | restore | purge`.
+A brain trained with a different observation layout is rejected with a message. Autosave overwrites only the active brain's folder. Command line: `python -m rl.brains list|create|select|rename|duplicate|delete|restore|purge|verify|migrate|skills|skill-mode|skill-reset` (`select <brain>` also loads that brain's skill modes into `config/settings.json`; `verify` checks every brain's `weights.pt` (CPU-loadable), `metadata.json`, `rewards_snapshot.json` and `frozen_skills/`, and warns about `.zip` files in `models/` and skill modes that differ from `config/settings.json`). Pausing the trainer drops queued swings, and a swing with no opponent in melee range does nothing (no missed-swing penalty). API: `GET /api/models`, `POST /api/models/select | create | rename | duplicate | delete | restore | purge`.
 
 ### Skills: add your own in `skills/`
 
@@ -300,3 +300,7 @@ The observation has 43 values per tick (4 ticks stacked). If you change its layo
 Third-party parts keep their own licenses: Three.js (MIT, `viewer/vendor/three.LICENSE`) and the packages in `package.json` and `rl/requirements.txt`. PaperMC is downloaded on your PC by the setup script and is not part of this repository.
 
 **Saving is atomic and safe.** Weights are written to a temporary file and renamed, so a crash mid-save keeps the previous save; weights containing NaN / inf are refused rather than overwriting a good brain. Declining setup, pressing `q` or an unknown answer starts nothing and writes nothing. Fight / Screen / Live-server modes never write to `models/`.
+
+## Repository rules
+
+The standing rules for working on this repository (run `npm test` before every commit, never touch `models/` brains, zips or your local `config/*.json`, keep the root clean and `skills/` focused, one dashboard with no floating overlays, `Enter = 20` arenas, the git flow) are in [`CLAUDE.md`](CLAUDE.md).

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +37,8 @@ def ensure_local_config() -> None:
         except (OSError, ValueError):
             current = None
         if current is None:
+            if local.exists():  # never destroy a hand-edited (but broken) file: keep a copy next to it
+                shutil.copyfile(local, local.with_name(f"{local.name}.unreadable-{int(time.time() * 1000)}"))
             data = defaults
         elif _merge_missing(current, defaults):
             data = current

@@ -50,6 +50,7 @@ function ensureLocalConfig(dir = CONFIG_DIR) {
     const file = path.join(dir, `${name}.json`);
     const local = readJson(file, null);
     if (!isObj(local)) {
+      if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.unreadable-${Date.now()}`); // never destroy a hand-edited (but broken) file
       writeJsonAtomic(file, def);
       report[name] = 'created';
     } else {

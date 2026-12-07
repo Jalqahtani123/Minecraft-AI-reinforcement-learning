@@ -8,3 +8,10 @@
    - `viewer/` served at `http://localhost:3001` is the only dashboard; no floating overlays over the 3D arena (Deploy, Brains & Skills and Control Hub live in the right-hand drawer).
 4. **Training defaults.** The interactive parallel-arena prompt defaults to `20` on a blank Enter and accepts `1-60`. `weights.pt` is always saved so it loads cleanly on `xpu`, `cuda` and `cpu` (`map_location="cpu"`).
 5. **Git.** Commit and push to `claude/relaxed-mccarthy-1rny88`, then fast-forward `main` to it and push `main` (never force-push), then return to `claude/relaxed-mccarthy-1rny88`.
+
+## Where things are (keep these in sync when you change them)
+
+- Defaults live only in `config/settings.default.json` and `config/rewards.default.json` (arenas `20`, cap `60`; anti-pacifist rewards `0.003`, `-0.05`, `-0.25`, `-0.25`); `bot/`, `rl/` and `viewer/` read them. `config/settings.json` / `config/rewards.json` are the user's git-ignored copies: created from the defaults when missing, only missing keys merged, a broken file is copied aside, never overwritten.
+- Launcher: 4 options (Start Training, Live Server / Screen Control, Setup / Repair, Update Repository). Start Training asks `How many parallel arenas? (1-60, Enter = 20)` and saves the answer (and the dashboard Arenas slider) to `config/settings.json`.
+- Skills: 3 core skills (`sword_pvp`, `axe_pvp`, `shield_pvp`) with 3 modes (`active`, `frozen`, `off`), stored in `models/<brain>/metadata.json` and `config/settings.json`; freezing snapshots to `models/<brain>/frozen_skills/`.
+- Saving: Ctrl+C / stop saves the active brain atomically (`weights.pt`, `metadata.json`, `rewards_snapshot.json`, `frozen_skills/`); `python -m rl.brains verify` checks every brain.

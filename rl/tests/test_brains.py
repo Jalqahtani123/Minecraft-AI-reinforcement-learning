@@ -116,6 +116,65 @@ class BrainFolderTests(unittest.TestCase):
         self.assertEqual((sel["active"], sel.get("new")), ("default_brain-2", True))
         self.assertTrue(self.store.exists("default_brain"), "the trained brain is untouched")
 
+    def test_verify_checks_every_file_and_warns_about_zips_and_skill_drift(self):
+        import contextlib
+        import io
+
+        from rl.brains import verify_report
+        from rl.skills import discover
+
+        self.store.save(self.model, "good", rewards={"hit_landed": 1.0}, skill_modes={"sword_pvp": "frozen", "axe_pvp": "off", "shield_pvp": "active"})
+        self.store.freeze_skill("good", "sword_pvp", model=self.model)
+        self.store.save(self.model, "broken")  # no rewards snapshot
+        (self.store.path("good") / "frozen_skills" / "axe_pvp").mkdir()  # a snapshot folder with no files
+        (Path(self.tmp.name) / TRASH).mkdir()
+        (Path(self.tmp.name) / TRASH / "stray.zip").write_bytes(b"x")
+        settings = Path(self.tmp.name) / "settings.json"
+        settings.write_text(json.dumps({"skills": {"modes": {"sword_pvp": "active"}}}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bad = verify_report(self.store, settings)
+        text = out.getvalue()
+        self.assertEqual(bad, 2)
+        self.assertIn("broken (rewards_snapshot.json missing", text)
+        self.assertIn("frozen skill 'axe_pvp' has no usable snapshot", text)
+        self.assertIn("WARN .zip inside models/", text)
+        self.assertNotIn("WARN skill modes", text, "the active brain is `broken` here (no skill modes saved)")
+        self.store.select(active="good")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            verify_report(self.store, settings)
+        self.assertIn("WARN skill modes of 'good' differ", out.getvalue())
+        modes = self.store.sync_skills_from_brain("good", discover(), settings)
+        self.assertEqual(modes["sword_pvp"], "frozen")
+        saved = json.loads(settings.read_text())["skills"]
+        self.assertEqual(saved["modes"]["sword_pvp"], "frozen")
+        self.assertEqual(saved["modes"]["axe_pvp"], "off")
+        self.assertIn("sword_pvp", saved["enabled"])
+        self.assertIn("axe_pvp", saved["disabled"])
+
+    def test_local_config_is_created_merged_and_never_destroyed(self):
+        import rl.config as cfg
+
+        d = Path(self.tmp.name) / "config"
+        d.mkdir()
+        (d / "settings.default.json").write_text(json.dumps({"parallel_arenas": 20, "a": {"x": 1, "y": 2}}))
+        (d / "rewards.default.json").write_text(json.dumps({"hit_landed": 1}))
+        old = cfg.CONFIG_DIR
+        cfg.CONFIG_DIR = d
+        try:
+            cfg.ensure_local_config()
+            self.assertEqual(json.loads((d / "settings.json").read_text())["parallel_arenas"], 20)
+            (d / "settings.json").write_text(json.dumps({"parallel_arenas": 33, "a": {"x": 9}}))
+            cfg.ensure_local_config()
+            self.assertEqual(json.loads((d / "settings.json").read_text()), {"parallel_arenas": 33, "a": {"x": 9, "y": 2}})
+            (d / "rewards.json").write_text("{ hand edited, broken")
+            cfg.ensure_local_config()
+            self.assertEqual(json.loads((d / "rewards.json").read_text()), {"hit_landed": 1})
+            self.assertEqual(len(list(d.glob("rewards.json.unreadable-*"))), 1, "the broken file is kept, not destroyed")
+        finally:
+            cfg.CONFIG_DIR = old
+
     def test_clean_name(self):
         self.assertEqual(clean_name("../evil name"), "evil-name")
         self.assertNotIn(clean_name("trash_backups"), ("trash_backups",))

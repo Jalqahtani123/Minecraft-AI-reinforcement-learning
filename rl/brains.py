@@ -328,6 +328,22 @@ class BrainStore:
             write_json_atomic(settings_file, cfg)
         return modes
 
+    def sync_skills_from_brain(self, name, manifests: dict, settings_file) -> dict | None:
+        """A brain became active: its saved skill modes become the session's (same rule as SkillStore.syncFromBrain in bot/skills.js)."""
+        from rl.skills import resolve_modes, state_for
+
+        meta = self.read_meta(name)
+        if isinstance(meta.get("skill_modes"), dict):
+            modes = resolve_modes(manifests, {"modes": meta["skill_modes"]})
+        elif isinstance(meta.get("skills"), list):
+            modes = {sid: ("active" if sid in meta["skills"] else "off") for sid in manifests}
+        else:
+            return None  # a brain without a saved skill set keeps the current session skills
+        cfg = read_json(settings_file, {}) or {}
+        cfg["skills"] = state_for(manifests, modes)
+        write_json_atomic(Path(settings_file), cfg)
+        return modes
+
     # ---- rename / duplicate ------------------------------------------------------------------------
     def rename(self, old, new) -> str:
         """models/<old>/ -> models/<new>/, metadata.json and the active / sparring selection follow."""
@@ -593,6 +609,45 @@ def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
     return store
 
 
+def verify_report(store: BrainStore, settings_file=None) -> int:
+    """Prints one line per brain and returns the number of FAILures. Checked per brain: weights.pt loads on CPU and matches the
+    shape signature, metadata.json and rewards_snapshot.json are valid JSON, every frozen_skills/<id>/ snapshot is usable.
+    Also warns (never fails) about .zip files inside models/ and about skill modes that differ between the active brain's
+    metadata.json and config/settings.json."""
+    from rl.config import CONFIG_DIR
+    from rl.skills import discover, resolve_modes
+
+    bad = 0
+    for name in store.names():
+        problems = []
+        try:
+            data = store.read_weights(name)
+            sig = store.read_meta(name).get("shape_signature") or {}
+            if sig.get("param_shapes") and not all(k in data["policy_state_dict"] and list(data["policy_state_dict"][k].shape) == v for k, v in sig["param_shapes"].items()):
+                problems.append("weights do not match metadata.json")
+        except Exception as exc:
+            problems.append(str(exc))
+        for fname in (META, REWARDS):
+            if read_json(store.path(name) / fname, None) is None:
+                problems.append(f"{fname} missing or not valid JSON")
+        froz = store.path(name) / FROZEN_DIR
+        for sid in sorted(p.name for p in froz.iterdir() if p.is_dir()) if froz.is_dir() else []:
+            if not store.skill_snapshot(name, sid):
+                problems.append(f"frozen skill '{sid}' has no usable snapshot")
+        print(f"{'FAIL' if problems else 'ok  '} {name}" + (f" ({'; '.join(problems)})" if problems else ""))
+        bad += 1 if problems else 0
+    for z in sorted(store.dir.rglob("*.zip")) if store.dir.is_dir() else []:
+        print(f"WARN .zip inside models/: {z.relative_to(store.dir)} (not used; remove it yourself when you are sure)")
+    sel = store.selection()
+    if store.exists(sel["active"]):
+        manifests, meta = discover(), store.read_meta(sel["active"])
+        saved = (read_json(Path(settings_file or CONFIG_DIR / "settings.json"), {}) or {}).get("skills")
+        theirs = resolve_modes(manifests, {"modes": meta["skill_modes"]}) if isinstance(meta.get("skill_modes"), dict) else None
+        if theirs is not None and theirs != resolve_modes(manifests, saved):
+            print(f"WARN skill modes of '{sel['active']}' differ from config/settings.json (run: python -m rl.brains select {sel['active']})")
+    return bad
+
+
 def main(argv=None) -> None:
     """`python -m rl.brains list|migrate|verify|create|rename|duplicate|delete|restore|purge` (launcher, updater, dashboard)."""
     import argparse
@@ -600,8 +655,8 @@ def main(argv=None) -> None:
     from rl.config import CONFIG_DIR, load_settings
 
     p = argparse.ArgumentParser(description="Brain folder tools")
-    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
-    p.add_argument("args", nargs="*", help="create <name> | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
+    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
+    p.add_argument("args", nargs="*", help="create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
     args = p.parse_args(argv)
     settings = load_settings()
     store = ensure_brains(settings)
@@ -615,6 +670,12 @@ def main(argv=None) -> None:
             name = args.args[0]
             folder = store.create_fresh(name, settings, rewards=read_json(CONFIG_DIR / "rewards.json", None), skills=SkillSet().enabled)
             print(f"created {folder.name}")
+        elif args.cmd == "select":
+            from rl.skills import discover
+
+            store.select(active=args.args[0], opponent=(None if args.args[1] == "-" else args.args[1]) if len(args.args) > 1 else "keep")
+            store.sync_skills_from_brain(args.args[0], discover(), CONFIG_DIR / "settings.json")
+            print(f"active brain is now {args.args[0]} (its skill modes are the session's)")
         elif args.cmd == "rename":
             print(f"renamed to {store.rename(args.args[0], args.args[1])}")
         elif args.cmd == "duplicate":
@@ -642,19 +703,8 @@ def main(argv=None) -> None:
             print("removed from trash")
     except (ValueError, IndexError) as exc:
         raise SystemExit(f"error: {exc}")
-    if args.cmd == "verify":  # used by the repository updater: every brain must still load
-        bad = 0
-        for name in store.names():
-            try:
-                data = store.read_weights(name)
-                sig = store.read_meta(name).get("shape_signature") or {}
-                ok = not sig.get("param_shapes") or all(list(data["policy_state_dict"][k].shape) == v for k, v in sig["param_shapes"].items())
-                print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else " (weights do not match metadata.json)"))
-                bad += 0 if ok else 1
-            except Exception as exc:
-                print(f"FAIL {name} ({exc})")
-                bad += 1
-        raise SystemExit(1 if bad else 0)
+    if args.cmd == "verify":  # used by the repository updater: every brain must still load and be complete
+        raise SystemExit(1 if verify_report(store) else 0)
 
 
 if __name__ == "__main__":
