@@ -47,6 +47,7 @@ class Manager {
     this.pacer = new Pacer(cfg.pacer || {}, (tps) => this.referee.run(`tick rate ${tps}`));
     this.gapGuard = new StepGapGuard((cfg.pacer && cfg.pacer.gap_ms) || 250);
     this.optimizer = new ArenaOptimizer(cfg.auto_optimize || {});
+    this.evaluating = false; // set by a Pro Gauntlet hello (`eval: true`)
     this.downSince = new Map(); // fighter -> when it was last seen going down (3 s arena watchdog)
     this._flowTimer = null;
     this._refereeRetryAt = 0;
@@ -162,8 +163,9 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate }) {
     if (kit) this.setKit(kit);
+    this.evaluating = !!evaluate; // 50-Match Pro Gauntlet: every arena plays (the Auto Arena Optimizer stays out of the exam)
     if (mode === 'match') {
       // 1v1 Match (no training): Localhost Only = one arena on the local PaperMC (started on demand); Connect to Server = the Red and
       // Blue bots join host:port directly and no local PaperMC is needed. Python drives both teams with their own brains.
@@ -309,7 +311,7 @@ class Manager {
         break;
     }
     this.mode = mode;
-    if (this.optimizer.enabled && this.arenas.length) {
+    if (this.optimizer.enabled && !this.evaluating && this.arenas.length) {
       if (this.optimizer.active === null) this.optimizer.setEnabled(true, this.arenas.length);
       this.applyParking(); // new / resized arenas follow the Auto Arena Optimizer
     } else this.arenas.forEach((a) => a.setParked(false));
@@ -420,7 +422,7 @@ class Manager {
     const tps = this.viewer.serverTps();
     const rate = this.pacer.update(now, tps);
     if (rate !== null) log.info(`pacer: server tick rate -> ${rate} TPS (${JSON.stringify(this.pacer.state())})`);
-    if (this.optimizer.update(now, this.arenas.length, this.paused) !== null) this.applyParking();
+    if (!this.evaluating && this.optimizer.update(now, this.arenas.length, this.paused) !== null) this.applyParking();
     this.watchdog(now);
     this.viewer.setInfo({ pacer: this.pacer.state(), optimizer: this.optimizer.state(this.arenas.length) });
   }
@@ -435,9 +437,10 @@ class Manager {
   }
 
   applyParking() {
-    const active = this.optimizer.enabled && this.optimizer.active ? this.optimizer.active : this.arenas.length;
+    const auto = this.optimizer.enabled && !this.evaluating;
+    const active = auto && this.optimizer.active ? this.optimizer.active : this.arenas.length;
     this.arenas.forEach((a, i) => a.setParked(i >= active));
-    if (this.optimizer.enabled) log.info(`auto arena optimizer: ${Math.min(active, this.arenas.length)}/${this.arenas.length} arenas active`);
+    if (auto) log.info(`auto arena optimizer: ${Math.min(active, this.arenas.length)}/${this.arenas.length} arenas active`);
   }
 
   /** Per-arena 3 s watchdog: reconnect fighters that stay down, unstick hung resets, bring a dropped referee back. */

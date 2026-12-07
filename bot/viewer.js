@@ -543,6 +543,17 @@ class Viewer {
         const activeSaved = list.models.some((b) => b.name === list.active);
         return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
       }
+      if (p === '/api/gauntlet') {
+        // 50-Match Pro Gauntlet: the live run (info.gauntlet) and one brain's saved scorecards (metadata.json gauntlet_history)
+        const name = url.searchParams.get('brain') || this.models.selection().active;
+        let history = [];
+        try {
+          history = this.models.gauntlet(name);
+        } catch (_) {
+          /* a brain that is not saved yet has no history */
+        }
+        return send(res, 200, { brain: name, live: this.info.gauntlet || null, history, archetypes: (this.cfg.gauntlet && this.cfg.gauntlet.archetypes) || [] });
+      }
       return res.writeHead(404).end();
     }
     if (req.method !== 'POST' || !p.startsWith('/api/')) return res.writeHead(404).end();
@@ -758,6 +769,28 @@ class Viewer {
           screen: 'Starting Screen Control',
         }[msg.mode];
         return { message: `${label}...` };
+      }
+      case '/api/gauntlet/start': {
+        // 50-Match Pro Gauntlet (rl/gauntlet.py): the brain (default: the active one) plays 10 deterministic rounds against each of
+        // the 5 pro archetypes on 5 local arenas; inference only, the scorecard is added to metadata.json gauntlet_history.
+        const list = this.models.list();
+        const brain = String(body.brain || '').trim();
+        const name = brain || list.active;
+        if (!list.models.some((b) => b.name === name)) {
+          throw fail(409, `The Pro Gauntlet needs a trained brain: "${name}" has no saved weights in models/ yet. Start Training once - it saves at the first checkpoint - or pick another brain.`);
+        }
+        if (m.standalone && m.localServer === 'off') {
+          try {
+            m.ensureLocalServer().catch((e) => m.report(`could not start the local server: ${e.message}`));
+          } catch (e) {
+            throw fail(409, e.message);
+          }
+        }
+        if (!m.push({ type: 'mode', mode: 'gauntlet', brain, source: 'dashboard' })) throw fail(409, NO_TRAINER);
+        m.notice = null;
+        const g = this.cfg.gauntlet || {};
+        const n = (g.archetypes || []).length || 5;
+        return { message: `Starting the ${n * (g.matches_per_archetype || 10)}-Match Pro Gauntlet for ${name} (deterministic, inference only)...`, brain: name };
       }
       case '/api/screen/target': {
         // Require Nameplate toggle (default OFF): saved to config/settings.json and applied to a running session at once.

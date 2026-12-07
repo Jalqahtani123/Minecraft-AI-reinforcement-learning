@@ -78,9 +78,18 @@ class Models {
           kit_preset: m.kit_preset || null,
           last_updated: m.last_updated || m.updated_at || null,
           size,
+          gauntlet_last: lastGauntlet(m), // latest 50-Match Pro Gauntlet (rl/gauntlet.py): tier, win %, when
+          gauntlet_runs: Array.isArray(m.gauntlet_history) ? m.gauntlet_history.length : 0,
         };
       })
       .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || a.name.localeCompare(b.name));
+  }
+
+  /** metadata.json gauntlet_history of one brain (newest last), [] for none. */
+  gauntlet(name) {
+    if (!this.has(name)) throw fail(404, `brain "${name}" does not exist`);
+    const m = readJson(path.join(this.dir, name, META), {}) || {};
+    return Array.isArray(m.gauntlet_history) ? m.gauntlet_history.filter((c) => c && typeof c === 'object') : [];
   }
 
   selection() {
@@ -224,4 +233,12 @@ class Models {
   }
 }
 
-module.exports = { Models, NAME_RE, validName, DEFAULT_BRAIN };
+/** Summary of the newest Pro Gauntlet card in a metadata.json, or null. */
+function lastGauntlet(meta) {
+  const h = Array.isArray(meta.gauntlet_history) ? meta.gauntlet_history : [];
+  const c = h.length ? h[h.length - 1] : null;
+  if (!c || typeof c !== 'object') return null;
+  return { tier: String(c.tier || '?'), win_pct: typeof c.win_pct === 'number' ? c.win_pct : null, matches: c.matches || 0, at: c.at || null };
+}
+
+module.exports = { Models, lastGauntlet, NAME_RE, validName, DEFAULT_BRAIN };

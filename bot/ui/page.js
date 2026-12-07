@@ -263,6 +263,13 @@ module.exports = String.raw`<!doctype html>
             <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
             <span id="vault-info" class="meta">External backup: checking...</span>
           </div>
+          <div class="gauntlet" data-gauntlet="brains">
+            <div class="g-head"><b>50-Match Pro Gauntlet</b>
+              <button type="button" class="primary btn-gauntlet" data-control title="10 deterministic rounds against each of the 5 pro archetypes (W-Tap Rusher, Hit-Select Baiter, Crit Jump-Reset, Strafe Mix-up, Shield-Axe Breaker) on 5 local arenas. Inference only: weights and Elo never change; the scorecard is saved to the brain's metadata.json.">Run 50-Match Pro Gauntlet</button>
+            </div>
+            <div class="g-body"><p class="hint">Grades the active brain F / D / C / B / A / S / S+ against the scripted pros. No gauntlet run yet.</p></div>
+            <div class="status g-status"></div>
+          </div>
           <div id="brains-status" class="status"></div>
         </section>
 
@@ -336,6 +343,14 @@ module.exports = String.raw`<!doctype html>
             <thead><tr><th>Opponent</th><th>Games</th><th>Live</th><th>Rolling</th><th>Pick</th><th>Arenas</th></tr></thead>
             <tbody><tr><td colspan="6" class="dim">Starts with self-play in LEARN 6/6 (settings: league)</td></tr></tbody>
           </table>
+          <h3>50-Match Pro Gauntlet <small>deterministic exam of the active brain vs the 5 pro archetypes; saved to metadata.json gauntlet_history</small></h3>
+          <div class="gauntlet" data-gauntlet="telemetry">
+            <div class="g-head"><span class="meta">10 rounds per archetype, 5 arenas, inference only</span>
+              <button type="button" class="primary btn-gauntlet" data-control title="Runs the 50-Match Pro Gauntlet for the active brain (weights and Elo never change)">Run 50-Match Pro Gauntlet</button>
+            </div>
+            <div class="g-body"><p class="hint">No gauntlet run yet.</p></div>
+            <div class="status g-status"></div>
+          </div>
           <h3>Per-worker health <small>one worker = one arena</small></h3>
           <div id="workers" class="workers"></div>
           <div data-control>

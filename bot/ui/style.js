@@ -596,4 +596,22 @@ body.spectator #match-panel > .view-only { display: block; }
 #rewards legend small { padding: 0 6px; border-radius: 999px; border: 1px solid var(--line2); font-size: 10.5px; }
 .grp-about { margin: -2px 0 6px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
 .tune-row .buttons button.on { background: rgba(56, 214, 240, .12); }
+/* 50-Match Pro Gauntlet scorecard (Brains & Skills + Telemetry) */
+.gauntlet { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
+.g-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.g-head b { color: #fff; font-size: 13.5px; }
+.g-head .meta { font-size: 11.5px; color: var(--dim); }
+.g-head .btn-gauntlet { padding: 6px 12px; font-size: 12px; }
+.g-body { margin-top: 8px; }
+.g-body .hint { margin: 0; }
+.g-top { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 12.5px; }
+.g-top small { color: var(--dim); overflow-wrap: anywhere; }
+.g-tier { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 12px; font: 800 20px var(--mono); color: #03121a; }
+.g-tier.tsp { background: linear-gradient(135deg, #fde68a, #f472b6); } .g-tier.ts { background: #fbbf24; } .g-tier.ta { background: var(--green); }
+.g-tier.tb { background: var(--cyan); } .g-tier.tc { background: #a5b4fc; } .g-tier.td { background: #fb923c; } .g-tier.tf { background: var(--red); color: #fff; }
+.g-run { font-size: 12px; margin-bottom: 6px; }
+.g-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-bottom: 8px; }
+.g-bar i { display: block; height: 100%; background: var(--cyan); transition: width .4s; }
+.g-arch { margin-bottom: 8px; }
+.g-kpi dd.pos { color: var(--green); } .g-kpi dd.neg { color: var(--red); }
 `;

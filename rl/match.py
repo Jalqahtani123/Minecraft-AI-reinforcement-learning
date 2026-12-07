@@ -136,10 +136,15 @@ def hud_match(teams: dict, score: dict, target: str, where: str, size: int) -> d
 
 
 def run_match(bridge, settings, device, request=None, terminal=None, store_factory=None) -> dict:
-    """Mode request {"mode": "match", "target": "local"|"server", "host", "port", "team_size", "red_brain", "blue_brain", "kit"}."""
+    """Mode request {"mode": "match", "target": "local"|"server", "host", "port", "team_size", "red_brain", "blue_brain", "kit"}
+    (or {"mode": "gauntlet", "brain"}: the 50-Match Pro Gauntlet, rl/gauntlet.py)."""
     from rl.terminal import Terminal
 
     request = dict(request or {})
+    if request.get("mode") == "gauntlet":
+        from rl.gauntlet import run_gauntlet
+
+        return run_gauntlet(bridge, settings, device, request, terminal, store_factory)
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     saved = settings.get("match", {})
     target = request.get("target") or saved.get("target") or "local"

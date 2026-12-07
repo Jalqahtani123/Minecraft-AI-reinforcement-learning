@@ -616,6 +616,7 @@ function updateHud(fr) {
   }
   screenPreview(fr.mode === 'screen'); // the detector also runs on standby, so the preview shows before F8 / F9
   showMatchHud(fr.mode === 'match' ? i.match : null);
+  updateGauntlet(i);
   const badge = gpuText(i);
   $('gpu').textContent = badge;
   $('pill-hw').classList.toggle('cpu', badge.startsWith('CPU'));
@@ -623,7 +624,8 @@ function updateHud(fr) {
   if (i.gpu_warning && i.gpu_warning !== lastGpuWarning) showError(i.gpu_warning, 'info');
   lastGpuWarning = i.gpu_warning || null;
   $('win').textContent = pct(i.win_rate);
-  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'READY' : fr.mode === 'screen' ? 'SCREEN' : fr.mode === 'match' ? 'MATCH' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
+  const examining = fr.mode !== 'idle' && i.gauntlet && i.gauntlet.state === 'running'; // 50-Match Pro Gauntlet
+  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'READY' : fr.mode === 'screen' ? 'SCREEN' : fr.mode === 'match' ? 'MATCH' : examining ? 'GAUNTLET' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
   $('mode').title = fr.mode === 'match' ? '1v1 Match: no training, inference only' : STAGES[i.stage] ? `Learning stage ${STAGES[i.stage]}` : '';
   if (isTraining(fr.mode) && STAGES[i.stage]) $('mode').textContent += ` ${STAGES[i.stage].split(' ')[0]}`;
   $('btn-stop').hidden = fr.mode === 'idle';
@@ -793,6 +795,90 @@ function updateLeague(i) {
     })
     .join('');
 }
+// ---- 50-Match Pro Gauntlet (Brains & Skills + Telemetry) -------------------------------------------
+let gauntletSig = '';
+let gauntletSaved = null; // newest saved scorecard of the active brain (GET /api/gauntlet)
+const archName = (id) => String(id || '').replace(/^Pro_/, '').replace(/_/g, ' ');
+const TIER_CLASS = { 'S+': 'tsp', S: 'ts', A: 'ta', B: 'tb', C: 'tc', D: 'td', F: 'tf' };
+const kpiText = (v, unit = '') => (v === null || v === undefined ? '--' : `${v}${unit}`);
+function gauntletHtml(live, card) {
+  const running = live && live.state === 'running';
+  if (!running && !card) return '<p class="hint">No gauntlet run yet for this brain. Run it to get a tier grade (F / D / C / B / A / S / S+).</p>';
+  let html = '';
+  if (running) {
+    const p = live.total ? Math.round((100 * live.done) / live.total) : 0;
+    html += `<div class="g-run"><b>Running: ${esc(live.brain)}</b> ${live.done} / ${live.total} rounds - ${Math.round(live.elapsed_s || 0)} s</div>` +
+      `<div class="g-bar" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p}%"></i></div>` +
+      '<table class="rbreak g-arch"><thead><tr><th>Archetype</th><th>Played</th><th>W-L-D</th></tr></thead><tbody>' +
+      (live.rows || []).map((r) => `<tr><td>${esc(archName(r.archetype))}</td><td>${r.played} / ${r.target}</td><td>${r.wins}-${r.losses}-${r.draws}</td></tr>`).join('') +
+      '</tbody></table>';
+    return html;
+  }
+  const c = card;
+  const when = c.at ? new Date(c.at).toLocaleString() : '';
+  html += `<div class="g-top"><span class="g-tier ${TIER_CLASS[c.tier] || 'tf'}" title="Tier by overall win %: F < 20, D 20-35, C 35-50, B 50-65, A 65-80, S 80-92, S+ >= 92 with >= 90 % cooldown accuracy">${esc(c.tier)}</span>` +
+    `<div><b>${Math.round(c.win_pct)}% wins</b> ${c.wins}-${c.losses}-${c.draws} in ${c.matches} matches` +
+    `<br><small>${esc(c.brain)} - Elo ${c.elo === null || c.elo === undefined ? '--' : Math.round(c.elo)} - ${esc(when)}${c.kit ? ` - kit ${esc(c.kit)}` : ''}</small></div></div>` +
+    '<table class="rbreak g-arch"><thead><tr><th>Archetype</th><th>W-L-D</th><th>Win</th></tr></thead><tbody>' +
+    Object.entries(c.per_archetype || {}).map(([id, r]) => {
+      const cls = r.win_pct === null ? '' : r.win_pct >= 60 ? 'pos' : r.win_pct < 40 ? 'neg' : '';
+      return `<tr><td>${esc(archName(id))}</td><td>${r.wins}-${r.losses}-${r.draws}</td><td class="${cls}">${pctText(r.win_pct)}</td></tr>`;
+    }).join('') +
+    '</tbody></table>' +
+    '<dl class="stats g-kpi">' +
+    `<dt>Avg combo</dt><dd>${kpiText(c.avg_combo)}</dd>` +
+    `<dt>Max combo streak</dt><dd>${kpiText(c.max_combo)}</dd>` +
+    `<dt>Falling crit rate</dt><dd>${kpiText(c.falling_crit_pct, '%')}</dd>` +
+    `<dt>Damage dealt / taken</dt><dd>${kpiText(c.damage_ratio)}</dd>` +
+    `<dt title="Share of swings at >= 0.90 attack charge">Cooldown accuracy</dt><dd class="${(c.cooldown_accuracy_pct ?? 100) >= 90 ? 'pos' : 'neg'}">${kpiText(c.cooldown_accuracy_pct, '%')}</dd>` +
+    `<dt title="Shield stuns followed by a landed hit within 1.5 s">Shield-break conversion</dt><dd>${kpiText(c.shield_break_conversion_pct, '%')}</dd>` +
+    '</dl>';
+  return html;
+}
+function updateGauntlet(i) {
+  const live = i.gauntlet || null;
+  const card = live && live.state === 'done' && live.card ? live.card : gauntletSaved;
+  const sig = JSON.stringify([live && live.state === 'running' ? live : null, card]);
+  if (sig === gauntletSig) return;
+  if (gauntletSig && live && live.state === 'done' && live.card && (!gauntletSaved || gauntletSaved.at !== live.card.at)) {
+    gauntletSaved = live.card;
+    loadBrains().catch(() => {}); // the brain list shows the new tier
+  }
+  gauntletSig = sig;
+  const html = gauntletHtml(live, card);
+  document.querySelectorAll('[data-gauntlet] .g-body').forEach((el) => {
+    el.innerHTML = html;
+  });
+  const running = !!(live && live.state === 'running');
+  document.querySelectorAll('.btn-gauntlet').forEach((b) => {
+    b.disabled = running;
+    b.textContent = running ? 'Gauntlet running...' : 'Run 50-Match Pro Gauntlet';
+  });
+}
+async function loadGauntlet() {
+  const r = await fetch('/api/gauntlet', { cache: 'no-store' });
+  if (!r.ok) return;
+  const d = await r.json();
+  gauntletSaved = d.history && d.history.length ? d.history[d.history.length - 1] : null;
+  gauntletSig = '';
+}
+function gauntletStatus(text, kind = '') {
+  document.querySelectorAll('[data-gauntlet] .g-status').forEach((el) => {
+    el.textContent = text;
+    el.className = `status g-status ${kind}`;
+  });
+  if (kind === 'err') showError(text);
+}
+document.querySelectorAll('.btn-gauntlet').forEach((b) => b.addEventListener('click', async () => {
+  gauntletStatus('starting the Pro Gauntlet...');
+  try {
+    const r = await post('/api/gauntlet/start', { brain: '' });
+    gauntletStatus(r.message, 'ok');
+  } catch (err) {
+    gauntletStatus(err.message, 'err');
+  }
+}));
+
 function updateTelemetry(fr) {
   if (uiMode !== 'advanced') return;
   const i = fr.info || {};
@@ -1686,6 +1772,7 @@ async function loadBrains() {
       `${Number(m.episodes || 0).toLocaleString()} rounds`,
       m.device ? `trained on ${m.device}` : '',
       m.kit_preset ? `kit ${KITS[m.kit_preset] || m.kit_preset}` : 'kit --',
+      m.gauntlet_last ? `Gauntlet ${m.gauntlet_last.tier}${m.gauntlet_last.win_pct === null ? '' : ` (${Math.round(m.gauntlet_last.win_pct)}%)`}` : '',
       fmtSize(m.size),
       tags,
     ].filter(Boolean).join(' - ');
@@ -1721,6 +1808,7 @@ async function loadBrains() {
     ]));
   }
   showVault(d.vault);
+  await loadGauntlet().catch(() => {});
   await loadSkills();
 }
 /** Brains & Skills > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
