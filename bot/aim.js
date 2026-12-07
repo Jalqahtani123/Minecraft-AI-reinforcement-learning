@@ -24,10 +24,11 @@ class HumanAim {
   /** (Re)read the tuning values; also used by the dashboard's live combat tuning (no reset of the carried rotation). */
   configure(cfg = {}, enabled = true) {
     this.enabled = enabled;
-    this.sens = cfg.sensitivity ?? 0.5;
-    this.accel = cfg.acceleration ?? 0.55;
-    this.maxYaw = cfg.max_yaw_snap_deg ?? 35;
-    this.maxPitch = cfg.max_pitch_snap_deg ?? 25;
+    // missing keys fall back to the shipped "Snappy" defaults (config/settings.default.json "aim")
+    this.sens = cfg.sensitivity ?? 0.65;
+    this.accel = cfg.acceleration ?? 0.8;
+    this.maxYaw = cfg.max_yaw_snap_deg ?? 50;
+    this.maxPitch = cfg.max_pitch_snap_deg ?? 35;
     this.gcd = gcdDegrees(this.sens);
   }
 

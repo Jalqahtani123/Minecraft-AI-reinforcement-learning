@@ -28,58 +28,74 @@ function loadDefaultRewards(file = DEFAULTS_FILE) {
 const DEFAULT_REWARDS = loadDefaultRewards();
 
 // [min, max, step, flash label (null = no flash), group]. The default VALUES live only in config/rewards.default.json.
+// The group is the skill / item profile the Tuning tab shows the slider under (in REWARD_GROUPS order).
 const SPEC = {
   hit_landed: [0, 5, 0.05, 'HIT', 'Melee'],
-  sprint_crit_bonus: [0, 5, 0.05, 'SPRINT CRIT', 'Melee'],
-  w_tap_combo_bonus: [0, 3, 0.05, 'W-TAP COMBO', 'Melee'],
+  sprint_crit_bonus: [0, 5, 0.05, 'SPRINT CRIT', 'Sword'],
+  w_tap_combo_bonus: [0, 3, 0.05, 'W-TAP COMBO', 'Sword'],
   jump_reset_bonus: [0, 3, 0.05, 'JUMP RESET', 'Movement'],
-  hit_select_bonus: [0, 3, 0.05, 'HIT SELECT', 'Melee'],
+  hit_select_bonus: [0, 3, 0.05, 'HIT SELECT', 'Sword'],
   strafe_switch_bonus: [0, 0.5, 0.01, null, 'Movement'],
-  shield_disable_bonus: [0, 5, 0.05, 'SHIELD STUN', 'Abilities'],
-  shield_block_bonus: [0, 2, 0.05, 'BLOCK', 'Abilities'],
-  wind_charge_play_bonus: [0, 3, 0.05, 'WIND PLAY', 'Abilities'],
-  pearl_play_bonus: [0, 3, 0.05, 'PEARL', 'Abilities'],
-  cobweb_trap_bonus: [0, 3, 0.05, 'WEB TRAP', 'Abilities'],
-  bow_hit_bonus: [0, 3, 0.05, 'BOW HIT', 'Abilities'],
-  smart_heal_bonus: [0, 3, 0.05, 'SMART HEAL', 'Healing'],
-  wasted_heal_penalty: [-3, 0, 0.05, 'WASTED HEAL', 'Healing'],
+  shield_disable_bonus: [0, 5, 0.05, 'SHIELD STUN', 'Axe & Shield'],
+  shield_block_bonus: [0, 2, 0.05, 'BLOCK', 'Axe & Shield'],
+  wind_charge_play_bonus: [0, 3, 0.05, 'WIND PLAY', 'Pearls & Wind Charges'],
+  pearl_play_bonus: [0, 3, 0.05, 'PEARL', 'Pearls & Wind Charges'],
+  cobweb_trap_bonus: [0, 3, 0.05, 'WEB TRAP', 'Cobwebs'],
+  bow_hit_bonus: [0, 3, 0.05, 'BOW HIT', 'Bow & Crossbow'],
+  smart_heal_bonus: [0, 3, 0.05, 'SMART HEAL', 'Potions & Golden Apples'],
+  wasted_heal_penalty: [-3, 0, 0.05, 'WASTED HEAL', 'Potions & Golden Apples'],
   outnumbered_retreat_bonus: [0, 2, 0.05, 'RETREAT', 'Team'],
   kill_win: [0, 50, 0.5, 'WIN', 'Outcome'],
   death_loss: [-50, 0, 0.5, 'DEATH', 'Outcome'],
   damage_taken: [-5, 0, 0.05, 'HURT', 'Outcome'],
   ring_out_penalty: [-30, 0, 0.5, 'RING OUT', 'Outcome'],
-  missed_swing: [-2, 0, 0.01, 'MISS', 'Shaping'],
+  missed_swing: [-2, 0, 0.01, 'MISS', 'Melee'],
   early_swing_penalty: [-2, 0, 0.01, 'EARLY SWING', 'Melee'],
-  optimal_spacing_per_tick: [0, 0.2, 0.001, null, 'Shaping'],
-  facing_away_per_tick: [-0.2, 0, 0.005, null, 'Shaping'],
-  spacing_min: [0, 6, 0.1, null, 'Shaping'],
-  spacing_max: [0, 6, 0.1, null, 'Shaping'],
-  facing_away_angle_deg: [0, 180, 1, null, 'Shaping'],
+  optimal_spacing_per_tick: [0, 0.2, 0.001, null, 'Spacing & Aim'],
+  facing_away_per_tick: [-0.2, 0, 0.005, null, 'Spacing & Aim'],
+  spacing_min: [0, 6, 0.1, null, 'Spacing & Aim'],
+  spacing_max: [0, 6, 0.1, null, 'Spacing & Aim'],
+  facing_away_angle_deg: [0, 180, 1, null, 'Spacing & Aim'],
 };
 
-// Plain-English slider labels for the dashboard's "Brain & Rewards" drawer.
+/** The reward profiles in Tuning-tab order. `skill`: the skills/ folder(s) whose Train mode pays the group (the rest is always paid). */
+const REWARD_GROUPS = [
+  { id: 'Outcome', about: 'Winning, dying, taking damage and falling out of the arena.' },
+  { id: 'Melee', about: 'Every sword or axe swing: landed, missed or spam-clicked.' },
+  { id: 'Sword', skill: 'sword_pvp', about: 'Sprint-jump crits, W-tap combos and hit-selecting.' },
+  { id: 'Axe & Shield', skill: 'axe_pvp, shield_pvp', about: 'Breaking shields with the axe and blocking with your own.' },
+  { id: 'Bow & Crossbow', about: 'Ranged hits from more than 4.5 blocks.' },
+  { id: 'Pearls & Wind Charges', about: 'Gap closes, escapes and launches.' },
+  { id: 'Cobwebs', about: 'Trapping the enemy in a web.' },
+  { id: 'Potions & Golden Apples', about: 'Healing at the right time, never at full health.' },
+  { id: 'Movement', about: 'Jump-resets and A/D strafing near the enemy.' },
+  { id: 'Team', about: 'Team rounds (2v2 and up).' },
+  { id: 'Spacing & Aim', about: 'Per-tick shaping: the ideal distance band and facing the enemy.' },
+];
+
+// Plain-English slider labels for the Tuning tab.
 const LABELS = {
   hit_landed: 'Landing a melee hit',
-  sprint_crit_bonus: 'Sprint-reset critical hit (falling, vy < -0.08)',
+  sprint_crit_bonus: 'Sprint-jump critical hit (falling, vy < -0.08)',
   w_tap_combo_bonus: 'W-tap / S-tap combo (sprint reset between hits)',
   jump_reset_bonus: 'Jump-reset when taking a hit (less knockback)',
   hit_select_bonus: 'Hit-selecting (let them swing and miss, then hit)',
   strafe_switch_bonus: 'A/D strafe switch near the enemy',
-  shield_disable_bonus: 'Axe hit that disables an enemy shield',
+  shield_disable_bonus: 'Axe hit that disables an enemy shield (5 s)',
   shield_block_bonus: 'Blocking a hit with the shield',
   wind_charge_play_bonus: 'Good wind charge (gap close, escape or launch)',
   pearl_play_bonus: 'Good ender pearl (chase or disengage)',
   cobweb_trap_bonus: 'Trapping the enemy in a cobweb',
   bow_hit_bonus: 'Bow / crossbow hit from range',
-  smart_heal_bonus: 'Healing at the right time (below 12 HP, safe)',
+  smart_heal_bonus: 'Healing at the right time (below 12 HP, or safe)',
   wasted_heal_penalty: 'Healing when already healthy (18+ HP)',
   outnumbered_retreat_bonus: 'Backing off when outnumbered (teams)',
   kill_win: 'Winning the round',
   death_loss: 'Dying',
-  damage_taken: 'Taking damage',
-  ring_out_penalty: 'Falling out of the arena',
+  damage_taken: 'Taking damage (each hit)',
+  ring_out_penalty: 'Falling out of the arena (worse than dying)',
   missed_swing: 'Air swing (swinging at nothing)',
-  early_swing_penalty: 'Spam-clicking (swing before 88% attack cooldown)',
+  early_swing_penalty: 'Spam-clicking (swing below the Min swing charge)',
   optimal_spacing_per_tick: 'Staying at the ideal distance (every tick)',
   facing_away_per_tick: 'Looking away from the enemy (every tick)',
   spacing_min: 'Ideal distance: closest (blocks)',
@@ -91,18 +107,19 @@ const REWARD_META = Object.fromEntries(
   Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k }])
 );
 
-// One-click presets (dashboard "Brain & Rewards" drawer). Each is the defaults plus a few overrides.
+// One-click presets (Tuning tab and the hero Behavior selector), each the defaults plus a few overrides. "best" IS the shipped
+// default (config/rewards.default.json): the balanced-aggressive 1.21.11 tuning behind "Best Optimization (Recommended)".
 const PRESET_OVERRIDES = {
-  balanced_pro: {
-    label: 'Balanced Pro',
-    about: 'The default mix: clean hits, crits, combos and smart utility, without spam-clicking.',
+  best: {
+    label: 'Best Optimization (Recommended)',
+    about: 'The tuned 1.21.11 PvP defaults: balanced-aggressive trades, full-charge crits and W-tap combos, axe shield breaks, pearls worth their 5 HP, well-timed heals, no stalling and no reward farming.',
     values: {},
   },
   aggressive_combo: {
     label: 'Aggressive Combo',
-    about: 'Pushes forward: bigger rewards for hits, crits and W-tap combos, smaller fear of taking damage.',
+    about: 'All-in pressure: bigger rewards for hits, crits, W-tap combos and finishing, less fear of trading hits.',
     values: {
-      hit_landed: 1.6, sprint_crit_bonus: 2.6, w_tap_combo_bonus: 1.5, kill_win: 14, death_loss: -6, damage_taken: -0.3,
+      hit_landed: 1.6, sprint_crit_bonus: 2.6, w_tap_combo_bonus: 1.5, kill_win: 18, death_loss: -8, damage_taken: -0.55,
       missed_swing: -0.03, early_swing_penalty: -0.1, outnumbered_retreat_bonus: 0.05,
     },
   },
@@ -110,9 +127,9 @@ const PRESET_OVERRIDES = {
     label: 'Smart Tactical',
     about: 'Patient and safe: hit-selecting, jump-resets, shields, traps, ranged pressure and well-timed healing.',
     values: {
-      hit_select_bonus: 0.9, jump_reset_bonus: 0.9, shield_block_bonus: 0.6, shield_disable_bonus: 1.8, cobweb_trap_bonus: 0.9,
-      bow_hit_bonus: 0.9, smart_heal_bonus: 1.5, wasted_heal_penalty: -1.0, outnumbered_retreat_bonus: 0.8, damage_taken: -1.2,
-      ring_out_penalty: -8, missed_swing: -0.2, early_swing_penalty: -0.5,
+      hit_select_bonus: 0.9, jump_reset_bonus: 0.9, shield_block_bonus: 0.6, shield_disable_bonus: 2.4, cobweb_trap_bonus: 0.9,
+      bow_hit_bonus: 1.3, pearl_play_bonus: 1.6, smart_heal_bonus: 1.5, wasted_heal_penalty: -1.0, outnumbered_retreat_bonus: 0.8,
+      damage_taken: -1.2, ring_out_penalty: -14, missed_swing: -0.2, early_swing_penalty: -0.5,
     },
   },
 };
@@ -188,4 +205,4 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };

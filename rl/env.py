@@ -16,6 +16,7 @@ from gymnasium import spaces
 from stable_baselines3.common.vec_env import VecEnv
 
 from rl.bridge import BridgeError
+from rl.config import DEFAULT_REACTION_DELAY_TICKS
 from rl.delay import FrameStacker, ObsDelay
 from rl.rewards import RewardCalculator
 
@@ -43,7 +44,7 @@ class ArenaVecEnv(VecEnv):
             spaces.Box(-10.0, 10.0, (self.obs_dim,), dtype=np.float32),
             spaces.MultiDiscrete(self.action_dims),
         )
-        delay = int(settings.get("reaction_delay_ticks", 0))
+        delay = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
         self.delay = ObsDelay(n, self.obs_dim, delay)
         self.blue_delay = ObsDelay(n, self.obs_dim, delay)
         self.blue_stack = FrameStacker(n, self.obs_dim, int(ec["frame_stack"]))

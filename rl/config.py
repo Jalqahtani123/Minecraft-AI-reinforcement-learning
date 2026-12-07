@@ -10,6 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
+# Fallback when a settings dict has no "reaction_delay_ticks": the shipped default (config/settings.default.json),
+# 1 tick = 50 ms of simulated ping, part of the "Best Optimization (Recommended)" tuning.
+DEFAULT_REACTION_DELAY_TICKS = 1
 
 
 def _merge_missing(local: dict, defaults: dict) -> int:

@@ -361,7 +361,7 @@ class Arena {
         ev.w_tap_combo = hit && e.mech.w_tap_combo;
         ev.hit_select = hit && e.mech.hit_select;
         ev.miss = e.swing && !e.landed; // air swing
-        ev.early_swing = e.swing && !!e.early_swing; // swung below 0.88 cooldown
+        ev.early_swing = e.swing && !!e.early_swing; // swung below the Min swing charge (0.90)
         ev.jump_reset = e.jump_reset;
         ev.strafe_switch = e.strafe_switch;
         ev.shield_disable = e.shield_disable;

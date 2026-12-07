@@ -1,7 +1,7 @@
 'use strict';
 // The four root launchers and what they open:
 //  - START.bat / start.sh: one click into http://localhost:3001 with NO terminal menu and NO question; the dashboard opens idle
-//    (no PaperMC yet) with the one-click mode picker in the top bar (Training, Screen Control, 1v1 Match, Fight Bot)
+//    (no PaperMC yet) with the one-click top-bar mode switch (Training, 1v1 Match, Fight Bot, Screen Control)
 //  - UPDATE_REPAIR.bat / update-repair.sh: the safe Update & Repair flow (`scripts/launcher.js --choice 3`: external vault
 //    backup -> git pull --ff-only -> repair), the .bat pausing at the end so the status stays readable
 //  - the complete MIT LICENSE, and the Screen Control "Raw Input: OFF" warning for options.txt rawMouseInput:true
@@ -189,7 +189,7 @@ async function idleDashboard(binds) {
 
 const BINDS = (raw) => ({ found: true, path: '/home/me/.minecraft/options.txt', sensitivity: 0.5, raw_mouse_input: raw, keys: [{ label: 'Attack', display: 'Left Mouse', supported: true }] });
 
-test('live dashboard: START.bat opens it idle with a one-click mode picker in the top bar (Training, Screen Control, 1v1 Match, Fight Bot)', { skip: !chromium && 'playwright not installed' }, async () => {
+test('live dashboard: START.bat opens it idle; the top-bar switch is the only mode switcher (Training, 1v1 Match, Fight Bot, Screen Control), Brains & Skills via Control Hub or the save chip', { skip: !chromium && 'playwright not installed' }, async () => {
   const d = await idleDashboard(BINDS(true));
   const browser = await chromium.launch();
   try {
@@ -199,69 +199,91 @@ test('live dashboard: START.bat opens it idle with a one-click mode picker in th
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(d.url);
-      await page.waitForSelector('#mode-pick:not([hidden])', { timeout: 15000 });
+      await page.waitForSelector('body.idle #mode-go', { timeout: 15000 });
       const m = await page.evaluate(() => {
-        const pick = document.getElementById('mode-pick');
-        const top = document.getElementById('topbar').getBoundingClientRect();
-        const r = pick.getBoundingClientRect();
         const vw = document.documentElement.clientWidth;
-        const buttons = [...pick.querySelectorAll('button')].map((b) => {
+        const buttons = [...document.querySelectorAll('[data-go]')].map((b) => {
           const br = b.getBoundingClientRect();
-          return { label: b.firstChild.textContent.trim(), cut: b.scrollWidth > b.clientWidth + 1, off: br.left < -0.5 || br.right > vw + 0.5, visible: br.width > 0 && br.height > 0 };
+          return { label: b.textContent.trim(), cut: b.scrollWidth > b.clientWidth + 1, off: br.left < -0.5 || br.right > vw + 0.5, visible: br.width > 0 && br.height > 0, inBar: b.closest('#topbar') !== null };
         });
-        return { inTopbar: pick.parentElement.id === 'topbar' && r.top >= top.top - 0.5 && r.bottom <= top.bottom + 0.5, position: getComputedStyle(pick).position, buttons,
-          height: r.height, vw, stage: document.getElementById('stage-area').getBoundingClientRect().height, mode: document.getElementById('mode').textContent };
+        const arenas = getComputedStyle(document.getElementById('arenas'));
+        return { buttons, switches: document.querySelectorAll('#mode-go').length,
+          leftovers: [...document.querySelectorAll('#mode-pick, [data-pick], #btn-manage, [data-tab="deploy"], [data-pane="deploy"], #deploy-form, [data-tab="match"], [data-pane="match"]')].map((e) => e.id || e.outerHTML.slice(0, 60)),
+          brainsButtons: [...document.querySelectorAll('button')].filter((b) => /^Brains (&|and) Skills$/.test(b.textContent.trim())).map((b) => b.dataset.tab || b.id),
+          scrollbar: [arenas.scrollbarWidth, arenas.scrollbarColor], stage: document.getElementById('stage-area').getBoundingClientRect().height, mode: document.getElementById('mode').textContent };
       });
-      assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', 'Screen Control', '1v1 Match (No Training)', 'Fight Bot (1v1 Me)'], where);
-      for (const b of m.buttons) assert.ok(b.visible && !b.cut && !b.off, `${where}: ${JSON.stringify(b)}`);
-      assert.ok(m.inTopbar && m.position === 'static', `${where}: part of the top bar, not an overlay ${JSON.stringify(m)}`);
-      assert.ok(m.height <= (m.vw > 1180 ? 46 : 30), `${where}: the picker is one slim row (${m.height} px)`);
-      assert.ok(m.stage >= (m.vw > 1180 ? 300 : 110), `${where}: the arena view keeps its room (${m.stage} px)`);
+      assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', '1v1 Match', 'Fight Bot', 'Screen Control'], where);
+      for (const b of m.buttons) assert.ok(b.visible && !b.cut && !b.off && b.inBar, `${where}: ${JSON.stringify(b)}`);
+      assert.strictEqual(m.switches, 1, 'one mode switcher');
+      assert.deepStrictEqual(m.leftovers, [], `${where}: no second mode row, no Deploy tab, no 1v1 Match drawer tab, no quick-row Brains & Skills button`);
+      assert.deepStrictEqual(m.brainsButtons, ['brains'], 'Brains & Skills is only the Control Hub drawer tab');
+      assert.strictEqual(m.scrollbar[0], 'thin', `${where}: the arena strip has a slim scrollbar`);
+      assert.notStrictEqual(m.scrollbar[1], 'auto', `${where}: dark scrollbar colours, never the bright default`);
+      assert.ok(m.stage >= (w / scale > 1180 ? 300 : 110), `${where}: the arena view keeps its room (${m.stage} px)`);
       assert.strictEqual(m.mode, 'READY');
 
-      // Screen Control: the panel opens (no PaperMC, nothing posted), the picker steps aside, Raw Input ON -> the warning banner
-      await page.click('#mode-pick [data-pick="screen"]');
+      // Screen Control: the panel opens (no PaperMC, nothing posted), Raw Input ON -> the warning banner
+      await page.click('#go-screen');
       await page.waitForSelector('#screen-panel:not([hidden])');
       await page.waitForSelector('#screen-rawinput:not([hidden])');
       assert.match(await page.textContent('#screen-rawinput'), /Raw Input is ON in Minecraft\.[\s\S]*Options → Controls → Mouse Settings → Raw Input: OFF/);
-      assert.strictEqual(await page.isHidden('#mode-pick'), true, `${where}: the picker is gone while Screen Control is open`);
+      assert.strictEqual(await page.getAttribute('#go-screen', 'aria-pressed'), 'true');
       await page.click('#screen-close');
-      await page.waitForSelector('#mode-pick:not([hidden])');
+      await page.waitForSelector('#screen-panel', { state: 'hidden' });
 
-      // 1v1 Match: the Red vs Blue setup (Localhost Only / Connect to Server) in the drawer, nothing started yet
-      await page.click('#mode-pick [data-pick="match"]');
-      await page.waitForSelector('[data-pane="match"]:not([hidden])');
-      assert.strictEqual(await page.isVisible('#match-form'), true);
-      assert.strictEqual(await page.isHidden('#mode-pick'), true, 'the drawer gets the full height while open');
-      await page.click('#drawer-close');
-      await page.waitForSelector('#mode-pick:not([hidden])');
+      // 1v1 Match: one click opens its own panel (no drawer tab) with both dropdowns filled with valid picks
+      await page.click('#go-match');
+      await page.waitForSelector('#match-panel:not([hidden])');
+      await page.waitForFunction(() => document.getElementById('match-red').options.length >= 3 && /random|standing_dummy/.test(document.getElementById('match-red').value));
+      const mt = await page.evaluate(() => ({
+        drawerClosed: document.getElementById('drawer').classList.contains('closed'),
+        pressed: document.getElementById('go-match').getAttribute('aria-pressed'),
+        red: document.getElementById('match-red').value, blue: document.getElementById('match-blue').value,
+        redText: document.getElementById('match-red').selectedOptions[0].textContent, blueText: document.getElementById('match-blue').selectedOptions[0].textContent,
+        meta: document.getElementById('match-red-meta').textContent, canvas: getComputedStyle(document.querySelector('#stage-area canvas') || document.body).display,
+      }));
+      assert.ok(mt.drawerClosed && mt.pressed === 'true', `${where}: ${JSON.stringify(mt)}`);
+      assert.deepStrictEqual([mt.red, mt.blue], ['random', 'standing_dummy'], 'models/ is empty: valid baselines are picked, never a blank');
+      assert.ok(mt.redText.trim() && mt.blueText.trim() && mt.meta.trim(), JSON.stringify(mt));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#match-panel', { state: 'hidden' });
 
       // Fight Bot: its dialog opens (localhost or an external server)
-      await page.click('#mode-pick [data-pick="fight"]');
+      await page.click('#go-fight');
       await page.waitForSelector('#fight-dialog:not([hidden])');
-      await page.evaluate(() => {
-        document.getElementById('fight-dialog').hidden = true;
-      });
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#fight-dialog', { state: 'hidden' });
+
+      // Brains & Skills: the brain status chip and Control Hub open the drawer on it
+      await page.click('#save-chip');
+      await page.waitForSelector('#drawer:not(.closed) [data-pane="brains"]:not([hidden])');
+      await page.click('#drawer-close');
+      await page.waitForSelector('#drawer.closed');
+      await page.click('#btn-drawer');
+      await page.waitForSelector('#drawer:not(.closed) [data-tab="brains"].on');
+      await page.click('#drawer-close');
 
       // Training: one click starts it (POST /api/start {mode: 'train'})
       const before = d.pushed.length;
-      await page.click('#mode-pick [data-pick="train"]');
+      await page.click('#go-train');
       await page.waitForFunction(() => /Starting the learning cycle/.test(document.getElementById('quick-status').textContent));
       assert.deepStrictEqual(d.pushed.slice(before).map((p) => p.mode), ['train']);
       assert.deepStrictEqual(errors, [], where);
       await page.close();
     }
-    // once a mode runs the picker is gone (the compact top-bar switch keeps working); after Stop it is back
+    // a match that starts closes the setup panel (the arena + score take over); idle again after Stop
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await page.goto(d.url);
-    await page.waitForSelector('#mode-pick:not([hidden])');
-    d.manager.mode = 'scripted';
+    await page.waitForSelector('body.idle');
+    await page.click('#go-match');
+    await page.waitForSelector('#match-panel:not([hidden])');
+    d.manager.mode = 'match';
     d.viewer.broadcast();
-    await page.waitForSelector('#mode-pick', { state: 'hidden' });
-    assert.strictEqual(await page.isVisible('#mode-go'), true);
+    await page.waitForSelector('#match-panel', { state: 'hidden' });
+    assert.strictEqual(await page.evaluate(() => document.body.classList.contains('idle')), false);
     d.manager.mode = 'idle';
     d.viewer.broadcast();
-    await page.waitForSelector('#mode-pick:not([hidden])');
+    await page.waitForSelector('body.idle');
     await page.close();
   } finally {
     await browser.close();
@@ -276,7 +298,7 @@ test('live dashboard: Raw Input OFF (or no options.txt) shows no warning in the 
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
       await page.goto(d.url);
-      await page.waitForSelector('#mode-pick:not([hidden])');
+      await page.waitForSelector('body.idle #mode-go');
       await page.click('#go-screen');
       await page.waitForSelector('#screen-panel:not([hidden])');
       await page.waitForFunction(() => !/Reading your Minecraft keybinds/.test(document.getElementById('screen-binds-src').textContent));

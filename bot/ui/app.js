@@ -634,7 +634,7 @@ function updateHud(fr) {
   if (nav.dataset.n !== String(fr.arenas)) {
     nav.dataset.n = String(fr.arenas);
     nav.innerHTML = '';
-    if (!fr.arenas) nav.innerHTML = '<span class="none">No arenas running</span>';
+    if (!fr.arenas) nav.innerHTML = '<span class="none">Ready: pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar</span>';
     for (let n = 1; n <= fr.arenas; n++) {
       const b = document.createElement('button');
       b.textContent = `Arena ${String(n).padStart(2, '0')}`;
@@ -665,7 +665,7 @@ function setUiMode(mode) {
   localStorage.setItem('pvprl.ui', uiMode);
   document.body.dataset.ui = uiMode;
   if (uiMode === 'simple') {
-    if (document.querySelector('[data-tab].on.adv')) showDrawerTab('deploy'); // Advanced-only tabs are not available in Simple mode
+    if (document.querySelector('[data-tab].on.adv')) showDrawerTab('brains'); // Advanced-only tabs are not available in Simple mode
   }
   requestAnimationFrame(resize); // the hero row height can change
 }
@@ -728,17 +728,6 @@ $('kit-select').addEventListener('change', async () => {
     status('quick-status', `Kit set to ${KITS[kit] || kit} (from the next round)`, 'ok');
   } catch (e) {
     status('quick-status', e.message, 'err');
-  }
-});
-$('deploy-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  status('deploy-status', 'deploying...');
-  try {
-    const r = await post('/api/start', { mode: 'fight', server: f.get('server'), team: 1, kit: $('kit-select').value, microsoft: f.get('microsoft') === 'on' });
-    status('deploy-status', r.message || 'started', 'ok');
-  } catch (err) {
-    status('deploy-status', err.message, 'err');
   }
 });
 
@@ -851,6 +840,7 @@ const isTraining = (mode) => !['idle', 'play', 'match', 'screen'].includes(mode)
 let lastViewMode = null;
 let screenWanted = null; // null until the first frame: then --mode screen (launch = 'screen') opens the panel directly
 let launchSeen = false; // the launcher's view (train / screen / match) is applied once, on the first frame
+let matchWanted = false; // the 1v1 Match setup panel is open
 
 function applyAccess(a) {
   if (!a) return;
@@ -901,16 +891,17 @@ function showScreenBinds(b) {
     if (!k.supported) td.appendChild(document.createTextNode(' (cannot be sent)'));
   }
 }
-/** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
-/** Highlights the current mode in the top-bar switch. */
+/** Highlights the current mode in the top-bar switch (the only mode switcher): an open panel wins over the running mode. */
 function markMode(mode) {
-  const on = screenWanted ? 'screen' : isTraining(mode) ? 'train' : mode === 'match' ? 'match' : mode === 'play' ? 'fight' : null;
+  const on = screenWanted ? 'screen' : matchWanted ? 'match' : isTraining(mode) ? 'train' : mode === 'match' ? 'match' : mode === 'play' ? 'fight' : null;
   document.querySelectorAll('[data-go]').forEach((b) => {
     b.classList.toggle('on', b.dataset.go === on);
     b.setAttribute('aria-pressed', String(b.dataset.go === on));
   });
 }
+/** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
 function setScreenView(on) {
+  if (on && matchWanted) setMatchView(false);
   markMode(run.mode);
   if (document.body.classList.contains('screen-view') === on) return;
   document.body.classList.toggle('screen-view', on);
@@ -918,12 +909,22 @@ function setScreenView(on) {
   if (on) loadScreenBinds();
   requestAnimationFrame(resize);
 }
+/** 1v1 Match setup panel on / off: like Screen Control it takes the place of the 3D view until a match starts. */
+function setMatchView(on) {
+  matchWanted = on;
+  if (on && screenWanted) setScreenView((screenWanted = false));
+  markMode(run.mode);
+  if (document.body.classList.contains('match-view') === on) return;
+  document.body.classList.toggle('match-view', on);
+  $('match-panel').hidden = !on;
+  requestAnimationFrame(resize);
+}
 function openFight() {
   $('fight-dialog').hidden = false;
 }
-/** No terminal menu: START.bat / start.sh open the dashboard idle with the one-click mode picker (#mode-pick) in the top bar;
- *  --mode train opens in Training (it starts by itself), --mode screen straight into the Screen Control panel, --mode match in
- *  the 1v1 Match tab. The compact Training / 1v1 Match / Fight Bot / Screen Control switch changes mode at any time. */
+/** No terminal menu and no second mode bar: START.bat / start.sh open the dashboard idle and the top-bar switch (Training /
+ *  1v1 Match / Fight Bot / Screen Control) is the one place to pick a mode. --mode train starts Training by itself, --mode
+ *  screen opens the Screen Control panel, --mode match the 1v1 Match panel. */
 function updateView(fr) {
   const idle = fr.mode === 'idle';
   if (!launchSeen) {
@@ -932,17 +933,18 @@ function updateView(fr) {
   }
   $('boot').hidden = fr.server_ready !== false;
   for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false; // a match on another server needs no PaperMC
-  for (const b of document.querySelectorAll('#mode-pick [data-pick="train"], #mode-pick [data-pick="fight"]')) b.disabled = fr.server_ready === false;
   if (screenWanted === null) screenWanted = fr.launch === 'screen' || fr.mode === 'screen';
   if (!idle) everStarted = true;
   const kind = isTraining(fr.mode) ? 'train' : fr.mode; // a stage change inside training is not a new mode
-  if (kind !== lastViewMode && ['train', 'play', 'match'].includes(kind)) screenWanted = false; // a training / match / fight just started
+  if (kind !== lastViewMode && ['train', 'play', 'match'].includes(kind)) {
+    screenWanted = false; // a training / match / fight just started: show the arena
+    if (matchWanted) setMatchView(false);
+  }
   lastViewMode = kind;
   if (fr.mode === 'screen') screenWanted = true;
   setScreenView(!!screenWanted);
-  // idle with nothing open (START.bat / start.sh, or after Stop): the one-click mode picker; gone once a mode runs
-  $('mode-pick').hidden = !(idle && !screenWanted && !(fr.launch === 'train' && !everStarted));
-  if (idle && wasIdle === false) status('quick-status', 'Stopped. Pick Training, Screen Control, 1v1 Match or Fight Bot at the top.', 'ok');
+  document.body.classList.toggle('idle', idle && !screenWanted && !matchWanted);
+  if (idle && wasIdle === false) status('quick-status', 'Stopped. Pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar.', 'ok');
   else if (idle && !everStarted && fr.launch === 'train') status('quick-status', 'Starting the learning cycle...', 'ok');
   wasIdle = idle;
   markMode(fr.mode);
@@ -970,33 +972,59 @@ document.querySelectorAll('.modal').forEach((m) =>
 // ---- 1v1 Match (no training): server target + Red / Blue Team Brain ---------------------------------------------------
 const eloText = (e) => (e === null || e === undefined ? '--' : Math.round(e));
 function openMatch() {
-  setScreenView((screenWanted = false));
-  setDrawer(true);
-  showDrawerTab('match');
+  setMatchView(true);
   loadBrains().catch((e) => status('match-status', e.message, 'err'));
 }
-/** Both selectors list every brain in models/ plus the built-in baselines; the saved choice (config/settings.json "match") is kept. */
+const BASELINES = { standing_dummy: ['standing_dummy (stands still)', 'Baseline: stands still and never swings'], random: ['random (random buttons)', 'Baseline: presses random buttons every tick'] };
+let matchData = null;
+const brainMeta = (m) => `Elo ${eloText(m.elo)} | ${Number(m.total_steps || 0).toLocaleString()} steps | ${Number(m.episodes || 0).toLocaleString()} rounds`;
+function matchSideMeta(side) {
+  const d = matchData;
+  const v = $(`match-${side}`).value;
+  let text = 'Plays its best move every tick';
+  if (d && v === '') {
+    const m = d.models.find((x) => x.name === d.active);
+    text = m ? `Follows the active brain (${m.display_name || m.name}): ${brainMeta(m)}` : 'The active brain is not trained yet';
+  } else if (BASELINES[v]) text = BASELINES[v][1];
+  else if (d) {
+    const m = d.models.find((x) => x.name === v);
+    if (m) text = brainMeta(m);
+  }
+  $(`match-${side}-meta`).textContent = text;
+}
+/** Red / Blue Team Brain: the active brain, every brain in models/ and the baselines. The server's match_picks are valid
+ *  defaults (the saved choice in config/settings.json while it still exists), so neither dropdown is ever blank. */
 function fillMatchForm(d) {
+  matchData = d;
   const f = $('match-form');
-  const saved = d.match || {};
-  for (const [side, el] of [['red', $('match-red')], ['blue', $('match-blue')]]) {
-    const keep = el.dataset.touched ? el.value : saved[`${side}_brain`] ?? '';
+  const activeSaved = d.active_saved ?? d.models.some((m) => m.name === d.active);
+  const picks = d.match_picks || {};
+  for (const side of ['red', 'blue']) {
+    const el = $(`match-${side}`);
     const brains = document.createElement('optgroup');
     brains.label = 'Brains in models/';
-    brains.append(new Option(`Active brain (${d.active || 'none yet'})`, ''), ...d.models.map((m) => new Option(`${m.display_name || m.name} (Elo ${eloText(m.elo)})`, m.name)));
+    const active = d.models.find((m) => m.name === d.active);
+    const follow = new Option(activeSaved ? `Active brain: ${active ? active.display_name || active.name : d.active}` : `Active brain: ${d.active || 'none'} (not trained yet)`, '');
+    follow.disabled = !activeSaved;
+    brains.append(follow, ...d.models.map((m) => new Option(`${m.display_name || m.name} (Elo ${eloText(m.elo)})${m.name === d.active ? ' - active' : ''}`, m.name)));
     const base = document.createElement('optgroup');
     base.label = 'Built-in baselines';
-    base.append(...(d.baselines || ['standing_dummy', 'random']).map((b) => new Option(b === 'standing_dummy' ? 'standing_dummy (stands still)' : 'random (random buttons)', b)));
+    base.append(...(d.baselines || Object.keys(BASELINES)).map((b) => new Option(BASELINES[b] ? BASELINES[b][0] : b, b)));
+    const want = el.dataset.touched ? el.value : picks[side] ?? (side === 'red' ? '' : 'standing_dummy');
     el.replaceChildren(brains, base);
-    el.value = [...el.options].some((o) => o.value === keep) ? keep : '';
+    const ok = (v) => [...el.options].some((o) => o.value === v && !o.disabled);
+    el.value = ok(want) ? want : ok(picks[side]) ? picks[side] : side === 'blue' ? 'standing_dummy' : d.models.length ? d.models[0].name : 'random';
+    matchSideMeta(side);
   }
   if (!f.dataset.loaded) {
     f.dataset.loaded = '1';
-    const target = saved.target === 'server' ? 'server' : 'local';
-    f.querySelector(`[name="target"][value="${target}"]`).checked = true;
+    const saved = d.match || {};
+    f.elements.target.value = saved.target === 'server' ? 'server' : 'local';
     if (saved.host) f.elements.host.value = saved.host;
     if (saved.port) f.elements.port.value = saved.port;
-    if (saved.team_size) f.elements.team_size.value = String(Math.min(2, saved.team_size));
+    f.elements.team_size.value = String(Math.min(2, Math.max(1, Number(saved.team_size) || 1)));
+    const kit = $('kit-select').value;
+    f.elements.kit.value = kit === 'axe_shield' ? 'axe' : ['sword', 'utility'].includes(kit) ? kit : 'utility';
     showMatchTarget();
   }
 }
@@ -1005,7 +1033,10 @@ function showMatchTarget() {
 }
 $('match-form').addEventListener('change', (e) => {
   if (e.target.name === 'target') showMatchTarget();
-  if (e.target.tagName === 'SELECT') e.target.dataset.touched = '1';
+  if (e.target.tagName === 'SELECT') {
+    e.target.dataset.touched = '1';
+    matchSideMeta(e.target.id === 'match-red' ? 'red' : 'blue');
+  }
 });
 $('match-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1013,7 +1044,6 @@ $('match-form').addEventListener('submit', (e) => {
   const body = { mode: 'match', target: f.get('target'), host: f.get('host'), port: f.get('port'), team_size: Number(f.get('team_size')),
     red_brain: f.get('red_brain'), blue_brain: f.get('blue_brain'), kit: f.get('kit') };
   if (body.target === 'server' && !String(body.host || '').trim()) return status('match-status', 'Enter the Server Host / IP (or pick Localhost Only)', 'err');
-  screenWanted = false;
   startMode(body, 'Starting the match (no training)', 'match-status');
 });
 $('match-stop').addEventListener('click', async () => {
@@ -1056,15 +1086,8 @@ $('go-train').addEventListener('click', () => (isTraining(run.mode) ? setScreenV
 $('go-fight').addEventListener('click', openFight);
 $('go-match').addEventListener('click', openMatch);
 $('go-screen').addEventListener('click', () => setScreenView((screenWanted = true)));
-/** Idle mode picker: each button does exactly what its top-bar switch button does (Training starts PaperMC on demand, Screen
- *  Control opens its panel without PaperMC, 1v1 Match opens the Red vs Blue setup, Fight Bot opens its dialog). */
-document.querySelectorAll('#mode-pick [data-pick]').forEach((b) =>
-  b.addEventListener('click', () => {
-    $(`go-${b.dataset.pick}`).click();
-    if (b.dataset.pick === 'screen') $('mode-pick').hidden = true;
-  }),
-);
 $('screen-close').addEventListener('click', () => setScreenView((screenWanted = false)));
+$('match-close').addEventListener('click', () => setMatchView(false));
 $('fight-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1103,7 +1126,7 @@ $('btn-stop').addEventListener('click', async () => {
 });
 
 // ---- drawer, quick commands ----------------------------------------------------------------------
-/** The one collapsible right-hand panel: Deploy to Server, Brains & Skills and the Advanced tabs. Nothing floats over the 3D view. */
+/** The one collapsible right-hand panel (Control Hub): Brains & Skills and the Advanced tabs. Nothing floats over the 3D view. */
 function setDrawer(open) {
   $('drawer').classList.toggle('closed', !open);
   $('btn-drawer').setAttribute('aria-expanded', String(open));
@@ -1117,7 +1140,19 @@ function showDrawerTab(name) {
   drawCharts();
 }
 $('drawer-close').addEventListener('click', () => setDrawer(false));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('drawer').classList.contains('closed')) setDrawer(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return; // native dialogs close themselves
+  const modal = [...document.querySelectorAll('.modal')].find((m) => !m.hidden);
+  if (modal) modal.hidden = true;
+  else if (!$('drawer').classList.contains('closed')) setDrawer(false);
+  else if (matchWanted) setMatchView(false);
+});
+$('arenas').addEventListener('wheel', (e) => {
+  const nav = e.currentTarget; // a vertical mouse wheel scrolls the arena strip sideways
+  if (nav.scrollWidth <= nav.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  nav.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
 $('btn-drawer').addEventListener('click', () => setDrawer($('drawer').classList.contains('closed')));
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showDrawerTab(b.dataset.tab)));
 document.querySelectorAll('[data-cmd]').forEach((b) => {
@@ -1233,6 +1268,9 @@ $('hw-custom').addEventListener('change', () => saveHardware('other', $('hw-cust
 // Inputs are built once and updated in place, so saving or hot-reloading never resets the sliders.
 let rewardMeta = {};
 let combatMeta = {};
+let rewardPresets = {}; // id -> {label, about, values}: "best" is the shipped default
+let aimPresets = {};
+let bestCombatValues = {}; // the Best Optimization combat / aim / round values (config/settings.default.json)
 const saved = { rewards: {}, combat: {} }; // last values known to be on disk
 const dirty = { rewards: {}, combat: {} }; // edits not saved yet
 const inputs = { rewards: {}, combat: {} }; // key -> {rows, set(value)}
@@ -1245,6 +1283,7 @@ function markDirty(kind, key, value) {
   $('tuning-save').disabled = !n;
   $('tuning-revert').disabled = !n;
   status('rewards-status', n ? `${n} unsaved change${n === 1 ? '' : 's'}` : '');
+  refreshTuningState();
 }
 function edit(kind, key, value) {
   inputs[kind][key].set(value);
@@ -1298,54 +1337,129 @@ function renderCombat(values, meta, presets) {
         sel.addEventListener('change', () => edit('combat', key, sel.value));
         inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
       } else row = rangeRow('combat', key, m, m.label, 'cb');
+      if (m.about) row.title = m.about;
       fs.appendChild(row);
     }
     form.appendChild(fs);
   }
+  aimPresets = presets || {};
   const bar = $('aim-presets');
   bar.replaceChildren();
-  for (const [id, p] of Object.entries(presets || {})) {
+  for (const [id, p] of Object.entries(aimPresets)) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = `Aim: ${p.label}`;
+    b.dataset.id = id;
+    b.textContent = p.label;
     b.title = p.about;
     b.addEventListener('click', () => Object.entries(p.values).forEach(([k, v]) => edit('combat', k, v)));
     bar.appendChild(b);
   }
 }
-function renderRewards(values, meta, presets) {
+function renderRewards(values, meta, presets, groups) {
   rewardMeta = meta;
+  rewardPresets = presets || {};
   const row = $('presets');
   row.replaceChildren();
-  for (const p of Object.values(presets || {})) {
+  for (const [id, p] of Object.entries(rewardPresets)) {
+    if (id === 'best') continue; // the Best Optimization card above restores rewards AND combat values
     const b = document.createElement('button');
     b.type = 'button';
+    b.dataset.id = id;
     b.textContent = p.label;
     b.title = p.about;
     b.addEventListener('click', () => {
       for (const [k, v] of Object.entries(p.values)) if (k in inputs.rewards) edit('rewards', k, v);
-      $('preset-about').textContent = `${p.label}: ${p.about} Press Save to use it.`;
+      $('preset-about').textContent = `${p.label}: ${p.about} Press Save & Apply to use it.`;
     });
     row.appendChild(b);
   }
-  const groups = {};
-  for (const [key, m] of Object.entries(meta)) (groups[m.group] ||= []).push(key);
+  // one fieldset per skill / item profile, in the server's REWARD_GROUPS order
+  const byGroup = {};
+  for (const [key, m] of Object.entries(meta)) (byGroup[m.group] ||= []).push(key);
+  const order = (groups || []).map((g) => g.id);
   const form = $('rewards');
   form.replaceChildren();
-  for (const [group, keys] of Object.entries(groups)) {
+  for (const id of [...order.filter((g) => byGroup[g]), ...Object.keys(byGroup).filter((g) => !order.includes(g))]) {
+    const g = (groups || []).find((x) => x.id === id) || {};
     const fs = document.createElement('fieldset');
-    fs.innerHTML = `<legend>${group}</legend>`;
-    for (const key of keys) {
+    const legend = document.createElement('legend');
+    legend.textContent = id;
+    if (g.skill) {
+      const s = document.createElement('small');
+      s.textContent = g.skill;
+      s.title = 'Paid while this skill trains (skills/ folder)';
+      legend.append(' ', s);
+    }
+    fs.appendChild(legend);
+    if (g.about) {
+      const p = document.createElement('p');
+      p.className = 'grp-about';
+      p.textContent = g.about;
+      fs.appendChild(p);
+    }
+    for (const key of byGroup[id]) {
       const m = meta[key];
       saved.rewards[key] = values[key];
       const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
       const r = rangeRow('rewards', key, m, m.label || key, 'rw');
       r.querySelector('span').className = tone;
-      r.querySelector('span').title = `${key} (default ${m.default})`;
+      r.querySelector('span').title = `${key} (Best Optimization: ${m.default})`;
       fs.appendChild(r);
     }
     form.appendChild(fs);
   }
+}
+/** Best Optimization card, preset highlights and the hero Behavior selector all follow the saved + edited values. */
+const sameValue = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : a === b);
+const shown = (kind, k) => (k in dirty[kind] ? dirty[kind][k] : saved[kind][k]);
+function differences(kind, values, read) {
+  return Object.entries(values || {}).filter(([k, v]) => k in saved[kind] && !sameValue(read(kind, k), v)).length;
+}
+function bestDiff(read) {
+  return differences('rewards', (rewardPresets.best || {}).values, read) + differences('combat', bestCombatValues, read);
+}
+function refreshTuningState() {
+  for (const b of $('presets').children) b.classList.toggle('on', !differences('rewards', rewardPresets[b.dataset.id].values, shown));
+  for (const b of $('aim-presets').children) b.classList.toggle('on', !differences('combat', aimPresets[b.dataset.id].values, shown));
+  if (rewardPresets.best) {
+    const onDisk = bestDiff((kind, k) => saved[kind][k]);
+    const onScreen = bestDiff(shown);
+    const active = !onDisk && !onScreen;
+    $('best-opt').dataset.state = active ? 'active' : 'custom';
+    $('best-badge').textContent = active ? 'Active' : 'Custom';
+    $('btn-best').disabled = active;
+    $('btn-best').textContent = active ? 'Applied' : 'Apply Best Optimization';
+    $('best-state').textContent = active
+      ? 'In use: every combat, aim, round and reward value is at its tuned default.'
+      : onDisk
+        ? `${onDisk} saved value${onDisk === 1 ? '' : 's'} differ${onDisk === 1 ? 's' : ''} from Best Optimization. One click restores and saves them all (your kit is kept).`
+        : `${onScreen} unsaved edit${onScreen === 1 ? '' : 's'} differ${onScreen === 1 ? 's' : ''} from Best Optimization (Revert drops them).`;
+  }
+  syncPresetSelect();
+}
+function fillPresetSelect() {
+  const sel = $('preset-select');
+  const custom = new Option('Custom (edited in Tuning)', '');
+  sel.replaceChildren(...Object.entries(rewardPresets).map(([id, p]) => new Option(p.label, id)), custom);
+  syncPresetSelect();
+}
+function syncPresetSelect() {
+  const sel = $('preset-select');
+  if (document.activeElement === sel || !Object.keys(rewardPresets).length) return;
+  const onDisk = (kind, k) => saved[kind][k];
+  const id = Object.keys(rewardPresets).find((p) =>
+    !differences('rewards', rewardPresets[p].values, onDisk) && (p !== 'best' || !differences('combat', bestCombatValues, onDisk)));
+  const custom = sel.querySelector('option[value=""]');
+  if (custom) custom.hidden = !!id;
+  sel.value = id || '';
+}
+async function applyBest(where) {
+  const n = Object.keys(dirty.rewards).length + Object.keys(dirty.combat).length;
+  if (n && !(await confirmDialog(`You have ${n} unsaved edit${n === 1 ? '' : 's'} in Tuning. Best Optimization replaces them with the tuned values.`, 'Apply Best Optimization', 'Apply Best Optimization?'))) return;
+  const r = await post('/api/tuning/best', {}); // config/rewards.json + the combat / aim / round keys of config/settings.json
+  await loadTuning();
+  status('rewards-status', r.message, 'ok');
+  if (where !== 'rewards-status') status(where, 'Best Optimization applied and saved - used from the next round', 'ok');
 }
 async function loadTuning() {
   const [rw, cb] = await Promise.all([fetch('/api/rewards').then((r) => r.json()), fetch('/api/combat').then((r) => r.json())]);
@@ -1354,9 +1468,12 @@ async function loadTuning() {
     for (const key of Object.keys(dirty[k])) delete dirty[k][key];
     inputs[k] = {};
   }
-  renderRewards(rw.values, rw.meta, rw.presets);
+  bestCombatValues = cb.best || {};
+  renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
+  fillPresetSelect();
+  refreshTuningState();
 }
 const loadRewards = loadTuning; // PIN unlock re-reads the panel
 /** After Save / external change: adopt the server's values without touching inputs the user is still editing. */
@@ -1366,6 +1483,7 @@ function adoptSaved(kind, values) {
     saved[kind][key] = v;
     if (!(key in dirty[kind])) inputs[kind][key].set(v);
   }
+  refreshTuningState();
 }
 $('tuning-save').addEventListener('click', async () => {
   const body = { rewards: { ...dirty.rewards }, combat: { ...dirty.combat } };
@@ -1382,6 +1500,7 @@ $('tuning-save').addEventListener('click', async () => {
     adoptSaved('rewards', r.rewards || {});
     adoptSaved('combat', r.values || {});
     $('tuning-revert').disabled = true;
+    refreshTuningState();
     status('rewards-status', r.message, 'ok');
     status('quick-status', 'Settings saved', 'ok');
   } catch (e) {
@@ -1398,17 +1517,17 @@ $('tuning-revert').addEventListener('click', () => {
     }
   }
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
+  refreshTuningState();
   status('rewards-status', 'edits reverted', 'ok');
 });
-$('rewards-reset').addEventListener('click', async () => {
+$('btn-best').addEventListener('click', async () => {
+  $('btn-best').disabled = true;
   try {
-    const r = await post('/api/tuning/reset', {}); // restores config/rewards.json + combat settings from the *.default.json files
-    await loadTuning();
-    status('rewards-status', r.message, 'ok');
-    status('quick-status', 'Defaults restored', 'ok');
+    await applyBest('quick-status');
   } catch (e) {
     status('rewards-status', e.message, 'err');
   }
+  refreshTuningState();
 });
 
 // ---- Brains folder manager: self-contained folders in models/ + recoverable trash --------------------------------
@@ -1616,22 +1735,23 @@ $('brain-select').addEventListener('change', async () => {
     loadBrains().catch(() => {});
   }
 });
-async function loadPresets() {
-  const rw = await (await fetch('/api/rewards', { cache: 'no-store' })).json();
+$('preset-select').addEventListener('change', async () => {
   const sel = $('preset-select');
-  sel.replaceChildren(new Option('Current', ''), ...Object.entries(rw.presets || {}).map(([id, p]) => new Option(p.label, id)));
-  sel.onchange = async () => {
-    const p = (rw.presets || {})[sel.value];
-    if (!p) return;
-    try {
+  const p = rewardPresets[sel.value];
+  if (!p) return;
+  try {
+    if (sel.value === 'best') await applyBest('quick-status');
+    else {
       const r = await post('/api/rewards', p.values);
       adoptSaved('rewards', r.values || {});
       status('quick-status', `${p.label}: ${p.about}`, 'ok');
-    } catch (e) {
-      status('quick-status', e.message, 'err');
     }
-  };
-}
+  } catch (e) {
+    status('quick-status', e.message, 'err');
+  }
+  sel.blur();
+  syncPresetSelect();
+});
 async function openBrains(tab) {
   setDrawer(true);
   showDrawerTab('brains');
@@ -1643,7 +1763,7 @@ async function openBrains(tab) {
     status('brains-status', e.message, 'err');
   }
 }
-$('btn-manage').addEventListener('click', () => openBrains('brains'));
+$('save-chip').addEventListener('click', () => openBrains('brains')); // brain status shortcut: Control Hub > Brains & Skills
 
 // ---- telemetry socket + boot --------------------------------------------------------------------------------
 const ORIGIN = location.origin;
@@ -1732,8 +1852,8 @@ async function refreshSaveChip() {
     const d = await fetchBrains();
     const m = d.models.find((x) => x.active);
     if (!m) return setSaveChip('No save yet', false);
-    const when = m.last_updated ? new Date(m.last_updated).toLocaleTimeString() : '--';
-    setSaveChip(`Saved ${when} - ${m.name} - ${Number(m.total_steps).toLocaleString()} steps - Elo ${m.elo === null ? '--' : Math.round(m.elo)}`);
+    const when = m.last_updated ? ` ${new Date(m.last_updated).toLocaleTimeString()}` : '';
+    setSaveChip(`Saved${when} - ${m.name} - ${Number(m.total_steps).toLocaleString()} steps - Elo ${m.elo === null ? '--' : Math.round(m.elo)}`);
   } catch (_) {
     /* spectators cannot list brains */
   }
@@ -1748,7 +1868,6 @@ async function boot() {
   loadTuning().catch((e) => status('rewards-status', e.message, 'err'));
   loadHardware().catch((e) => status('hw-status', e.message, 'err'));
   fetchBrains().then(fillBrainSelect).catch(() => {}); // spectators cannot list brains; the dropdown stays empty for them
-  loadPresets().catch(() => {});
   pingLoop();
   connect();
 }

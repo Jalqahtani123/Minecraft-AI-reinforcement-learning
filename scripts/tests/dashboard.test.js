@@ -99,7 +99,7 @@ test('every /api route the frontend calls is implemented by the server', async (
   });
 });
 
-test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas, skill modes, Save & Apply, Reset to Defaults', () => {
+test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas, skill modes, Save & Apply, Best Optimization', () => {
   const html = PAGE;
   const js = read('bot', 'ui', 'app.js');
   assert.match(html, /Simple/);
@@ -110,9 +110,10 @@ test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas
   assert.match(js, /Saved Skill Ready/);
   assert.match(js, /Reset Skill/);
   assert.match(js, /\/api\/skills\/reset/);
-  assert.match(js, /\/api\/tuning\/reset/);
+  assert.match(js, /\/api\/tuning\/best/);
   assert.match(html + js, /Save & Apply|Save &amp; Apply/);
-  assert.match(html + js, /Reset to Defaults/);
+  assert.match(html, /Best Optimization/);
+  assert.match(html, /Apply Best Optimization/);
 });
 
 test('launcher menu is limited to training / screen control / update & repair; panel features are not duplicated there', () => {
@@ -143,7 +144,7 @@ test('dashboard has the connection badge, offline help, core skill row, save chi
   assert.match(STYLE, /tabular-nums/);
 });
 
-test('one clean layout: Deploy / Brains & Skills / Control Hub live in the single right-hand drawer, nothing floats over the 3D view', () => {
+test('one clean layout: Brains & Skills and the Advanced tabs live in the single right-hand drawer (Control Hub), nothing floats over the 3D view', () => {
   const html = PAGE;
   const css = STYLE;
   const js = read('bot', 'ui', 'app.js');
@@ -152,8 +153,8 @@ test('one clean layout: Deploy / Brains & Skills / Control Hub live in the singl
   assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to Brains & Skills');
   assert.strictEqual((html.match(/Brains &amp; Skills/g) || []).length >= 1, true);
   const drawer = html.slice(html.indexOf('<aside id="drawer"'), html.indexOf('</aside>'));
-  for (const pane of ['deploy', 'brains', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
-  assert.match(drawer, /id="deploy-form"/);
+  for (const pane of ['brains', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
+  assert.doesNotMatch(html, /data-pane="deploy"|id="deploy-form"|data-tab="deploy"/, 'no Deploy tab: Fight Bot in the top bar sends the bot to a server');
   assert.match(drawer, /id="brain-list"/);
   assert.doesNotMatch(html, /id="brains" class="modal"/, 'the brains manager is a drawer tab, not a modal over the arena');
   assert.match(js, /function setDrawer/);

@@ -6,11 +6,12 @@ module.exports = String.raw`<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090d16">
+  <meta name="color-scheme" content="dark">
   <title>MC-RL-bot - PvP RL Dashboard</title>
   <link rel="stylesheet" href="/style.css">
   <style>
     /* critical dark theme: first paint is never white, even before style.css loads */
-    html, body { margin: 0; background: #090d16; color: #cbd5e1; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { margin: 0; background: #090d16; color: #cbd5e1; color-scheme: dark; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     [hidden] { display: none !important; }
   </style>
   <!-- three@0.187.0 is bundled in bot/ui/vendor/: the wireframe view works 100% offline, no CDN. -->
@@ -21,12 +22,12 @@ module.exports = String.raw`<!doctype html>
 <body>
 <div id="app">
 
-  <!-- row 1: top bar (56px) -->
+  <!-- row 1: top bar. The mode switch (#mode-go) is the ONE place where a mode is picked: Training, 1v1 Match, Fight Bot, Screen Control. -->
   <header id="topbar">
     <div class="brand">MC-RL<span>-bot</span></div>
     <div class="modeswitch" role="group" aria-label="Dashboard mode">
-      <button type="button" data-ui="simple" title="Clean view: KPIs, start / pause, save, speed, arenas, kit, deploy">Simple</button>
-      <button type="button" data-ui="advanced" title="Adds the control hub, hardware telemetry, charts and the brains folder manager">Advanced</button>
+      <button type="button" data-ui="simple" title="Clean view: KPIs, start / pause, save, speed, arenas, brain, behavior and kit">Simple</button>
+      <button type="button" data-ui="advanced" title="Adds live tuning (Best Optimization), hardware telemetry, charts and sharing to the Control Hub">Advanced</button>
     </div>
     <div class="pills">
       <div class="pill"><label>Mode</label><b id="mode">--</b></div>
@@ -35,23 +36,14 @@ module.exports = String.raw`<!doctype html>
       <div id="conn" class="conn connecting" role="status" aria-live="polite" title="Connection to the backend"><i></i><span id="conn-text">Connecting...</span></div>
     </div>
     <div class="actions">
-      <div class="modeswitch go" id="mode-go" role="group" aria-label="Switch mode">
-        <button type="button" id="go-train" data-go="train" data-control title="Start (or resume) the learning cycle">Training</button>
-        <button type="button" id="go-match" data-go="match" data-control title="Red Team Brain vs Blue Team Brain: deterministic, inference only, nothing is learned or saved">1v1 Match</button>
+      <div class="modeswitch go" id="mode-go" role="group" aria-label="Pick a mode">
+        <button type="button" id="go-train" data-go="train" data-control title="Start (or resume) the learning cycle: the local PaperMC server starts on demand">Training</button>
+        <button type="button" id="go-match" data-go="match" data-control title="Opens the 1v1 Match setup: Red Team Brain vs Blue Team Brain, deterministic, inference only - nothing is learned or saved">1v1 Match</button>
         <button type="button" id="go-fight" data-go="fight" data-control title="Send the bot to a Minecraft server or your Open-to-LAN world (1v1 - 10v10)">Fight Bot</button>
         <button type="button" id="go-screen" data-go="screen" data-thispc title="Let the brain play through your own Minecraft window (F8 / F9 start / stop)">Screen Control</button>
       </div>
       <button id="btn-stop" data-control hidden>Stop</button>
-      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Deploy to Server, Brains &amp; Skills, tuning, telemetry: one collapsible panel on the right">Control Hub</button>
-    </div>
-    <!-- idle mode picker: START.bat / start.sh open the dashboard here with nothing running. A full-width row of the top bar
-         (never an overlay over the arena); hidden as soon as a mode runs or Screen Control is open, back after Stop. -->
-    <div id="mode-pick" role="group" aria-label="Choose a mode" hidden>
-      <span class="pick-label">Choose a mode</span>
-      <button type="button" data-pick="train" data-control title="Starts the local PaperMC server on demand, then the RL training arenas (resumes your curriculum stage)">Training<small>PaperMC + RL arenas</small></button>
-      <button type="button" data-pick="screen" data-thispc title="Opens the Screen Control panel: the brain plays through your own Minecraft window, F8 / F9 start and stop (no PaperMC)">Screen Control<small>your Minecraft window, F8 / F9</small></button>
-      <button type="button" data-pick="match" data-control title="Red Team Brain vs Blue Team Brain: deterministic, inference only, nothing is learned or saved">1v1 Match (No Training)<small>Localhost Only or Connect to Server</small></button>
-      <button type="button" data-pick="fight" data-control title="Fight your trained brain 1v1 on localhost or send it to an external server">Fight Bot (1v1 Me)<small>localhost or an external server</small></button>
+      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Brains &amp; Skills, tuning, telemetry, charts and sharing: one collapsible panel on the right">Control Hub</button>
     </div>
   </header>
 
@@ -70,9 +62,8 @@ module.exports = String.raw`<!doctype html>
         <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20">20x+</button>
       </div>
       <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="20"><output id="arena-out">--</output></label>
-      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first)">Brain <select id="brain-select" aria-label="Active brain"></select></label>
-      <label class="slider" title="One-click reward style: sets the combat rewards (all of them stay editable in Advanced mode)">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="">Current</option></select></label>
-      <button id="btn-manage" title="Create, rename, duplicate or delete brains and switch skills on / off">Brains &amp; Skills</button>
+      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains &amp; Skills.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
+      <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
       <label class="slider">Kit
         <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option></select>
       </label>
@@ -80,7 +71,8 @@ module.exports = String.raw`<!doctype html>
     </div>
     <div class="coreline" data-control>
       <div id="core-skills" class="coreskills" aria-label="Core combat skills"></div>
-      <div id="save-chip" class="savechip" role="status" title="Last save of the active brain (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/)"><i></i><span>No save yet</span></div>
+      <!-- brain status shortcut: the active brain's last save; a click opens Control Hub > Brains & Skills -->
+      <button type="button" id="save-chip" class="savechip" aria-live="polite" title="Last save of the active brain (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/). Click: Brains &amp; Skills"><i></i><span>No save yet</span></button>
     </div>
   </section>
 
@@ -105,8 +97,8 @@ module.exports = String.raw`<!doctype html>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
 
-    <!-- Screen Control panel: the mode picker / --mode screen open straight into it; it takes the place of the 3D view (never on top of it) -->
-    <section id="screen-panel" aria-label="Screen Control" hidden>
+    <!-- Screen Control panel: the top-bar switch / --mode screen open it; it takes the place of the 3D view (never on top of it) -->
+    <section id="screen-panel" class="stage-panel" aria-label="Screen Control" hidden>
       <div class="screen-head">
         <h2>Screen Control</h2>
         <div class="screen-live">
@@ -145,6 +137,69 @@ module.exports = String.raw`<!doctype html>
       <div id="screen-status" class="status" role="status"></div>
     </section>
 
+    <!-- 1v1 Match setup: the top-bar 1v1 Match button (or --mode match) opens it straight away. Like Screen Control it takes the
+         place of the 3D view while open (never on top of it); the match itself plays in the arena view with the score in the HUD. -->
+    <section id="match-panel" class="stage-panel" aria-labelledby="match-title" hidden>
+      <div class="screen-head">
+        <h2 id="match-title">1v1 Match <span class="tag">No Training</span></h2>
+        <p class="panel-sub">Red Team Brain vs Blue Team Brain: deterministic, inference only. No weights, Elo or files change and no learning stage runs.</p>
+        <button type="button" class="ghost" id="match-close" title="Back to the 3D arena view">Arena view</button>
+      </div>
+      <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to start a match.</p>
+      <form id="match-form" class="match-form" autocomplete="off" data-control>
+        <div class="versus">
+          <label class="side red">
+            <span class="side-tag">Red Team</span>
+            <span class="side-name">Red Team Brain</span>
+            <select name="red_brain" id="match-red" aria-label="Red Team Brain">
+              <optgroup label="Brains in models/"><option value="" selected>Active brain</option></optgroup>
+              <optgroup label="Built-in baselines"><option value="standing_dummy">standing_dummy (stands still)</option><option value="random">random (random buttons)</option></optgroup>
+            </select>
+            <small class="side-meta" id="match-red-meta">Plays its best move every tick</small>
+          </label>
+          <div class="vs" aria-hidden="true">VS</div>
+          <label class="side blue">
+            <span class="side-tag">Blue Team</span>
+            <span class="side-name">Blue Team Brain</span>
+            <select name="blue_brain" id="match-blue" aria-label="Blue Team Brain">
+              <optgroup label="Brains in models/"><option value="">Active brain</option></optgroup>
+              <optgroup label="Built-in baselines"><option value="standing_dummy" selected>standing_dummy (stands still)</option><option value="random">random (random buttons)</option></optgroup>
+            </select>
+            <small class="side-meta" id="match-blue-meta">Plays its best move every tick</small>
+          </label>
+        </div>
+        <div class="match-grid">
+          <fieldset id="match-target" class="choice targets">
+            <legend>Server</legend>
+            <label class="opt"><input type="radio" name="target" value="local" checked><span><b>Localhost Only (Test)</b><small>One arena on the local PaperMC server (127.0.0.1:25565, started if needed). Join localhost in Minecraft to watch.</small></span></label>
+            <label class="opt"><input type="radio" name="target" value="server"><span><b>Connect to Server</b><small>The Red and Blue bots join your server or LAN world directly; no local PaperMC is started.</small></span></label>
+          </fieldset>
+          <div class="match-side">
+            <div id="match-server" class="pair" hidden>
+              <label class="field">Server Host / IP <input name="host" spellcheck="false" placeholder="play.example.net or 192.168.1.20" aria-label="Server host or IP"></label>
+              <label class="field">Port <input name="port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
+            </div>
+            <fieldset class="choice chips">
+              <legend>Team Size</legend>
+              <label class="chip"><input type="radio" name="team_size" value="1" checked><span>1v1</span></label>
+              <label class="chip"><input type="radio" name="team_size" value="2"><span>2v2</span></label>
+            </fieldset>
+            <fieldset class="choice chips">
+              <legend>Kit</legend>
+              <label class="chip"><input type="radio" name="kit" value="sword"><span>Sword</span></label>
+              <label class="chip"><input type="radio" name="kit" value="axe"><span>Axe + Shield</span></label>
+              <label class="chip"><input type="radio" name="kit" value="utility" checked><span>Full Utility</span></label>
+            </fieldset>
+          </div>
+        </div>
+        <div class="match-actions">
+          <button type="submit" class="giant" id="match-start">Start Match</button>
+          <button type="button" class="ghost" id="match-stop">Stop Match</button>
+        </div>
+        <div id="match-status" class="status" role="status"></div>
+      </form>
+    </section>
+
     <div id="hud-left">
       <section id="teams">
         <div id="match-score" class="matchscore" hidden></div>
@@ -163,13 +218,11 @@ module.exports = String.raw`<!doctype html>
       </div>
     </div>
 
-    <!-- Advanced: Control Hub drawer (closed by default) -->
+    <!-- Control Hub drawer (closed by default): Brains & Skills, and in Advanced mode Tuning, Telemetry, Charts, Share & View -->
     <aside id="drawer" class="closed" aria-label="Control hub">
       <div class="tabs" role="tablist">
         <button type="button" id="drawer-close" class="ghost" aria-label="Collapse the control hub" title="Collapse">&times;</button>
-        <button role="tab" data-tab="deploy" class="on">Deploy</button>
-        <button role="tab" data-tab="match">1v1 Match</button>
-        <button role="tab" data-tab="brains">Brains &amp; Skills</button>
+        <button role="tab" data-tab="brains" class="on">Brains &amp; Skills</button>
         <button role="tab" data-tab="tuning" class="adv">Tuning</button>
         <button role="tab" data-tab="telemetry" class="adv">Telemetry</button>
         <button role="tab" data-tab="charts" class="adv">Charts</button>
@@ -177,76 +230,50 @@ module.exports = String.raw`<!doctype html>
       </div>
       <div class="drawer-body">
 
-        <section class="tab" data-pane="deploy" data-locked>
+        <section class="tab" data-pane="brains" data-locked>
           <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
-          <h3>Deploy to Server <small>Sends the active brain as 1 bot (1.21.11). 127.0.0.1:25565 is the local server.</small></h3>
-          <form id="deploy-form" class="stack" autocomplete="off">
-            <label class="field">Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false" aria-label="Server address"></label>
-            <label class="check"><input type="checkbox" name="microsoft"> Microsoft login</label>
-            <button type="submit" class="primary">Deploy bot</button>
-            <span id="deploy-status" class="status" role="status"></span>
+          <h3>AI Brains &amp; Skills</h3>
+          <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
+          <div class="tabs sub" role="tablist">
+            <button role="tab" data-btab="brains" class="on">Brains</button>
+            <button role="tab" data-btab="skills">Skills</button>
+            <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
+          </div>
+          <form id="brain-new" class="inline" autocomplete="off">
+            <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
+            <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
           </form>
-        </section>
-
-        <section class="tab" data-pane="match" data-locked hidden>
-          <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
-          <h3>1v1 Match (No Training) <small>Red Team Brain vs Blue Team Brain: deterministic, inference only. No weights, Elo or files are changed and no learning stage runs.</small></h3>
-          <form id="match-form" class="stack" autocomplete="off">
-            <fieldset id="match-target" class="targets">
-              <legend>Server</legend>
-              <label class="check"><input type="radio" name="target" value="local" checked> <b>Localhost Only (Test)</b> <small>One arena on the local PaperMC server (127.0.0.1:25565, started if needed). Join localhost in Minecraft to watch or test.</small></label>
-              <label class="check"><input type="radio" name="target" value="server"> <b>Connect to Server</b> <small>The Red and Blue bots join your server or LAN world directly; no local PaperMC is started.</small></label>
-            </fieldset>
-            <div id="match-server" class="pair" hidden>
-              <label class="field">Server Host / IP <input name="host" spellcheck="false" placeholder="play.example.net or 192.168.1.20" aria-label="Server host or IP"></label>
-              <label class="field">Port <input name="port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
-            </div>
-            <label class="field">Team Size <select name="team_size" aria-label="Team size"><option value="1">1v1</option><option value="2">2v2</option></select></label>
-            <label class="field team-red">Red Team Brain <select name="red_brain" id="match-red" aria-label="Red Team Brain"></select></label>
-            <label class="field team-blue">Blue Team Brain <select name="blue_brain" id="match-blue" aria-label="Blue Team Brain"></select></label>
-            <label class="field">Kit <select name="kit" aria-label="Match kit"><option value="sword">Sword</option><option value="axe">Axe + Shield</option><option value="utility">Full Utility</option></select></label>
-            <button type="submit" class="primary" id="match-start">Start Match</button>
-            <button type="button" id="match-stop">Stop Match</button>
-            <span id="match-status" class="status" role="status"></span>
-          </form>
-        </section>
-        <section class="tab" data-pane="brains" data-locked hidden>
-          <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
-<h3>AI Brains &amp; Skills</h3>
-    <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
-    <div class="tabs sub" role="tablist">
-      <button role="tab" data-btab="brains" class="on">Brains</button>
-      <button role="tab" data-btab="skills">Skills</button>
-      <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
-    </div>
-    <form id="brain-new" class="inline" autocomplete="off">
-      <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
-      <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
-    </form>
-    <ul id="brain-list" class="rows"></ul>
-    <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
-    <ul id="skill-list" class="rows" hidden></ul>
-    <ul id="trash-list" class="rows" hidden></ul>
-    <div id="vault-box" class="vault">
-      <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
-      <span id="vault-info" class="meta">External backup: checking...</span>
-    </div>
-    <div id="brains-status" class="status"></div>
-  
+          <ul id="brain-list" class="rows"></ul>
+          <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
+          <ul id="skill-list" class="rows" hidden></ul>
+          <ul id="trash-list" class="rows" hidden></ul>
+          <div id="vault-box" class="vault">
+            <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
+            <span id="vault-info" class="meta">External backup: checking...</span>
+          </div>
+          <div id="brains-status" class="status"></div>
         </section>
 
         <section class="tab adv" data-pane="tuning" data-locked hidden>
           <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
-          <h3>Live Reward &amp; Combat Tuning <small>Save writes config/rewards.json and config/settings.json; used from the next rollout</small></h3>
-          <div class="buttons" id="presets"></div>
-          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it.</p>
-          <div class="buttons" id="aim-presets"></div>
+          <h3>Live Reward &amp; Combat Tuning <small>Saved to config/rewards.json and config/settings.json; used from the next rollout</small></h3>
+          <!-- "Best Optimization (Recommended)": the tuned 1.21.11 defaults, active out of the box; one click restores and saves them -->
+          <div id="best-opt" class="best-opt" data-state="active">
+            <div class="best-copy">
+              <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
+              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut and all 26 rewards balanced-aggressive.</p>
+              <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
+            </div>
+            <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
+          </div>
+          <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
+          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Hover a slider for what it does.</p>
+          <div class="tune-row"><span class="tune-label">Aim</span><div class="buttons" id="aim-presets"></div></div>
           <form id="combat" autocomplete="off"></form>
           <form id="rewards" autocomplete="off"></form>
           <div class="buttons sticky">
             <button type="button" id="tuning-save" class="primary" disabled title="Writes config/rewards.json + config/settings.json and applies them from the next rollout">Save &amp; Apply</button>
             <button type="button" id="tuning-revert" disabled>Revert</button>
-            <button type="button" id="rewards-reset" title="Restores config/rewards.json and the combat settings from config/*.default.json">Reset to Defaults</button>
           </div>
           <div id="rewards-status" class="status"></div>
           <h3>Team Size</h3>

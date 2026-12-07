@@ -6,7 +6,7 @@ const { Vec3 } = require('vec3');
 const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
-const { Mechanics, isCrit, isEarlySwing } = require('./mechanics');
+const { Mechanics, isCrit, isEarlySwing, MIN_SWING_CHARGE } = require('./mechanics');
 const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
@@ -23,7 +23,7 @@ const blankPending = () => ({
   weapon: null,
   targetBlocking: false,
   mech: { w_tap_combo: false, sprint_crit: false, hit_select: false },
-  early_swing: false, // swung before the 0.88 attack-cooldown mark (1.9+ discipline)
+  early_swing: false, // swung below combat.min_attack_cooldown (0.90: the vanilla crit / sprint-knockback threshold)
   jump_reset: false,
   strafe_switch: false,
   shield_disable: false,
@@ -598,7 +598,7 @@ class Agent extends EventEmitter {
     const dist = target && target.position && me ? me.position.distanceTo(target.position) : Infinity;
     if (this.paused || dist > (c.reach ?? 3) + MELEE_SWING_SLACK) return;
     if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
-    if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? 0.88)) this.pending.early_swing = true;
+    if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? MIN_SWING_CHARGE)) this.pending.early_swing = true;
     const blocked = target ? this.targetBlocking(target) : false;
     if (blocked && c.auto_axe && this.weapon !== 'axe' && this.has('axe')) {
       this._select('axe'); // shield stun: axe for this hit, sword again next tick

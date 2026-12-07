@@ -84,9 +84,9 @@ class ScreenController:
         self.binds = {a: v["input"] for a, v in self.keymap["actions"].items()}
         auto = sc.get("use_options_txt", True) and self.keymap.get("found")
         self.cpd = counts_per_degree(self.keymap["sensitivity"] if auto else float(sc.get("mc_sensitivity", aim.get("sensitivity", 0.5))))
-        self.accel = float(aim.get("acceleration", 0.55))
-        self.max_yaw = float(aim.get("max_yaw_snap_deg", 35))
-        self.max_pitch = float(aim.get("max_pitch_snap_deg", 25))
+        self.accel = float(aim.get("acceleration", 0.8))  # fallbacks = the Snappy (Best Optimization) aim
+        self.max_yaw = float(aim.get("max_yaw_snap_deg", 50))
+        self.max_pitch = float(aim.get("max_pitch_snap_deg", 35))
         self.window_word = str(sc.get("window_title", "Minecraft")).lower()
         self.countdown_s = float(sc.get("countdown_s", 0) if countdown_s is None else countdown_s)
         self.cooldown_s = settings["combat"]["sword_cooldown_ticks"] * 0.05

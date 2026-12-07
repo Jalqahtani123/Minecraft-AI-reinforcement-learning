@@ -361,7 +361,7 @@ test('live dashboard: Brains & Skills rows show the name and stats (never squeez
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(`http://127.0.0.1:${viewer.server.address().port}/`);
-      await page.click('#btn-manage');
+      await page.click('#save-chip'); // the brain status shortcut opens Control Hub > Brains & Skills
       await page.waitForFunction(() => /missing here: pro_brain_with_a_long_name/.test(document.getElementById('vault-info').textContent));
       await page.waitForTimeout(400); // drawer slide-in
       const rows = await page.evaluate(() => [...document.querySelectorAll('#brain-list li')].map((li) => {

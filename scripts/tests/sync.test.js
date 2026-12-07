@@ -88,10 +88,11 @@ test('skill modes: a brain\'s metadata.json becomes the session state in setting
   assert.deepStrictEqual(js.modes, { axe_pvp: 'off', shield_pvp: 'active', sword_pvp: 'frozen' });
 });
 
-test('reward presets: Balanced Pro is the shipped default, the others genuinely differ from it', () => {
+test('reward presets: Best Optimization is the shipped default, the others genuinely differ from it', () => {
   const { REWARD_PRESETS, DEFAULT_REWARDS: D } = require('../../bot/rewards');
-  assert.deepStrictEqual(REWARD_PRESETS.balanced_pro.values, D);
-  for (const id of Object.keys(REWARD_PRESETS).filter((k) => k !== 'balanced_pro')) {
+  assert.deepStrictEqual(REWARD_PRESETS.best.values, D);
+  assert.strictEqual(Object.keys(REWARD_PRESETS)[0], 'best', 'listed first');
+  for (const id of Object.keys(REWARD_PRESETS).filter((k) => k !== 'best')) {
     assert.notDeepStrictEqual(REWARD_PRESETS[id].values, D, `${id} must not be a copy of the defaults`);
     assert.strictEqual(Object.keys(REWARD_PRESETS[id].values).length, 26);
   }

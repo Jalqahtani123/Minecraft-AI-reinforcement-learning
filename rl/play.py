@@ -27,7 +27,7 @@ import torch
 
 from rl.bridge import BridgeError
 from rl.brains import build_inference_model, ensure_brains
-from rl.config import ROOT, load_settings
+from rl.config import DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.screen_vision import VisionError
@@ -135,7 +135,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         return {"mode": "idle"}
     n_stack = flat // obs_dim
     k = 1 if screen is not None else max(1, int(ack.get("bots") or request.get("bots") or 1))
-    delay_ticks = int(settings.get("reaction_delay_ticks", 0))
+    delay_ticks = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
     neutral = _neutral(env_cfg)
     start_skill = ack.get("skill", settings["play"]["skill"])
     skills = [SkillController(env_cfg["yaw_bins_deg"], env_cfg["pitch_bins_deg"], neutral, start_skill) for _ in range(k)]

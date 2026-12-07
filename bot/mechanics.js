@@ -115,9 +115,12 @@ function isCrit(state, critFallVy = -0.08) {
   return !state.onGround && state.vy < critFallVy && state.fallDist > 0;
 }
 
-/** 1.9+ cooldown discipline: a swing before the weapon is >= min_attack_cooldown (0.88) charged is spam. */
-function isEarlySwing(cooldownProgress, minCooldown = 0.88) {
+/** Default of combat.min_attack_cooldown: vanilla 1.9+ crits, sprint knockback and sweeps need an attack charge above 0.9. */
+const MIN_SWING_CHARGE = 0.9;
+
+/** 1.9+ cooldown discipline: a swing before the weapon is >= min_attack_cooldown (0.90) charged is spam. */
+function isEarlySwing(cooldownProgress, minCooldown = MIN_SWING_CHARGE) {
   return cooldownProgress < minCooldown;
 }
 
-module.exports = { Mechanics, isCrit, isEarlySwing };
+module.exports = { Mechanics, isCrit, isEarlySwing, MIN_SWING_CHARGE };

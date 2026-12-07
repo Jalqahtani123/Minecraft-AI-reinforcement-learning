@@ -3,7 +3,7 @@
 // Entry point:
 //   node bot/index.js [--arenas N] [--mode train|screen|match (launcher views) | idle|mannequin|scripted|selfplay|play]
 //   node bot/index.js [--team-size 1-10] ...                                (Team A vs Team B arenas)
-//   node bot/index.js --mode idle --standalone     (START.bat / start.sh: dashboard only, the mode picker; PaperMC on demand)
+//   node bot/index.js --mode idle --standalone     (START.bat / start.sh: dashboard only, idle, top-bar mode switch; PaperMC on demand)
 //   node bot/index.js --mode train --wait-server   (launcher --mode train: opens in Training; --mode screen / match = those views)
 //   node bot/index.js --mode play --external --host <host> --port <port> [--bots k] [--microsoft]
 
@@ -41,7 +41,7 @@ async function main() {
     if (flag('microsoft')) cfg.server.auth = 'microsoft';
   }
   const requested = arg('mode', 'idle');
-  const launch = LAUNCH_VIEWS.includes(requested) ? requested : 'idle'; // --mode train / screen / match (idle = START.bat's mode picker)
+  const launch = LAUNCH_VIEWS.includes(requested) ? requested : 'idle'; // --mode train / screen / match (idle = START.bat's idle dashboard)
   const mode = launch === 'idle' ? requested : 'idle';
   const variant = arg('variant', 'stand');
   if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${[...LAUNCH_VIEWS, ...MODES].join(', ')}`);

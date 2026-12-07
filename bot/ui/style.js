@@ -42,7 +42,8 @@ body.spectator [data-control], body:not(.thispc) [data-thispc] { display: none !
 
 /* row 2: arena strip */
 #arenas { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; overflow-x: auto; overflow-y: hidden;
-  background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: thin; position: relative; z-index: var(--z-hud); }
+  background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #2a3a55 transparent;
+  overscroll-behavior-x: contain; position: relative; z-index: var(--z-hud); }
 #arenas button { flex: none; padding: 3px 10px; font: 12px var(--mono); }
 #arenas .none { color: var(--dim); font-size: 12px; }
 
@@ -210,9 +211,6 @@ label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
 #quick-status { flex-basis: 100%; min-height: 0; margin: 0; }
 #quick-status:empty { display: none; }
 
-/* Deploy form inside the drawer (nothing floats over the 3D view) */
-.stack { display: grid; gap: 8px; }
-.stack label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; }
 .tabs.sub { padding: 6px 0 0; margin-bottom: 6px; }
 
 /* drawer tabs, telemetry, charts */
@@ -302,15 +300,7 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
 .modeswitch.go button { padding: 5px 11px; }
 .modeswitch.go button.on { background: var(--green, #22c55e); color: #03121a; font-weight: 700; }
 .modeswitch.go button:disabled { opacity: .45; }
-/* 1v1 Match (no training): server target, Red / Blue Team Brain, score in the HUD */
-.targets { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px 8px; margin: 0; min-width: 0; }
-.targets legend { color: var(--dim); font-size: 12px; padding: 0 4px; }
-.targets label.check { align-items: flex-start; flex-wrap: wrap; margin: 4px 0; }
-.targets label.check small { flex-basis: 100%; padding-left: 20px; }
-.pair { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
-.pair[hidden] { display: none; }
-label.team-red { color: #f87171; font-weight: 700; }
-label.team-blue { color: #60a5fa; font-weight: 700; }
+/* 1v1 Match (no training): score and both team brains in the HUD while it runs */
 .matchscore { position: absolute; top: -26px; left: 0; white-space: nowrap; font-weight: 700; font-size: 12px; letter-spacing: .04em; color: var(--text, #e5e7eb); }
 .matchscore[hidden] { display: none; }
 body.match-mode #teams { position: relative; margin-top: 26px; }
@@ -319,11 +309,14 @@ body.match-mode .team.b h4 { color: #60a5fa; }
 body.match-mode .slider:has(#brain-select) { display: none; }
 /* a match learns and saves nothing: hide the training-only controls (Save Brain, arena count, reward preset, skill train / freeze) */
 body.match-mode #btn-save, body.match-mode .slider:has(#arena-range), body.match-mode .slider:has(#preset-select), body.match-mode #core-skills { display: none; }
-/* Screen Control panel: takes the place of the 3D view (the arena canvas and its HUD are hidden, never covered) */
-body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left { display: none; }
-#screen-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-#screen-panel[hidden] { display: none; }
-#stage-area:has(#drawer:not(.closed)) #screen-panel { right: 392px; }
+/* Stage panels (Screen Control, the 1v1 Match setup): take the place of the 3D view (the arena canvas and its HUD are hidden,
+   never covered) */
+body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left,
+body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.match-view #hud-left { display: none; }
+.stage-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px;
+  background: radial-gradient(1200px 500px at 50% -10%, rgba(56, 214, 240, .06), transparent 60%), var(--bg); }
+.stage-panel[hidden] { display: none; }
+#stage-area:has(#drawer:not(.closed)) .stage-panel { right: 392px; }
 .screen-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .screen-head h2 { margin: 0; font-size: 18px; color: #fff; }
 .screen-live { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
@@ -336,7 +329,7 @@ body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, bo
 #screen-debug[hidden] { display: none; }
 .screen-preview:has(#screen-debug[hidden]) { aspect-ratio: 16 / 9; border: 1px dashed var(--line2, #333); border-radius: 8px; place-items: center; padding: 16px; text-align: center; }
 #screen-status { min-height: 1.2em; }
-@media (max-width: 900px) { .screen-body { grid-template-columns: minmax(0, 1fr); } #stage-area:has(#drawer:not(.closed)) #screen-panel { right: 0; } }
+@media (max-width: 900px) { .screen-body { grid-template-columns: minmax(0, 1fr); } #stage-area:has(#drawer:not(.closed)) .stage-panel { right: 0; } }
 
 /* connection badge */
 .conn { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--panel2); font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -481,7 +474,7 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   .quick button { padding: 4px 10px; font-size: 12px; }
   #hero label.slider, #hero .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
   label.slider input[type="range"] { width: 90px; }
-  .quick select, .coreskill select { field-sizing: content; min-width: 6em; max-width: 30ch; padding: 3px 6px; font-size: 12px; }
+  .quick select, .coreskill select { field-sizing: content; min-width: 6em; max-width: 38ch; padding: 3px 6px; font-size: 12px; }
   .coreskill { padding: 2px 4px 2px 10px; }
   .savechip { padding: 3px 10px; font-size: 11px; }
 
@@ -495,19 +488,6 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   .kpi small { font-size: 10px; }
 }
 
-/* Idle mode picker (START.bat / start.sh open the dashboard with nothing running): a full-width row of the top bar, not an overlay */
-#mode-pick { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 1px 0 3px; }
-#mode-pick .pick-label { flex: none; color: var(--dim); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-right: 2px; }
-#mode-pick button { flex: none; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 3px 12px;
-  border: 1px solid var(--line2); border-radius: 10px; background: #060a12; color: #fff; font-weight: 700; font-size: 13px; line-height: 1.2; white-space: nowrap; }
-#mode-pick button small { font-weight: 400; font-size: 11px; color: var(--dim); }
-#mode-pick button:hover:not(:disabled), #mode-pick button:focus-visible { border-color: var(--cyan); }
-#mode-pick button:disabled { opacity: .45; }
-/* the drawer (Brains & Skills, the 1v1 Match setup, ...) gets the full height while it is open; the picker is back when it closes */
-body:has(#drawer:not(.closed)) #mode-pick { display: none; }
-/* small windows / 125-150 % scaling: one slim line (the sub-labels stay in each button's tooltip) */
-@media (max-width: 1180px) { #mode-pick { padding: 0 0 2px; gap: 4px 6px; } #mode-pick button { padding: 3px 10px; font-size: 12px; } #mode-pick button small { display: none; } }
-
 /* Screen Control: Minecraft's Raw Input is on (options.txt rawMouseInput:true) */
 .screen-warn { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--amber, #f59e0b); border-radius: 8px; background: rgba(245, 158, 11, .12);
   color: #fde68a; font-size: 13px; line-height: 1.4; }
@@ -516,4 +496,100 @@ body:has(#drawer:not(.closed)) #mode-pick { display: none; }
 /* Brains & Skills: external backup vault row */
 .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .vault .meta { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; opacity: 0.85; }
+
+/* Dark, slim scrollbars everywhere (arena strip, drawer, panels, dialogs): no bright white system scrollbar on Windows */
+:root { color-scheme: dark; }
+* { scrollbar-width: thin; scrollbar-color: #2a3a55 transparent; }
+::-webkit-scrollbar { width: 8px; height: 6px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: #22304a; border-radius: 999px; border: 1px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #33496d; background-clip: padding-box; }
+#arenas::-webkit-scrollbar { height: 4px; }
+#arenas::-webkit-scrollbar-thumb { background: #1f2c44; }
+#arenas:hover::-webkit-scrollbar-thumb { background: #2f4262; }
+#arenas .none { color: var(--dim); font-size: 12px; white-space: nowrap; }
+
+/* idle: the top-bar mode switch is where a mode is picked; a soft glow points at it until something runs */
+body.idle #mode-go { box-shadow: 0 0 0 1px rgba(56, 214, 240, .35), 0 0 18px rgba(56, 214, 240, .16); }
+body.idle #mode-go button:not(:disabled) { color: var(--text); }
+
+/* brain status shortcut (the save chip): a click opens Control Hub > Brains & Skills */
+button.savechip { cursor: pointer; font-weight: 500; line-height: 1.3; text-align: left; }
+button.savechip:hover:not(:disabled) { border-color: var(--cyan); background: var(--panel2); }
+button.savechip::after { content: "\203A"; flex: none; margin-left: 2px; color: var(--dim); font-size: 15px; line-height: 1; transition: color var(--ease), transform var(--ease); }
+button.savechip:hover::after { color: var(--cyan); transform: translateX(2px); }
+
+/* 1v1 Match setup view: Red vs Blue cards, server target, team size and kit chips, one big Start */
+.screen-head .tag { display: inline-block; vertical-align: middle; margin-left: 8px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2);
+  color: var(--dim); font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.panel-sub { flex: 1 1 320px; min-width: 0; margin: 0; color: var(--dim); font-size: 12.5px; }
+body.spectator #match-panel > .view-only { display: block; }
+.match-form { display: grid; gap: 14px; max-width: 1080px; width: 100%; margin: 0 auto; }
+.versus { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 12px; }
+.versus .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 16px 12px; border-radius: 14px; border: 1px solid var(--line2);
+  background: linear-gradient(180deg, var(--panel2), var(--panel)); box-shadow: var(--shadow); }
+.versus .side.red { border-top: 3px solid var(--red); background: linear-gradient(180deg, rgba(255, 84, 104, .10), var(--panel) 70%); }
+.versus .side.blue { border-top: 3px solid var(--blue); background: linear-gradient(180deg, rgba(56, 189, 248, .10), var(--panel) 70%); }
+.side-tag { font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.side.red .side-tag { color: #ff8796; }
+.side.blue .side-tag { color: #7dd3fc; }
+.side-name { color: #fff; font-size: 15px; font-weight: 700; }
+.versus select { width: 100%; font-size: 14px; padding: 9px 10px; }
+.side-meta { color: var(--dim); font-size: 11.5px; min-height: 1.3em; overflow-wrap: anywhere; }
+.vs { align-self: center; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line2);
+  background: #060a12; color: #fff; font-weight: 900; letter-spacing: .08em; box-shadow: 0 0 22px rgba(56, 214, 240, .12); }
+.match-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.match-side { display: grid; gap: 12px; min-width: 0; }
+.choice { margin: 0; min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.choice legend { padding: 0 6px; color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.choice .opt { display: flex; gap: 10px; align-items: flex-start; margin: 6px 0 0; padding: 9px 11px; border: 1px solid var(--line2); border-radius: 10px;
+  background: #070b14; cursor: pointer; transition: border-color var(--ease), background var(--ease); }
+.choice .opt:hover { border-color: #3a4c6a; }
+.choice .opt:has(input:checked) { border-color: var(--cyan); background: rgba(56, 214, 240, .07); box-shadow: 0 0 0 1px var(--cyan) inset; }
+.choice .opt input { margin: 3px 0 0; accent-color: var(--cyan); flex: none; }
+.choice .opt b { display: block; color: #fff; font-size: 13px; }
+.choice .opt small { display: block; color: var(--dim); font-size: 11.5px; margin-top: 2px; }
+.choice.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { position: relative; cursor: pointer; }
+.chip input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.chip span { display: inline-block; padding: 7px 14px; border: 1px solid var(--line2); border-radius: 999px; background: #070b14; color: var(--text);
+  font-weight: 600; font-size: 12.5px; white-space: nowrap; transition: border-color var(--ease), background var(--ease), color var(--ease); }
+.chip:hover span { border-color: #3a4c6a; }
+.chip input:checked + span { border-color: var(--cyan); background: var(--cyan); color: #03121a; }
+.chip input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
+.pair[hidden] { display: none; }
+.pair label.field { margin: 0; }
+.pair input { width: 100%; }
+.match-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.match-actions .giant { flex: 1 1 260px; }
+.match-actions .ghost { flex: none; padding: 12px 18px; }
+#match-status { text-align: center; }
+@media (max-width: 900px) {
+  .match-grid { grid-template-columns: minmax(0, 1fr); }
+  .versus { grid-template-columns: minmax(0, 1fr); }
+  .vs { justify-self: center; width: 40px; height: 40px; font-size: 12px; }
+}
+
+/* Tuning: "Best Optimization (Recommended)" card at the top, active out of the box */
+.best-opt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 8px 0 12px; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, .45); background: linear-gradient(135deg, rgba(52, 211, 153, .12), rgba(56, 214, 240, .05) 60%, var(--panel2)); box-shadow: var(--shadow); }
+.best-opt[data-state="custom"] { border-color: rgba(251, 191, 36, .5); background: linear-gradient(135deg, rgba(251, 191, 36, .10), rgba(56, 214, 240, .04) 60%, var(--panel2)); }
+.best-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.best-title b { color: #fff; font-size: 15px; letter-spacing: .01em; }
+.best-title .rec { padding: 1px 8px; border-radius: 999px; background: var(--cyan); color: #03121a; font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.best-badge { margin-left: auto; padding: 1px 9px; border-radius: 999px; border: 1px solid rgba(52, 211, 153, .6); color: #b6f3d9; font-size: 11px; font-weight: 700; }
+.best-opt[data-state="custom"] .best-badge { border-color: rgba(251, 191, 36, .6); color: #fde68a; }
+.best-copy p { margin: 6px 0 4px; color: var(--text); font-size: 12.5px; }
+.best-state { display: block; color: var(--dim); font-size: 11.5px; }
+#btn-best { width: 100%; padding: 9px 12px; font-size: 13px; }
+#btn-best:disabled { opacity: 1; cursor: default; background: transparent; color: #b6f3d9; border-color: rgba(52, 211, 153, .5); box-shadow: none; }
+.tune-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0; }
+.tune-label { flex: 0 0 100%; color: var(--dim); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.tune-row .buttons { margin: 0; flex: 1 1 200px; }
+.tune-row .buttons button { padding: 5px 10px; font-size: 12px; }
+#rewards legend small, #combat legend small { color: var(--dim); font-weight: 400; margin-left: 6px; }
+#rewards legend small { padding: 0 6px; border-radius: 999px; border: 1px solid var(--line2); font-size: 10.5px; }
+.grp-about { margin: -2px 0 6px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
+.tune-row .buttons button.on { background: rgba(56, 214, 240, .12); }
 `;

@@ -53,17 +53,17 @@
   "episode": {
     "step_ms": 50,
     "max_steps": 2400,
-    "stalemate_s": 20,
+    "stalemate_s": 15,
     "settle_ms": 250
   },
   "combat": {
     "reach": 3.0,
     "hitbox_margin": 0.1,
-    "min_attack_cooldown": 0.88,
+    "min_attack_cooldown": 0.9,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
-    "axe_cooldown_ticks": 20,
+    "axe_cooldown_ticks": 22.22,
     "auto_axe": true,
     "shield_disable_ms": 5000,
     "wind_charge_cooldown_ms": 500,
@@ -77,10 +77,10 @@
     "safe_heal_dist": 6.0
   },
   "aim": {
-    "sensitivity": 0.5,
-    "acceleration": 0.55,
-    "max_yaw_snap_deg": 35,
-    "max_pitch_snap_deg": 25
+    "sensitivity": 0.65,
+    "acceleration": 0.8,
+    "max_yaw_snap_deg": 50,
+    "max_pitch_snap_deg": 35
   },
   "mechanics": {
     "tap_window_ms": 300,

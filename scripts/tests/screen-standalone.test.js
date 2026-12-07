@@ -27,7 +27,7 @@ test('Screen Control and the START.bat dashboard start run standalone (no PaperM
     assert.ok(!args.join(' ').includes('--standalone'));
     assert.ok(args.includes(`--mode ${request.mode === 'train' ? 'train' : 'idle'}`), 'the dashboard opens this view directly');
   }
-  // START.bat / start.sh (no flags): the dashboard in its idle mode-picker state, PaperMC only when a mode needs it
+  // START.bat / start.sh (no flags): the dashboard idle (top-bar mode switch), PaperMC only when a mode needs it
   for (const [view, want] of [[undefined, '--mode idle --standalone'], ['match', '--mode match --standalone']]) {
     const args = supervisorCommand({ mode: 'idle' }, view)[1];
     assert.ok(args.includes('--lazy-server') && !args.includes('--local-server'), args.join(' '));

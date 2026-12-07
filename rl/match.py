@@ -20,6 +20,7 @@ import numpy as np
 
 from rl.bridge import BridgeError
 from rl.brains import build_inference_model, ensure_brains
+from rl.config import DEFAULT_REACTION_DELAY_TICKS
 from rl.delay import FrameStacker, ObsDelay
 
 BASELINES = ("standing_dummy", "random")
@@ -165,7 +166,7 @@ def run_match(bridge, settings, device, request=None, terminal=None, store_facto
             raise
         return _fail(bridge, f"Could not start the match on {where}: {exc}. Back to the menu.")
     size = int(ack.get("team_size") or size)
-    delay_ticks = int(settings.get("reaction_delay_ticks", 0))
+    delay_ticks = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
     teams = {side: Team(policies[side], size, delay_ticks) for side in SIDES}
     score = {"red": 0, "blue": 0, "draws": 0}
     print(f"1v1 MATCH (no training, deterministic, inference only) on {where}: {size}v{size} | "

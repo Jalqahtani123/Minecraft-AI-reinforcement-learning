@@ -6,29 +6,44 @@
 
 const path = require('path');
 const { CONFIG_DIR, readSettings, updateSettings } = require('./config');
+const { loadDefaults } = require('./defaults');
 const { PRESETS, presetName } = require('./kit');
 
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
 
-// key (dot path in settings.json) -> {type, min, max, step, label, group, options}
+// key (dot path in settings.json) -> {type, min, max, step, label, group, options, about}. `about` is the slider tooltip: why the
+// shipped default (config/settings.default.json, the "Best Optimization (Recommended)" value) is the right one for 1.21.11 PvP.
 const SPEC = {
-  'combat.min_attack_cooldown': { type: 'number', min: 0.5, max: 1, step: 0.01, label: 'Min swing charge (anti spam-click)', group: 'Combat' },
-  reaction_delay_ticks: { type: 'int', min: 0, max: 3, step: 1, label: 'Reaction delay (ticks, 1 = 50 ms)', group: 'Combat' },
-  humanize_aim: { type: 'bool', label: 'Humanize aim (mouse acceleration + sensitivity GCD)', group: 'Combat' },
-  'episode.max_steps': { type: 'int', min: 200, max: 20000, step: 100, label: 'Max steps per round', group: 'Rounds' },
-  'episode.stalemate_s': { type: 'int', min: 5, max: 120, step: 1, label: 'Stalemate timeout (s without damage)', group: 'Rounds' },
-  'kit.preset': { type: 'enum', options: Object.keys(PRESETS), label: 'Kit preset', group: 'Rounds' },
-  'aim.sensitivity': { type: 'number', min: 0, max: 1, step: 0.01, label: 'Aim sensitivity', group: 'Aim' },
-  'aim.acceleration': { type: 'number', min: 0.05, max: 1, step: 0.01, label: 'Aim acceleration', group: 'Aim' },
-  'aim.max_yaw_snap_deg': { type: 'number', min: 5, max: 90, step: 1, label: 'Max yaw snap (deg/tick)', group: 'Aim' },
-  'aim.max_pitch_snap_deg': { type: 'number', min: 5, max: 60, step: 1, label: 'Max pitch snap (deg/tick)', group: 'Aim' },
+  'combat.min_attack_cooldown': { type: 'number', min: 0.5, max: 1, step: 0.01, label: 'Min swing charge (anti spam-click)', group: 'Combat',
+    about: 'Swings below this attack charge pay the spam-click penalty. 0.90: vanilla crits, sprint knockback and sweeps need more than 90 % charge, and a full-charge sword hit every 12 ticks out-damages faster partial swings.' },
+  reaction_delay_ticks: { type: 'int', min: 0, max: 3, step: 1, label: 'Reaction delay (ticks, 1 = 50 ms)', group: 'Combat',
+    about: 'Simulated ping: the brain sees every observation this many ticks late. 1 tick (50 ms) matches a good server connection and keeps reactions human.' },
+  humanize_aim: { type: 'bool', label: 'Humanize aim (mouse acceleration + sensitivity GCD)', group: 'Combat',
+    about: 'Mouse acceleration plus the vanilla sensitivity grid (f^3 x 1.2 degree steps): smooth rotations that rotation checks accept.' },
+  'episode.max_steps': { type: 'int', min: 200, max: 20000, step: 100, label: 'Max steps per round', group: 'Rounds',
+    about: '2400 steps = 120 s: long enough for a Full Utility fight (3 Healing II potions, 6 golden apples each) to end in a kill.' },
+  'episode.stalemate_s': { type: 'int', min: 5, max: 120, step: 1, label: 'Stalemate timeout (s without damage)', group: 'Rounds',
+    about: 'A round where nobody deals damage for this long ends. 15 s leaves time to pearl away, heal and re-engage, but stalling never pays.' },
+  'kit.preset': { type: 'enum', options: Object.keys(PRESETS), label: 'Kit preset', group: 'Rounds',
+    about: 'What both teams get every round. Full Utility trains every skill (sword, axe, shield, bow, pearls, wind charges, cobwebs, potions, golden apples).' },
+  'aim.sensitivity': { type: 'number', min: 0, max: 1, step: 0.01, label: 'Aim sensitivity', group: 'Aim',
+    about: 'Sets the rotation grid (GCD). 0.65 = steps of about 0.25 degrees: fine enough to track a strafing target at 3 blocks.' },
+  'aim.acceleration': { type: 'number', min: 0.05, max: 1, step: 0.01, label: 'Aim acceleration', group: 'Aim',
+    about: 'How fast the turn speed eases toward what the brain asks for (1 = instant). 0.8 = snappy but never a 1-tick teleport.' },
+  'aim.max_yaw_snap_deg': { type: 'number', min: 5, max: 90, step: 1, label: 'Max yaw snap (deg/tick)', group: 'Aim',
+    about: 'Largest sideways turn in one tick. 50 never cuts the largest 30 degree step the brain can ask for, so fast flicks stay possible.' },
+  'aim.max_pitch_snap_deg': { type: 'number', min: 5, max: 60, step: 1, label: 'Max pitch snap (deg/tick)', group: 'Aim',
+    about: 'Largest up / down turn in one tick (the brain asks for at most 12 degrees).' },
 };
 
 const AIM_PRESETS = {
   smooth: { label: 'Smooth', about: 'Gentle, slow-turning mouse.', values: { 'aim.sensitivity': 0.35, 'aim.acceleration': 0.35, 'aim.max_yaw_snap_deg': 25, 'aim.max_pitch_snap_deg': 18 } },
-  human: { label: 'Human', about: 'The default human-like mouse.', values: { 'aim.sensitivity': 0.5, 'aim.acceleration': 0.55, 'aim.max_yaw_snap_deg': 35, 'aim.max_pitch_snap_deg': 25 } },
-  snappy: { label: 'Snappy', about: 'Fast flicks for aggressive tracking.', values: { 'aim.sensitivity': 0.65, 'aim.acceleration': 0.8, 'aim.max_yaw_snap_deg': 50, 'aim.max_pitch_snap_deg': 35 } },
+  human: { label: 'Human', about: 'The mouse of an average player.', values: { 'aim.sensitivity': 0.5, 'aim.acceleration': 0.55, 'aim.max_yaw_snap_deg': 35, 'aim.max_pitch_snap_deg': 25 } },
+  snappy: { label: 'Snappy (Recommended)', about: 'Fast, GCD-aligned flicks that keep the crosshair on a strafing target: the Best Optimization default.', values: { 'aim.sensitivity': 0.65, 'aim.acceleration': 0.8, 'aim.max_yaw_snap_deg': 50, 'aim.max_pitch_snap_deg': 35 } },
 };
+
+// "Best Optimization (Recommended)": every tunable above at its shipped default, except the kit (what you train with is your choice).
+const BEST_KEYS = Object.keys(SPEC).filter((k) => k !== 'kit.preset');
 
 const getPath = (obj, key) => key.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
 function setPath(obj, key, value) {
@@ -42,6 +57,12 @@ function setPath(obj, key, value) {
 function readCombat(file = SETTINGS_FILE) {
   const s = readSettings(file);
   return Object.fromEntries(Object.keys(SPEC).map((k) => [k, getPath(s, k) === undefined ? null : getPath(s, k)]));
+}
+
+/** The Best Optimization combat / aim / round values: config/settings.default.json in `dir` (the built-in copy when it is missing). */
+function bestCombat(dir = CONFIG_DIR) {
+  const d = loadDefaults('settings', dir);
+  return Object.fromEntries(BEST_KEYS.map((k) => [k, getPath(d, k)]));
 }
 
 /** Validate a partial update. Throws a readable error; returns the cleaned {key: value}. */
@@ -92,4 +113,4 @@ function applyLive(cfg, values, manager) {
   if (values['kit.preset'] && manager.kit !== values['kit.preset']) manager.setKit(values['kit.preset']);
 }
 
-module.exports = { SETTINGS_FILE, SPEC, AIM_PRESETS, readCombat, validateCombat, writeCombatAtomic, applyLive };
+module.exports = { SETTINGS_FILE, SPEC, AIM_PRESETS, BEST_KEYS, bestCombat, readCombat, validateCombat, writeCombatAtomic, applyLive };

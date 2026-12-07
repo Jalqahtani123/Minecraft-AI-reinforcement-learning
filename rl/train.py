@@ -23,7 +23,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
-from rl.config import CONFIG_DIR, ROOT, load_settings
+from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
 from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, team_size_for, warmup_done
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
@@ -216,7 +216,7 @@ class Session:
             return
         self.settings.clear()
         self.settings.update(fresh)
-        self.venv.set_reaction_delay(int(fresh.get("reaction_delay_ticks", 0)))
+        self.venv.set_reaction_delay(int(fresh.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS)))
         print("\n[settings] config/settings.json reloaded - new combat settings apply from this rollout")
 
     def apply_pending_device(self) -> None:
@@ -566,7 +566,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     print(
         f"{n} arena(s) x {team}v{team} -> one [{n_bots}, {venv.obs_dim * settings['env']['frame_stack']}] tensor per "
         f"{settings['episode']['step_ms']} ms tick on {device_label(device)}; rollout {t['n_steps'] * n_bots} steps, "
-        f"batch_size {batch}; reaction delay {settings.get('reaction_delay_ticks', 0)} tick(s)"
+        f"batch_size {batch}; reaction delay {settings.get('reaction_delay_ticks', DEFAULT_REACTION_DELAY_TICKS)} tick(s)"
     )
     print(dashboard_banner(settings))
     print(HELP)

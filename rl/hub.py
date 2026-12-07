@@ -5,7 +5,7 @@
     Fight Bot                -> 1-10 PvpBot bots join the chosen server (rl.play.run_inference)
     Screen Control           -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
-Starts idle (START.bat / start.sh: the dashboard's mode picker) or with the launcher's --mode request (train, Screen Control standby); the dashboard's top-bar switch changes mode. Terminal commands (save, pause, duel, ...)
+Starts idle (START.bat / start.sh: the idle dashboard) or with the launcher's --mode request (train, Screen Control standby); the dashboard's top-bar switch changes mode. Terminal commands (save, pause, duel, ...)
 work as in the terminal; Ctrl+C saves the active models/<brain>/ folder if training and exits cleanly.
 
     python -m rl.hub [--request '{"mode": "train"}']   # scripts/launcher.js passes the --mode request here

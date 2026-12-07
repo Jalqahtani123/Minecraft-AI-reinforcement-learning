@@ -1,6 +1,6 @@
 'use strict';
 // START.bat / start.sh have NO terminal menu and ask NOTHING: they open the dashboard (http://localhost:3001) in its idle
-// mode-picker state, where Training / Screen Control / 1v1 Match / Fight Bot are chosen. Brains are picked, created and switched
+// idle state, where Training / 1v1 Match / Fight Bot / Screen Control are chosen in the top bar. Brains are picked, created and switched
 // on the dashboard too: the launcher uses the saved active brain, else default_brain / the first brain, and starts a new
 // default_brain only when models/ is empty. Only an explicit `--choice 1` typed in a terminal asks the arena count (Enter = 20).
 // No child process is ever spawned with an args array AND `shell: true` (DEP0190).

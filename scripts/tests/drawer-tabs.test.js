@@ -1,5 +1,6 @@
 'use strict';
-// Drawer tabs: every tab reveals its own controls (never an empty panel) and hides the other three.
+// Drawer tabs: every tab reveals its own controls (never an empty panel) and hides the others. There is no Deploy tab:
+// Fight Bot in the top bar sends the bot to a server, and 1v1 Match has its own panel.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -10,7 +11,6 @@ const html = require('../../bot/ui/page'); // the page is served from memory by 
 const css = require('../../bot/ui/style');
 
 const EXPECTED = {
-  deploy: ['deploy-form', 'deploy-status'],
   brains: ['brain-new', 'brain-list', 'skill-list', 'trash-list'],
   tuning: ['tuning-save', 'presets', 'combat', 'rewards', 'team-select'],
   telemetry: ['telemetry', 'workers', 'hw-select'],
@@ -22,7 +22,9 @@ function pane(name) {
   return m[0];
 }
 
-test('the four drawer tabs each have a button and a pane with their controls', () => {
+test('the drawer tabs each have a button and a pane with their controls; Deploy and a match tab are gone', () => {
+  assert.deepStrictEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ['brains', 'tuning', 'telemetry', 'charts', 'more']);
+  assert.doesNotMatch(html, /data-pane="(deploy|match)"|id="deploy-form"|DEPLOY TO SERVER/i);
   for (const [name, ids] of Object.entries(EXPECTED)) {
     assert.match(html, new RegExp(`data-tab="${name}"`), `${name} tab button`);
     const body = pane(name);
@@ -31,7 +33,7 @@ test('the four drawer tabs each have a button and a pane with their controls', (
 });
 
 test('no drawer pane is hidden for hosts by data-control (spectators get a view-only note instead of a blank panel)', () => {
-  for (const name of ['deploy', 'brains', 'tuning']) {
+  for (const name of ['brains', 'tuning']) {
     const head = pane(name).split('>')[0];
     assert.ok(!/data-control/.test(head), `${name} pane must not use data-control`);
     assert.match(head, /data-locked/);

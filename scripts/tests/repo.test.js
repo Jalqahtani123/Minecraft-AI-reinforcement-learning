@@ -47,7 +47,7 @@ test('rewards: one source of defaults (rewards.default.json), anti-pacifist valu
   if (py.status === 0) assert.deepStrictEqual(JSON.parse(py.stdout), shipped, 'Python trainer uses the same defaults');
   for (const key of Object.values(EVENT_REWARD)) assert.ok(key in shipped, `event reward ${key} exists`);
   for (const [id, p] of Object.entries(REWARD_PRESETS)) for (const [k, v] of Object.entries(p.values)) assert.ok(v >= REWARD_META[k].min && v <= REWARD_META[k].max, `preset ${id}.${k} within slider range`);
-  assert.deepStrictEqual(REWARD_PRESETS.balanced_pro.values, shipped, 'Balanced Pro == the defaults');
+  assert.deepStrictEqual(REWARD_PRESETS.best.values, shipped, 'Best Optimization (Recommended) == the defaults');
   assert.throws(() => mergeRewards({}, { missed_swing: 3 }), /between/, 'a positive missed_swing (rewarding air swings) is refused');
   assert.throws(() => mergeRewards({}, { nope: 1 }), /unknown reward/);
 });
@@ -83,7 +83,7 @@ test('launcher plans: training with up to 60 arenas, Screen Control with zero ho
   assert.ok(!('host' in screen.request) && !('port' in screen.request), 'Screen Control has no host / port');
   assert.match(screen.text, /F8/);
   assert.match(screen.text, /options\.txt/);
-    for (const gone of ['--server', '--microsoft', '--screen']) assert.throws(() => parseArgs([gone, 'x']), /unknown flag/, `${gone} is gone: servers live in the dashboard's Deploy tab`);
+    for (const gone of ['--server', '--microsoft', '--screen']) assert.throws(() => parseArgs([gone, 'x']), /unknown flag/, `${gone} is gone: servers are picked in the dashboard (Fight Bot / 1v1 Match)`);
   assert.strictEqual(parseArenas(undefined), undefined);
   assert.throws(() => parseArgs(['--nope']), /unknown flag/);
 });

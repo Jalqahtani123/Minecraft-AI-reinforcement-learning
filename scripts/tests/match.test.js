@@ -214,20 +214,24 @@ test('Manager: Connect to Server joins host:port with Red and Blue bots and no l
   }
 });
 
-test('dashboard: 1v1 Match tab with the two-option server target, host / port, Red and Blue Team Brain selectors and the HUD', () => {
+test('dashboard: the top-bar 1v1 Match opens its own panel with the two-option server target, host / port, Red and Blue Team Brain selectors and the HUD', () => {
   assert.match(PAGE, /id="go-match" data-go="match"[^>]*>1v1 Match</);
-  assert.match(PAGE, /data-tab="match">1v1 Match</);
-  assert.match(PAGE, /data-pane="match"/);
-  assert.match(PAGE, /1v1 Match \(No Training\)/);
-  assert.match(PAGE, /name="target" value="local" checked> <b>Localhost Only \(Test\)<\/b>/);
-  assert.match(PAGE, /name="target" value="server"> <b>Connect to Server<\/b>/);
-  assert.match(PAGE, /id="match-server" class="pair" hidden>[\s\S]*Server Host \/ IP <input name="host"[\s\S]*Port <input name="port" type="number" min="1" max="65535" value="25565"/);
-  assert.match(PAGE, /Red Team Brain <select name="red_brain" id="match-red"/);
-  assert.match(PAGE, /Blue Team Brain <select name="blue_brain" id="match-blue"/);
-  for (const id of ['match-score', 'team-a-title', 'team-b-title', 'match-start', 'match-stop', 'match-status']) assert.match(PAGE, new RegExp(`id="${id}"`));
-  assert.ok(!/id="fight-dialog"[^]*id="match-red"[^]*<\/dialog>/.test(PAGE.split('data-pane="match"')[0]), 'the match brains are not the Fight Bot dialog');
+  assert.doesNotMatch(PAGE, /data-tab="match"|data-pane="match"/, 'no second 1v1 Match tab in the drawer');
+  const panel = PAGE.slice(PAGE.indexOf('<section id="match-panel"'), PAGE.indexOf('</section>', PAGE.indexOf('<section id="match-panel"')));
+  assert.match(panel, /class="stage-panel"[^>]*hidden/, 'a stage panel like Screen Control, closed until 1v1 Match is clicked');
+  assert.match(panel, /1v1 Match <span class="tag">No Training<\/span>/);
+  assert.match(panel, /name="target" value="local" checked><span><b>Localhost Only \(Test\)<\/b>/);
+  assert.match(panel, /name="target" value="server"><span><b>Connect to Server<\/b>/);
+  assert.match(panel, /id="match-server" class="pair" hidden>[\s\S]*Server Host \/ IP <input name="host"[\s\S]*Port <input name="port" type="number" min="1" max="65535" value="25565"/);
+  assert.match(panel, /Red Team Brain<\/span>\s*<select name="red_brain" id="match-red"/);
+  assert.match(panel, /Blue Team Brain<\/span>\s*<select name="blue_brain" id="match-blue"/);
+  for (const id of ['match-start', 'match-stop', 'match-status', 'match-close', 'match-red-meta', 'match-blue-meta']) assert.match(panel, new RegExp(`id="${id}"`));
+  for (const id of ['match-score', 'team-a-title', 'team-b-title']) assert.match(PAGE, new RegExp(`id="${id}"`));
+  assert.ok(!/id="fight-dialog"[^]*id="match-red"[^]*<\/dialog>/.test(PAGE.split('id="match-panel"')[0]), 'the match brains are not the Fight Bot dialog');
 
   assert.match(APP, /\$\('go-match'\)\.addEventListener\('click', openMatch\)/);
+  assert.match(APP, /function openMatch\(\) \{\n  setMatchView\(true\);/, 'straight to the panel, no drawer tab');
+  assert.match(STYLE, /body\.match-view/);
   assert.match(APP, /function fillMatchForm\(d\)/);
   assert.match(APP, /fillMatchForm\(d\);/, 'filled whenever the brain list loads');
   assert.match(APP, /'Built-in baselines'/);

@@ -13,7 +13,8 @@
 //   GET  /api/combat, /api/telemetry     POST /api/combat {key: value}, /api/tuning {rewards?, combat?}, /api/arenas {n}, /api/speed {preset}
 //   POST /api/models/create {name}, /api/models/rename {name, to}, /api/models/duplicate {name, to?}, /api/models/purge {id}
 //   GET  /api/skills                     POST /api/skills {id, mode: active|frozen|off} | {modes: {id: mode}}, /api/skills/reset {id}       (skills/<id>/skill.json)
-//   POST /api/tuning/reset               restores config/rewards.json + the combat settings from the *.default.json files
+//   POST /api/tuning/best                "Best Optimization (Recommended)": config/rewards.json + every tunable combat / aim / round value back to
+//                                        the tuned *.default.json values in one save (your kit is kept); /api/tuning/reset is an alias
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (the top-bar mode switch)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
@@ -34,7 +35,7 @@ const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
-const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
@@ -120,6 +121,25 @@ function parseMatch(body = {}, brains = []) {
     return name; // "" = the active brain
   };
   return { target, host, port, team_size: teamSize, red_brain: pick(body.red_brain, 'Red'), blue_brain: pick(body.blue_brain, 'Blue') };
+}
+
+/**
+ * Valid preselections for the 1v1 Match Red / Blue Team Brain selectors, so neither is ever blank or names a brain that is gone.
+ * `list` = Models.list(), `saved` = config/settings.json "match". "" means the active brain and is only valid once it has saved
+ * weights; a saved pick is kept while it is still valid, otherwise Red falls back to the active brain, the newest brain or the
+ * `random` baseline and Blue to `standing_dummy`.
+ */
+function matchPicks(list, saved = {}) {
+  const names = (list.models || []).map((m) => m.name);
+  const activeSaved = names.includes(list.active);
+  const valid = (v) => (v === '' ? activeSaved : BASELINES.includes(v) || names.includes(v));
+  const fallback = { red: activeSaved ? '' : names[0] || 'random', blue: 'standing_dummy' };
+  const out = {};
+  for (const side of ['red', 'blue']) {
+    const want = typeof (saved || {})[`${side}_brain`] === 'string' ? saved[`${side}_brain`].trim() : null;
+    out[side] = want !== null && valid(want) ? want : fallback[side];
+  }
+  return out;
 }
 
 /** Wizard card -> mode request for Python (pushed over the bridge). Throws on bad input. */
@@ -434,9 +454,16 @@ class Viewer {
     return (ip === '127.0.0.1' || ip === '::1') && !this.access.isRemote(req);
   }
 
-  /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel. */
+  /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel (`best` = the
+   *  Best Optimization values the panel compares against). */
   combatState() {
-    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS };
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)) };
+  }
+
+  /** "Best Optimization (Recommended)": the shipped, tuned config/rewards.default.json + combat / aim / round values of
+   *  config/settings.default.json (next to the files this dashboard writes; the built-in copies when they are missing). */
+  bestTuning() {
+    return { rewards: readRewards(path.join(path.dirname(this.rewardsFile), 'rewards.default.json')), combat: combat.bestCombat(path.dirname(this.settingsFile)) };
   }
 
   /** Validate + persist + apply combat settings (and tell the trainer to reload them at the next rollout). */
@@ -447,7 +474,7 @@ class Viewer {
     combat.applyLive(this.cfg, clean, this.manager);
     if (clean['kit.preset']) this.manager.push({ type: 'command', cmd: 'kit', arg: clean['kit.preset'], source: 'dashboard' });
     this.manager.push({ type: 'settings', source: 'dashboard' });
-    return { values, meta: combat.SPEC, presets: combat.AIM_PRESETS };
+    return { ...this.combatState(), values };
   }
 
   /** Compute Hardware Selector state: saved choice + what the Python side really uses. */
@@ -489,7 +516,7 @@ class Viewer {
       if (p === '/api/state') {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
-      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, presets: REWARD_PRESETS });
+      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, groups: REWARD_GROUPS, presets: REWARD_PRESETS });
       if (p === '/api/settings') return send(res, 200, this.hardware());
       if (p === '/api/combat') return send(res, 200, this.combatState());
       if (p === '/api/skills') return send(res, 200, this.skills.list());
@@ -504,7 +531,10 @@ class Viewer {
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
-        return send(res, 200, { ...this.models.list(), baselines: BASELINES, match: this.cfg.match || null, vault: vault.status(this.vaultScope()) });
+        // the 1v1 Match selectors list every brain, the active one (saved or not yet), the baselines and valid preselections
+        const list = this.models.list();
+        const activeSaved = list.models.some((b) => b.name === list.active);
+        return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
       }
       return res.writeHead(404).end();
     }
@@ -551,12 +581,15 @@ class Viewer {
         const state = this.applyCombat(combatUpdate);
         return { rewards, ...state, message: 'Saved to config/rewards.json and config/settings.json - used from the next rollout' };
       }
+      case '/api/tuning/best':
       case '/api/tuning/reset': {
-        // "Reset to Defaults": rewards.json and the combat keys of settings.json are restored from the shipped *.default.json.
-        const dir = (f) => path.dirname(f);
-        const rewards = writeRewardsAtomic(this.rewardsFile, readRewards(path.join(dir(this.rewardsFile), 'rewards.default.json')));
-        const state = this.applyCombat(combat.readCombat(path.join(dir(this.settingsFile), 'settings.default.json')));
-        return { rewards, ...state, message: 'Defaults restored from config/rewards.default.json and config/settings.default.json - used from the next rollout' };
+        // "Best Optimization (Recommended)": all 26 rewards and every tunable combat / aim / round value back to the tuned
+        // defaults in one save (validated before anything is written); the kit you train with is kept.
+        const best = this.bestTuning();
+        const clean = combat.validateCombat(best.combat);
+        const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards({}, best.rewards));
+        const state = this.applyCombat(clean);
+        return { rewards, ...state, message: 'Best Optimization applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
       }
       case '/api/skills': {
         const list = this.skills.set(body);
@@ -658,6 +691,13 @@ class Viewer {
           throw fail(403, 'Screen control moves the mouse and keyboard of this PC, so it can only be started from this PC (http://localhost:3001).');
         }
         if (msg.mode === 'match') {
+          // "" = the active brain: it must have saved weights (a brand-new brain only exists after its first checkpoint)
+          const list = this.models.list();
+          for (const side of ['red', 'blue']) {
+            if (msg[`${side}_brain`] === '' && !list.models.some((b) => b.name === list.active)) {
+              throw fail(409, `${side === 'red' ? 'Red' : 'Blue'} Team Brain: the active brain "${list.active}" is not trained yet (no saved weights in models/). Start Training once - it saves at the first checkpoint - or pick another brain or a baseline.`);
+            }
+          }
           const { type, mode, source, kit, ...match } = msg; // remembered for the next match (config/settings.json "match")
           if (!match.host) {
             delete match.host; // Localhost Only without a host keeps the saved Connect to Server host / port
@@ -716,4 +756,4 @@ class Viewer {
   }
 }
 
-module.exports = { Viewer, lanAddresses, parseServer, parseMatch, buildStartRequest, BASELINES };
+module.exports = { Viewer, lanAddresses, parseServer, parseMatch, matchPicks, buildStartRequest, BASELINES };

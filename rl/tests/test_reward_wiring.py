@@ -7,11 +7,13 @@ from pathlib import Path
 from rl.config import CONFIG_DIR
 from rl.rewards import DEFAULTS, EVENT_REWARD, SPACING_STALL_TICKS, RewardCalculator
 
-EXPECTED = json.loads('''{"hit_landed":1.3,"sprint_crit_bonus":2,"w_tap_combo_bonus":1.1,"jump_reset_bonus":0.6,"hit_select_bonus":0.3,
-"strafe_switch_bonus":0.05,"shield_disable_bonus":1.4,"shield_block_bonus":0.3,"wind_charge_play_bonus":1,"pearl_play_bonus":0.7,
-"cobweb_trap_bonus":0.6,"bow_hit_bonus":0.6,"smart_heal_bonus":0.6,"wasted_heal_penalty":-0.5,"outnumbered_retreat_bonus":0.1,
-"kill_win":12,"death_loss":-8,"damage_taken":-0.5,"ring_out_penalty":-5,"missed_swing":-0.05,"early_swing_penalty":-0.15,
-"optimal_spacing_per_tick":0.03,"facing_away_per_tick":-0.05,"spacing_min":2.5,"spacing_max":3,"facing_away_angle_deg":45}''')
+# The Best Optimization (Recommended) values shipped in config/rewards.default.json.
+EXPECTED = json.loads('''{"hit_landed":1.3,"sprint_crit_bonus":2,"w_tap_combo_bonus":1.1,"jump_reset_bonus":0.6,"hit_select_bonus":0.5,
+"strafe_switch_bonus":0.05,"shield_disable_bonus":2,"shield_block_bonus":0.3,"wind_charge_play_bonus":0.8,
+"pearl_play_bonus":1.2,"cobweb_trap_bonus":0.6,"bow_hit_bonus":1,"smart_heal_bonus":0.8,"wasted_heal_penalty":-0.5,
+"outnumbered_retreat_bonus":0.1,"kill_win":15,"death_loss":-10,"damage_taken":-0.8,"ring_out_penalty":-12,"missed_swing":-0.05,
+"early_swing_penalty":-0.15,"optimal_spacing_per_tick":0.03,"facing_away_per_tick":-0.05,"spacing_min":2.5,"spacing_max":3,
+"facing_away_angle_deg":45}''')
 
 
 def calc():
@@ -35,7 +37,7 @@ class Shipped(unittest.TestCase):
         c = calc()
         for flag, key in EVENT_REWARD.items():
             self.assertAlmostEqual(c.compute({flag: True}, None), EXPECTED[key], places=9, msg=flag)
-        self.assertAlmostEqual(c.compute({"damage_taken": 1.0}, None), -0.5)
+        self.assertAlmostEqual(c.compute({"damage_taken": 1.0}, None), -0.8)
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.7}, None), 0.03)
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.0}, None), 0.0, msg="outside spacing_min..spacing_max")
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 3.5}, None), 0.0)
