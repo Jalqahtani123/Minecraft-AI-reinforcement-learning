@@ -423,7 +423,7 @@ class Viewer {
     try {
       value = JSON.parse(r.stdout.trim().split('\n').pop());
     } catch (_) {
-      value = { found: false, path: null, sensitivity: 0.5, keys: [], error: 'could not read the Minecraft keybinds' };
+      value = { found: false, path: null, sensitivity: 0.5, raw_mouse_input: false, keys: [], error: 'could not read the Minecraft keybinds' };
     }
     this._binds = { at: now, value };
     return value;
@@ -702,7 +702,7 @@ class Viewer {
         return { message: 'Test Move: click into Minecraft - the camera nudges for 1 second' };
       case '/api/stop':
         if (!m.push({ type: 'mode', mode: 'idle', source: 'dashboard' })) await m.setMode('idle', undefined, 'dashboard');
-        return { message: 'stopped - back to the menu' };
+        return { message: 'stopped - pick a mode at the top' };
       case '/api/share/start':
       case '/api/share/stop':
         if (!this._isThisPc(req)) throw fail(403, 'Only this PC can turn the public link on or off.');

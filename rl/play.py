@@ -77,7 +77,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
         return {"mode": "idle"}
     screen = None
     if mode == "screen":
-        standby = bool(request.get("standby"))  # launcher option 2: wait for F8 / the dashboard button
+        standby = bool(request.get("standby"))  # Screen Control (launcher --mode screen): wait for F8 / the dashboard button
         try:  # no server, no observer bot: the opponent is found on screen (rl/screen_vision.py)
             screen = (controller_factory or make_screen_controller)(settings, active=not standby)
         except (ScreenError, VisionError) as exc:

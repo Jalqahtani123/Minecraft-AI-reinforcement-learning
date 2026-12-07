@@ -100,7 +100,7 @@ const RULES = [
   {
     test: /could not reach the minecraft server/i,
     title: "The local Minecraft server didn't start",
-    help: 'Java 21 may be missing or another program uses port 25565. Look at logs/local_server.log, or re-run START.bat (it installs Java on first run).',
+    help: 'Java 21 may be missing or another program uses port 25565. Look at logs/local_server.log, or run UPDATE_REPAIR.bat / ./update-repair.sh (it repairs Java and the local server).',
   },
   {
     test: /stopped with f8/i,

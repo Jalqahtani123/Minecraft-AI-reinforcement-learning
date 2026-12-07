@@ -4,7 +4,8 @@
 Only the standard library is used, so this is cheap to import and runs on every OS; the clean defaults
 are used when no options.txt exists.
 
-options.txt lines look like `key_key.forward:key.keyboard.w` and `mouseSensitivity:0.5`.
+options.txt lines look like `key_key.forward:key.keyboard.w` and `mouseSensitivity:0.5`. `rawMouseInput:true` (Options >
+Controls > Mouse Settings > Raw Input) is reported as `raw_mouse_input`: the dashboard then warns to turn Raw Input OFF.
 """
 from __future__ import annotations
 
@@ -89,7 +90,13 @@ def build_keymap(options: dict | None = None) -> dict:
         sens = float(options.get("mouseSensitivity", DEFAULT_SENSITIVITY))
     except ValueError:
         sens = DEFAULT_SENSITIVITY
-    return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens)), "fov": parse_fov(options.get("fov"))}
+    return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens)), "fov": parse_fov(options.get("fov")),
+            "raw_mouse_input": raw_mouse_input(options)}
+
+
+def raw_mouse_input(options: dict | None) -> bool:
+    """True when options.txt has `rawMouseInput:true` (Minecraft's Raw Input). Missing / unreadable = False (no warning)."""
+    return str((options or {}).get("rawMouseInput", "")).strip().lower() == "true"
 
 
 def parse_fov(value) -> float:
@@ -160,6 +167,7 @@ def load_keybinds(settings: dict | None = None, env=None, home=None, platform=No
 def describe(keymap: dict) -> dict:
     """JSON-safe view for the dashboard."""
     return {"found": keymap["found"], "path": keymap["path"], "sensitivity": keymap["sensitivity"],
+            "raw_mouse_input": bool(keymap.get("raw_mouse_input")),
             "keys": [{"action": a, "label": v["label"], "binding": v["binding"], "display": v["display"], "supported": v["input"] is not None}
                      for a, v in keymap["actions"].items()]}
 

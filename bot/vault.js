@@ -11,7 +11,7 @@
 //     manifest.json                  what the last sync wrote and from which folder
 //
 // sync() only adds and refreshes (a changed file is copied to a temp name, then renamed: a crash never leaves a half file);
-// nothing in the vault is ever deleted. It runs on launcher option 3 (before any git or setup command), on every start, and
+// nothing in the vault is ever deleted. It runs on Update & Repair (UPDATE_REPAIR.bat / update-repair.sh, before any git or setup command), on every start, and
 // whenever a brain is saved (autosave, Stop / Ctrl+C), created, duplicated, renamed, deleted or restored and whenever skills change.
 // restore() copies back what is MISSING in the repository and never overwrites a file of yours; autoRestore() does that on
 // start when models/ has no brain at all (the folder was moved, re-cloned or wiped) while the vault holds brains.

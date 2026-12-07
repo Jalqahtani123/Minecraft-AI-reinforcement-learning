@@ -87,4 +87,4 @@ java -version 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
 node scripts/setup_local_server.js
 
 $PY -m rl.device  # which compute hardware PyTorch can use on this machine
-echo "Setup complete. Next: ./start.sh and choose 1 (starts everything and opens the dashboard)"
+echo "Setup complete. Next: ./start.sh (opens the dashboard at http://localhost:3001; pick a mode there). Updates and repairs: ./update-repair.sh"

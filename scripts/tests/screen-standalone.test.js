@@ -17,15 +17,21 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const launcher = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'launcher.js'), '--skip-check', '--dry-run', ...a], { encoding: 'utf8', env: { ...process.env, VEXBOT_NO_BROWSER: '1' } });
 
-test('option 2 plans a standalone run: no PaperMC (--lazy-server); training, duel and the dashboard menu still start it', () => {
+test('Screen Control and the START.bat dashboard start run standalone (no PaperMC, --lazy-server); training and the duel start it', () => {
   const [, screenArgs] = supervisorCommand(buildPlan(2, {}, { server: { port: 25565 } }).request);
   assert.ok(screenArgs.includes('--lazy-server') && !screenArgs.includes('--local-server'), screenArgs.join(' '));
   assert.ok(screenArgs.includes('--mode screen --standalone'), screenArgs.join(' '));
-  for (const request of [{ mode: 'train' }, { mode: 'play' }, { mode: 'idle' }]) {
+  for (const request of [{ mode: 'train' }, { mode: 'play' }]) {
     const args = supervisorCommand(request)[1];
     assert.ok(args.includes('--local-server') && !args.includes('--lazy-server'), request.mode);
     assert.ok(!args.join(' ').includes('--standalone'));
     assert.ok(args.includes(`--mode ${request.mode === 'train' ? 'train' : 'idle'}`), 'the dashboard opens this view directly');
+  }
+  // START.bat / start.sh (no flags): the dashboard in its idle mode-picker state, PaperMC only when a mode needs it
+  for (const [view, want] of [[undefined, '--mode idle --standalone'], ['match', '--mode match --standalone']]) {
+    const args = supervisorCommand({ mode: 'idle' }, view)[1];
+    assert.ok(args.includes('--lazy-server') && !args.includes('--local-server'), args.join(' '));
+    assert.ok(args.includes(want), args.join(' '));
   }
   const out = launcher('--choice', '2');
   assert.strictEqual(out.status, 0, out.stderr);

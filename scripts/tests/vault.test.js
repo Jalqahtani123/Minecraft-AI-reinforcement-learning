@@ -1,6 +1,6 @@
 'use strict';
-// The 3-option launcher and the external backup vault (~/.mc-rl-bot-backups/, bot/vault.js):
-//  - option 3 (Update & Repair Repository) backs up to the vault BEFORE git, pulls, repairs, and keeps models/, custom skills/,
+// Update & Repair (UPDATE_REPAIR.bat / update-repair.sh = launcher --choice 3) and the external backup vault (~/.mc-rl-bot-backups/, bot/vault.js):
+//  - Update & Repair backs up to the vault BEFORE git, pulls, repairs, and keeps models/, custom skills/,
 //    config/settings.json and local_server/ (`--choice 4` is a silent alias)
 //  - a deleted / moved / re-cloned repository folder gets its brains, custom skills and settings back automatically
 // Every test uses its own scratch vault (MCRL_VAULT); the real one in the home folder is never touched.
@@ -68,7 +68,7 @@ function userData(root, settingsPatch = {}) {
   put(root, 'config/rewards.json', JSON.stringify({ ...JSON.parse(read(REAL, 'config/rewards.default.json')), hit: 9.5 }, null, 2));
 }
 
-test('the launcher menu has exactly 3 options; option 3 is Update & Repair and 4 is only a hidden alias of it', () => {
+test('--choice 1-3 for scripts (no terminal menu); 3 is Update & Repair and 4 is only a hidden alias of it', () => {
   assert.deepStrictEqual(Object.keys(CHOICES), ['1', '2', '3']);
   assert.strictEqual(CHOICES[1], 'Start Training (backend + arenas + dashboard)');
   assert.strictEqual(CHOICES[2], 'Screen Control Mode (control your live Minecraft window)');

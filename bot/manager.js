@@ -130,7 +130,7 @@ class Manager {
   /** Standalone mode: ask the supervisor to start PaperMC (Training / Fight Bot need it), then connect the referee. */
   ensureLocalServer() {
     if (this.serverReady || this._ready) return this._ready || Promise.resolve();
-    if (typeof process.send !== 'function') throw new Error('the local server is not managed here: start the launcher (START.bat option 1) or run PaperMC yourself');
+    if (typeof process.send !== 'function') throw new Error('the local server is not managed here: start MC-RL-bot with START.bat / ./start.sh or run PaperMC yourself');
     log.info('standalone: starting the local PaperMC server on request');
     process.send({ type: 'start-local-server' });
     this._ready = this._connectReferee(this.cfg.local_server ? this.cfg.local_server.ready_timeout_s + 120 : 600);

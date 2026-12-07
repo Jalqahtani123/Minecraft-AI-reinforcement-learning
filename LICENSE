@@ -44,7 +44,7 @@ they connect to.
 -------------------------------------------------------------------------------
 
 Third-party components keep their own licenses: three.js (MIT, see
-viewer/vendor/three.LICENSE) and the npm / PyPI packages listed in
+bot/ui/vendor/three.LICENSE) and the npm / PyPI packages listed in
 package.json and rl/requirements.txt. The PaperMC server jar and the Minecraft
 world are downloaded by the setup script on your PC and are not part of this
 repository.

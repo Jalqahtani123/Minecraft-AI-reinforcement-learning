@@ -1,6 +1,6 @@
 'use strict';
 
-// Repository updater: the update half of launcher option 3 (Update & Repair Repository: START.bat / start.sh, `--choice 3`;
+// Repository updater: the update half of Update & Repair (UPDATE_REPAIR.bat / update-repair.sh = `scripts/launcher.js --choice 3`;
 // `--choice 4` is an alias). The launcher has already copied models/, custom skills/ and config/settings.json into the
 // external backup vault (~/.mc-rl-bot-backups/, bot/vault.js) before this runs; run on its own it refreshes the vault first.
 //   node scripts/updater.js [--dry-run] [--no-pull] [--force]
@@ -177,7 +177,7 @@ function syncDependencies(changed) {
   }
   if (changed.includes('rl/requirements.txt')) {
     const py = venvPython();
-    if (!fs.existsSync(py)) return say('rl/requirements.txt changed but .venv is missing - run START.bat / start.sh once to set up');
+    if (!fs.existsSync(py)) return say('rl/requirements.txt changed but .venv is missing - the repair step sets it up (or run START.bat / ./start.sh once)');
     say('Python dependencies changed: pip install -r rl/requirements.txt');
     if (run(py, ['-m', 'pip', 'install', '-r', 'rl/requirements.txt'], { stdio: 'inherit' }).status !== 0) say('WARNING: pip install failed - run it manually');
   }

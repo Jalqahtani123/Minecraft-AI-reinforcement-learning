@@ -36,7 +36,7 @@ class Untrained(unittest.TestCase):
         self.assertEqual(untrained_warning({"total_steps": 0}), UNTRAINED_WARNING)
         self.assertEqual(untrained_warning({}), UNTRAINED_WARNING)
         self.assertEqual(untrained_warning(None), UNTRAINED_WARNING)
-        self.assertIn("Option 1 Training", UNTRAINED_WARNING)
+        self.assertIn("pick Training on the dashboard", UNTRAINED_WARNING)
         self.assertIn("0 training steps", UNTRAINED_WARNING)
         self.assertIsNone(untrained_warning({"total_steps": 2500}))
 

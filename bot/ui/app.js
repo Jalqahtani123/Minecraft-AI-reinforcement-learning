@@ -618,7 +618,7 @@ function updateHud(fr) {
   if (i.gpu_warning && i.gpu_warning !== lastGpuWarning) showError(i.gpu_warning, 'info');
   lastGpuWarning = i.gpu_warning || null;
   $('win').textContent = pct(i.win_rate);
-  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : fr.mode === 'match' ? 'MATCH' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
+  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'READY' : fr.mode === 'screen' ? 'SCREEN' : fr.mode === 'match' ? 'MATCH' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
   $('mode').title = fr.mode === 'match' ? '1v1 Match: no training, inference only' : STAGES[i.stage] ? `Learning stage ${STAGES[i.stage]}` : '';
   if (isTraining(fr.mode) && STAGES[i.stage]) $('mode').textContent += ` ${STAGES[i.stage].split(' ')[0]}`;
   $('btn-stop').hidden = fr.mode === 'idle';
@@ -849,7 +849,8 @@ let everStarted = false;
 /** Training reports its curriculum stage as the mode (scripted, selfplay, ...): anything but idle / play / match / screen is training. */
 const isTraining = (mode) => !['idle', 'play', 'match', 'screen'].includes(mode);
 let lastViewMode = null;
-let screenWanted = null; // null until the first frame: then launcher option 2 (launch = 'screen') opens the panel directly
+let screenWanted = null; // null until the first frame: then --mode screen (launch = 'screen') opens the panel directly
+let launchSeen = false; // the launcher's view (train / screen / match) is applied once, on the first frame
 
 function applyAccess(a) {
   if (!a) return;
@@ -887,6 +888,7 @@ $('screen-nameplate').addEventListener('change', async (e) => {
 function showScreenBinds(b) {
   if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
+  $('screen-rawinput').hidden = b.raw_mouse_input !== true; // options.txt rawMouseInput:true -> "set Raw Input: OFF" banner
   const table = $('screen-binds');
   table.textContent = '';
   for (const k of b.keys || []) {
@@ -919,12 +921,18 @@ function setScreenView(on) {
 function openFight() {
   $('fight-dialog').hidden = false;
 }
-/** No startup prompt: option 1 opens in Training (it starts by itself), option 2 straight into the Screen Control panel; the
- *  compact Training / Fight Bot / Screen Control switch in the top bar changes mode at any time. */
+/** No terminal menu: START.bat / start.sh open the dashboard idle with the one-click mode picker (#mode-pick) in the top bar;
+ *  --mode train opens in Training (it starts by itself), --mode screen straight into the Screen Control panel, --mode match in
+ *  the 1v1 Match tab. The compact Training / 1v1 Match / Fight Bot / Screen Control switch changes mode at any time. */
 function updateView(fr) {
   const idle = fr.mode === 'idle';
+  if (!launchSeen) {
+    launchSeen = true;
+    if (fr.launch === 'match' && idle) openMatch();
+  }
   $('boot').hidden = fr.server_ready !== false;
   for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false; // a match on another server needs no PaperMC
+  for (const b of document.querySelectorAll('#mode-pick [data-pick="train"], #mode-pick [data-pick="fight"]')) b.disabled = fr.server_ready === false;
   if (screenWanted === null) screenWanted = fr.launch === 'screen' || fr.mode === 'screen';
   if (!idle) everStarted = true;
   const kind = isTraining(fr.mode) ? 'train' : fr.mode; // a stage change inside training is not a new mode
@@ -932,7 +940,9 @@ function updateView(fr) {
   lastViewMode = kind;
   if (fr.mode === 'screen') screenWanted = true;
   setScreenView(!!screenWanted);
-  if (idle && wasIdle === false) status('quick-status', 'Stopped. Press Start, or pick Training / Fight Bot / Screen Control at the top.', 'ok');
+  // idle with nothing open (START.bat / start.sh, or after Stop): the one-click mode picker; gone once a mode runs
+  $('mode-pick').hidden = !(idle && !screenWanted && !(fr.launch === 'train' && !everStarted));
+  if (idle && wasIdle === false) status('quick-status', 'Stopped. Pick Training, Screen Control, 1v1 Match or Fight Bot at the top.', 'ok');
   else if (idle && !everStarted && fr.launch === 'train') status('quick-status', 'Starting the learning cycle...', 'ok');
   wasIdle = idle;
   markMode(fr.mode);
@@ -1046,6 +1056,14 @@ $('go-train').addEventListener('click', () => (isTraining(run.mode) ? setScreenV
 $('go-fight').addEventListener('click', openFight);
 $('go-match').addEventListener('click', openMatch);
 $('go-screen').addEventListener('click', () => setScreenView((screenWanted = true)));
+/** Idle mode picker: each button does exactly what its top-bar switch button does (Training starts PaperMC on demand, Screen
+ *  Control opens its panel without PaperMC, 1v1 Match opens the Red vs Blue setup, Fight Bot opens its dialog). */
+document.querySelectorAll('#mode-pick [data-pick]').forEach((b) =>
+  b.addEventListener('click', () => {
+    $(`go-${b.dataset.pick}`).click();
+    if (b.dataset.pick === 'screen') $('mode-pick').hidden = true;
+  }),
+);
 $('screen-close').addEventListener('click', () => setScreenView((screenWanted = false)));
 $('fight-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1512,8 +1530,9 @@ function showVault(v) {
 $('vault-restore').addEventListener('click', async () => {
   status('brains-status', 'restoring from the external backup...');
   try {
-    status('brains-status', (await post('/api/models/vault-restore', {})).message, 'ok');
-    await loadBrains();
+    const r = await post('/api/models/vault-restore', {});
+    await loadBrains(); // the list shows the restored brains BEFORE the "Restored ..." line appears
+    status('brains-status', r.message, 'ok');
   } catch (err) {
     status('brains-status', err.message, 'err');
   }

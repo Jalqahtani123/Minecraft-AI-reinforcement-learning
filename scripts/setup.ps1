@@ -204,4 +204,4 @@ Run "node" @("scripts/setup_local_server.js")
 Write-Host "Checking which compute hardware PyTorch can use..." -ForegroundColor Cyan
 & $py -m rl.device   # lists Auto / CPU / Intel Arc XPU / NVIDIA CUDA and what this PC would really use
 
-Write-Host "Setup complete. Next: double-click START.bat (starts everything and opens the dashboard)" -ForegroundColor Green
+Write-Host "Setup complete. Next: double-click START.bat (opens the dashboard at http://localhost:3001; pick a mode there). Updates and repairs: UPDATE_REPAIR.bat" -ForegroundColor Green

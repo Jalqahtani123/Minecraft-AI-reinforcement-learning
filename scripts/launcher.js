@@ -1,29 +1,33 @@
 'use strict';
 
-// Interactive launcher behind START.bat / start.sh.
+// One-click launcher behind START.bat / start.sh (and, with --choice 3, behind UPDATE_REPAIR.bat / update-repair.sh).
 //
-//   node scripts/launcher.js                                   shows the menu
-//   node scripts/launcher.js --choice 1 --brain my_bot [--new-brain name] [--opponent other] [--arenas 20]
-//   node scripts/launcher.js --choice 2 --brain my_bot   Screen Control (screen capture, no server, no PaperMC)
-//   add --no-browser (or VEXBOT_NO_BROWSER=1, or viewer.open_browser=false) to skip opening the browser
-//   node scripts/launcher.js --choice 3                        update & repair (--choice 4 is a silent alias)
-//   add --dry-run to print the command instead of running it
+//   node scripts/launcher.js                    START.bat / start.sh: NO menu and NO question. Self-heals config/, restores /
+//                                               backs up the external vault, starts the dashboard at http://localhost:3001 in
+//                                               its idle "choose a mode" state (no PaperMC yet) and opens the browser. Training,
+//                                               Screen Control, 1v1 Match and Fight Bot are picked there in one click.
+//   node scripts/launcher.js --choice 3         UPDATE_REPAIR.bat / update-repair.sh: update & repair (--choice 4 = alias)
+//   For scripts and tests (all optional):
+//   --mode train|screen|match|idle              open the dashboard straight into that mode (--choice 1 = train, 2 = screen)
+//   --arenas 1-60  --brain name  --new-brain name  --opponent name  --no-browser (or VEXBOT_NO_BROWSER=1, or
+//   viewer.open_browser=false)  --skip-check  --dry-run (print the command instead of running it)
+//   Only an explicit `--choice 1` / `--mode train` typed in a terminal (no --arenas) asks one question: the parallel-arena
+//   count (Enter = 20, 1-60). START.bat / start.sh never ask anything; the dashboard's Arenas slider sets the count.
 //
-//   1 Start Training   2 Screen Control Mode   3 Update & Repair Repository
-//   Option 3, in one run: (a) copies models/, your custom skills/ and config/settings.json into the external backup vault
-//   (~/.mc-rl-bot-backups/, bot/vault.js) BEFORE any git or setup command, (b) scripts/updater.js (git pull --ff-only, never
-//   git clean: models/, skills/, config/ and local_server/ are never deleted or overwritten), (c) scripts/setup.ps1 /
-//   setup.sh (prerequisite check, .venv, PyTorch, pip + npm packages, config self-heal, scripts/setup_local_server.js).
+//   Update & Repair (--choice 3), in one run: (a) copies models/, your custom skills/ and config/settings.json into the external
+//   backup vault (~/.mc-rl-bot-backups/, bot/vault.js) BEFORE any git or setup command, (b) scripts/updater.js (git pull
+//   --ff-only, never git clean: models/, skills/, config/ and local_server/ are never deleted or overwritten), (c)
+//   scripts/setup.ps1 / setup.sh (prerequisite check, .venv, PyTorch, pip + npm packages, config self-heal,
+//   scripts/setup_local_server.js).
 //   Every start first restores brains, custom skills and settings from the vault when models/ has no brain at all (the
-//   folder was moved or re-cloned), then backs up to it.
-//   Brains, sparring opponents, arena count, skills, duels and rewards are all managed live on the dashboard
-//   (http://localhost:3001), so the menu stays at these three and never asks for a brain (the saved active one is used;
-//   default_brain is started only when models/ is empty). Only option 1 asks one question: the parallel-arena count.
-//   Hidden aliases for scripts: --choice 4 (= 3), 5 (duel), 6 (dashboard only).
+//   folder was moved or re-cloned), then backs up to it. The launcher never asks for a brain (the saved active one is used;
+//   default_brain is started only when models/ is empty): brains are managed on the dashboard.
+//   Hidden aliases for scripts: --choice 4 (= 3), 5 (duel), 6 (= the default dashboard start).
 //
-// Runs the upfront prerequisite check (Java 21+, Python 3.10+, Node.js 18+) first, guides through setup on a first run,
-// migrates legacy .zip checkpoints into brain folders and hands over to scripts/supervisor.js (Paper server + bot server
-// + rl.hub). Ctrl+C (SIGINT) and SIGTERM are forwarded so every child process is stopped and no port stays occupied.
+// Runs the upfront prerequisite check (Java 21+, Python 3.10+, Node.js 18+; Java only warns for the dashboard start, since
+// PaperMC starts only when Training / Fight Bot / a localhost match is picked), sets the environment up by itself on a first
+// run, migrates legacy .zip checkpoints into brain folders and hands over to scripts/supervisor.js (bot server + rl.hub, PaperMC
+// on demand). Ctrl+C (SIGINT) and SIGTERM are forwarded so every child process is stopped and no port stays occupied.
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -38,20 +42,25 @@ const { checkAll, report } = require('./setup');
 const vault = require('../bot/vault');
 
 const isWin = process.platform === 'win32';
+// --choice values for scripts (there is no terminal menu: START.bat / start.sh open the dashboard, where the mode is picked).
 const CHOICES = {
   1: 'Start Training (backend + arenas + dashboard)',
   2: 'Screen Control Mode (control your live Minecraft window)',
   3: 'Update & Repair Repository (latest code + dependencies + config — keeps brains & skills)',
 };
 const UPDATE_REPAIR = 3;
+const DASHBOARD = 6; // the default: START.bat / start.sh with no flags
 const ALIASES = { 4: UPDATE_REPAIR }; // the old "4) Update Repository" keeps working for scripts and muscle memory
-const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', 6: 'Dashboard only (switch brains and modes live)' };
+const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', [DASHBOARD]: 'Dashboard (pick Training, Screen Control, 1v1 Match or Fight Bot at the top)' };
 const LABEL = { ...CHOICES, ...HIDDEN };
-const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
+const NEEDS_RUNTIME = new Set([1, 2, 5, DASHBOARD]);
+/** --mode for scripts -> [choice, the dashboard view it opens]. */
+const MODES = { train: [1, 'train'], screen: [2, 'screen'], match: [DASHBOARD, 'match'], idle: [DASHBOARD, 'idle'] };
+const UPDATE_HINT = isWin ? 'UPDATE_REPAIR.bat' : './update-repair.sh';
 
 function parseArgs(argv) {
   const out = { dryRun: false, skipCheck: false, noBrowser: false };
-  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--arenas': 'arenas' };
+  const valued = { '--choice': 'choice', '--mode': 'mode', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--arenas': 'arenas' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
@@ -62,15 +71,24 @@ function parseArgs(argv) {
       out[valued[a]] = argv[++i];
     } else throw new Error(`unknown flag ${a}`);
   }
+  if (out.mode !== undefined && !MODES[out.mode]) throw new Error(`--mode must be one of ${Object.keys(MODES).join(', ')}`);
+  if (out.mode !== undefined && out.choice !== undefined) throw new Error('use --mode or --choice, not both');
   return out;
 }
 
 /** Upfront prerequisite check. Prints every missing runtime at once; returns true when all are present. */
 function checkPrerequisites(choice) {
   const result = checkAll();
-  if (choice === 2) result.java = { ...result.java, ok: true }; // Screen Control never starts PaperMC, so Java is not needed for it
+  // Screen Control never starts PaperMC, and the dashboard start only starts it when Training / Fight Bot / a localhost match is
+  // picked, so a missing Java only blocks --mode train / the duel (and Update & Repair, which installs the local server).
+  const javaOptional = choice === 2 || choice === DASHBOARD;
+  const noJava = !result.java.ok;
+  if (javaOptional) result.java = { ...result.java, ok: true };
   const { missing, lines } = report(result);
-  if (!missing.length) return true;
+  if (!missing.length) {
+    if (noJava && choice === DASHBOARD) console.log('Note: Java 21+ was not found. Screen Control works without it; Training, Fight Bot and a localhost 1v1 Match need it (install Java 21, then run UPDATE_REPAIR.bat / ./update-repair.sh).');
+    return true;
+  }
   console.log(lines.join('\n'));
   return false;
 }
@@ -110,7 +128,7 @@ function restoreFromVault(dryRun) {
 }
 
 /**
- * Launcher option 3 (and its alias 4): backup -> update -> repair, in that order, in one run.
+ * Update & Repair (UPDATE_REPAIR.bat / update-repair.sh = --choice 3; 4 is an alias): backup -> update -> repair, in one run.
  * 1. external vault snapshot of models/, custom skills/, config/settings.json (a failed snapshot stops before anything changes)
  * 2. scripts/updater.js (git pull --ff-only + its own in-repo backup and brain verification; never git clean)
  * 3. scripts/setup.ps1 / setup.sh (dependencies, config self-heal, scripts/setup_local_server.js), even when the pull failed
@@ -128,7 +146,7 @@ function updateAndRepair(opts) {
   try {
     vaultSay(vault.describeSync(vault.sync()));
   } catch (err) {
-    console.log(`[vault] could not back up to the external vault: ${err.message}\nNothing was updated or changed. Free some disk space (or set MCRL_VAULT to another folder) and choose 3 again.`);
+    console.log(`[vault] could not back up to the external vault: ${err.message}\nNothing was updated or changed. Free some disk space (or set MCRL_VAULT to another folder) and run ${UPDATE_HINT} again.`);
     return 1;
   }
   const updated = runUpdater(false);
@@ -199,7 +217,11 @@ function buildPlan(choice, opts, settings) {
       text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC, no server, no observer bot).\nIt captures your Minecraft window (Singleplayer or any server) and drives your own keybinds from options.txt.\nFocus Minecraft and press F8 (or F9) to start (or click Start Screen Control at the dashboard); press it again, or Stop, to release every key and take over.\nTraining / Fight Bot in the dashboard start PaperMC on request.',
     };
   }
-  return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };
+  const viewerPort = (settings.viewer && settings.viewer.port) || 3001;
+  return {
+    request: { mode: 'idle' },
+    text: `The dashboard opens at http://localhost:${viewerPort}: pick Training, Screen Control, 1v1 Match (No Training) or Fight Bot (1v1 Me) at the top.\nNothing else starts until you pick: the local PaperMC server boots only when Training, Fight Bot or a localhost match needs it.`,
+  };
 }
 
 /** Opens the dashboard in the default browser once it answers (best effort, gives up after ~2 minutes). */
@@ -223,13 +245,13 @@ function openWhenReady(port, tries = 120) {
   attempt(tries);
 }
 
-/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / a match is chosen later.
- *  The menu choice goes to the bot server as --mode train (option 1) / --mode screen (option 2): the dashboard opens that view
- *  directly, with no welcome or mode question. */
-function supervisorCommand(request) {
-  const standalone = request.mode === 'screen';
-  const view = ['train', 'screen'].includes(request.mode) ? request.mode : 'idle';
-  const bot = `--mode ${view}${standalone ? ' --standalone' : ''}`;
+/** Everything but Training and the duel runs standalone (dashboard + rl.hub; PaperMC only when Training / Fight Bot / a localhost
+ *  match is started from the dashboard, via the bot server's start-local-server IPC). `view` is the dashboard view the bot server
+ *  opens directly (--mode train / screen / match / idle): no welcome card, no terminal question. */
+function supervisorCommand(request, view) {
+  const standalone = request.mode === 'screen' || request.mode === 'idle';
+  const open = view || (['train', 'screen'].includes(request.mode) ? request.mode : 'idle');
+  const bot = `--mode ${open}${standalone ? ' --standalone' : ''}`;
   return [
     process.execPath,
     [path.join('scripts', 'supervisor.js'), ...(standalone ? ['--lazy-server'] : ['--local-server']), '--bot-early', '--bot', bot, '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],
@@ -274,84 +296,67 @@ function chooseBrain(choice, opts, models) {
   return pick;
 }
 
+/** --choice / --mode -> [choice, dashboard view]. No flag at all = the dashboard start (START.bat / start.sh double-click). */
+function resolveChoice(opts) {
+  if (opts.mode !== undefined) return MODES[opts.mode];
+  if (opts.choice === undefined) return [DASHBOARD, 'idle'];
+  const n = Number(opts.choice);
+  const choice = ALIASES[n] || (LABEL[n] ? n : DASHBOARD);
+  return [choice, undefined];
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const interactive = process.stdin.isTTY && opts.choice === undefined;
-  const { ask, close } = interactive ? makeAsk() : { ask: async (q, f) => f, close: () => {} };
+  const [choice, view] = resolveChoice(opts);
+  // The only terminal question left: the arena count, and only when Training was asked for explicitly in a terminal without
+  // --arenas. START.bat / start.sh (no flags) never wait for any input.
+  const askArenas = choice === 1 && opts.arenas === undefined && process.stdin.isTTY && (opts.choice !== undefined || opts.mode !== undefined);
+  const { ask, close } = askArenas ? makeAsk() : { ask: async (q, f) => f, close: () => {} };
 
-  let choice = Number(opts.choice);
-  if (interactive) {
-    console.log('\n  MC-RL-bot\n  ----------------------');
-    for (const [k, v] of Object.entries(CHOICES)) console.log(`  ${k}) ${v}`);
-    for (;;) {
-      const answer = await ask('\nWhat do you want to do? (1-3, Enter = 1, q = quit): ', '1');
-      if (/^q/i.test(answer)) {
-        close();
-        console.log('Nothing started and nothing changed.');
-        process.exit(0);
-      }
-      choice = ALIASES[Number(answer)] || Number(answer);
-      if (CHOICES[choice]) break;
-      console.log('  please type a number from 1 to 3');
-    }
-  } else choice = ALIASES[choice] || (LABEL[choice] ? choice : 6);
-
-  if (choice === UPDATE_REPAIR) {
-    close();
-    process.exit(updateAndRepair(opts));
-  }
+  if (choice === UPDATE_REPAIR) process.exit(updateAndRepair(opts));
 
   // Upfront prerequisite check: every missing runtime is listed together, before anything is installed or started.
   if (!opts.skipCheck && !checkPrerequisites(choice)) process.exit(1);
   if (NEEDS_RUNTIME.has(choice) && !environmentReady()) {
-    console.log('\nFirst run detected: the environment (.venv / node_modules) is not set up yet.');
-    if (interactive && !/^(y|)$/i.test(await ask('Run Setup now? It takes several minutes and needs internet. (Y/n): ', 'y'))) {
-      close();
-      console.log('Setup skipped - nothing was started or changed. Choose "3) Update & Repair Repository" whenever you are ready.');
-      process.exit(0);
-    }
+    console.log('\nFirst run: setting up the environment (.venv, PyTorch, Python + npm packages, config, local server files).\nThis takes several minutes and needs internet - nothing to answer, the dashboard opens when it is done.');
     if (opts.dryRun) console.log(`[dry-run] would run ${isWin ? 'scripts/setup.ps1' : 'scripts/setup.sh'}`);
     else {
       const code = runSetup();
       if (code !== 0) {
-        close();
+        console.log(`\nSetup did not finish (message above). Fix it, then run ${UPDATE_HINT} (Update & Repair) or start again.`);
         process.exit(code);
       }
     }
   }
 
   restoreFromVault(opts.dryRun); // a moved / re-cloned folder gets its brains, custom skills and settings back first
-  const settings = load();
+  const settings = load(); // bot/config self-heals config/ (settings.json, settings.default.json, rewards*.json) on require
   const models = new Models(settings);
   fs.mkdirSync(models.dir, { recursive: true });
   if (!opts.dryRun) migrateLegacy(models);
 
-  if (choice === 1 || choice === 2 || choice === 5) {
-    const pick = chooseBrain(choice, opts, models);
-    console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
-  }
+  const pick = chooseBrain(choice, opts, models); // silent: the saved active brain (brains are managed on the dashboard)
+  console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
   if (!opts.dryRun) vaultSay(vault.describeSync(models.backup()).filter((l) => !/vault is off/.test(l))); // every start refreshes the external backup
   if (choice === 1) {
-    // --arenas wins; otherwise ask (Enter = 20). The choice is saved to config/settings.json so nobody edits it by hand.
-    const n = opts.arenas !== undefined ? parseArenas(opts.arenas) : interactive ? await promptArenas(ask) : undefined;
+    // --arenas wins; otherwise the explicit terminal start asks (Enter = 20). The count is saved to config/settings.json.
+    const n = opts.arenas !== undefined ? parseArenas(opts.arenas) : askArenas ? await promptArenas(ask) : undefined;
     if (n) {
       opts.arenas = String(n);
       if (!opts.dryRun) persistArenaCount(n);
     }
-  }
-  if (choice === 1) {
     const opp = { name: opts.opponent || null };
     if (opp.name && !models.has(opp.name)) throw new Error(`opponent brain "${opp.name}" not found in models/`);
     if (!opts.dryRun) models.select({ opponent: opp.name || null });
-  } else if (choice !== 6 && !opts.dryRun) models.select({ opponent: null });
+  } else if (choice !== DASHBOARD && !opts.dryRun) models.select({ opponent: null });
   close();
 
   const plan = buildPlan(choice, opts, settings);
   const sel = models.selection();
   const skills = new SkillStore({ models }).enabledIds();
-  console.log(`\n${LABEL[choice]}${choice === 6 ? '' : ` - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}`}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first).\n`);
+  console.log(`\n${LABEL[choice]} - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first). Update & Repair: ${UPDATE_HINT}\n`);
 
-  const [cmd, args] = supervisorCommand(plan.request);
+  const [cmd, args] = supervisorCommand(plan.request, view);
   if (opts.dryRun) {
     console.log([cmd, ...args].join(' '));
     return;
@@ -375,4 +380,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, autoBrain, CHOICES, ALIASES };
+module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, resolveChoice, autoBrain, CHOICES, ALIASES, MODES, DASHBOARD };

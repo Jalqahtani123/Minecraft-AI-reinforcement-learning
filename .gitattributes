@@ -2,3 +2,9 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 *.sh text eol=lf
+# The four root launchers: double-click START.bat / UPDATE_REPAIR.bat on Windows (CRLF, or cmd.exe misreads them);
+# ./start.sh / ./update-repair.sh on Linux / macOS (LF, executable).
+START.bat text eol=crlf
+UPDATE_REPAIR.bat text eol=crlf
+start.sh text eol=lf
+update-repair.sh text eol=lf

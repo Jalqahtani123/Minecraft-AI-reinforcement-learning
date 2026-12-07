@@ -200,7 +200,7 @@ test('Screen Control panel has a Test Move button wired to /api/screen/test and 
   assert.match(app, /\/api\/screen\/test/);
   assert.match(app, /screen_warning/);
   assert.match(read('bot', 'viewer.js'), /case '\/api\/screen\/test'/);
-  assert.match(read('rl', 'screen_control.py'), /Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight/);
+  assert.match(read('rl', 'screen_control.py'), /Brain has 0 training steps — pick Training on the dashboard first so it learns to aim and fight/);
 });
 
 test('/api/screen/debug.jpg serves the latest vision preview (404 before any frame, JPEG after, junk ignored) and the panel shows it', async () => {

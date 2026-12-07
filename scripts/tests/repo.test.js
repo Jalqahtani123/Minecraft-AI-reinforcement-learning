@@ -22,7 +22,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 });
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
-  const allowedFiles = new Set(['START.bat', 'start.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
+  const allowedFiles = new Set(['START.bat', 'start.sh', 'UPDATE_REPAIR.bat', 'update-repair.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
   const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
@@ -99,22 +99,31 @@ test('START.bat: runs from its own folder, checks Node first, quotes paths, paus
   for (const gone of ['bootstrap.bat', 'open_when_ready.bat', 'start.bat', 'setup.bat']) assert.ok(!fs.existsSync(path.join(__dirname, '..', gone)), `${gone} was folded into the launcher`);
 });
 
-test('launcher dry runs: menu choices 1-3 only (4 = alias of 3), update & repair needs no brain, unknown choice falls back to dashboard-only', () => {
+test('launcher dry runs: no flags = the dashboard start (no PaperMC), --choice 1-3 / --mode for scripts (4 = alias of 3), update & repair needs no brain', () => {
   const { spawnSync } = require('child_process');
-  const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, '..', 'launcher.js'), '--skip-check', '--dry-run', ...a], { encoding: 'utf8', env: { ...process.env, VEXBOT_NO_BROWSER: '1' } });
+  const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, '..', 'launcher.js'), '--skip-check', '--dry-run', ...a], { encoding: 'utf8', env: { ...process.env, VEXBOT_NO_BROWSER: '1', MCRL_VAULT: 'off' } });
   const train = run('--choice', '1', '--arenas', '60');
   assert.strictEqual(train.status, 0, train.stderr);
   assert.match(train.stdout, /rl\.hub/);
   assert.match(train.stdout, /"arenas":60/);
   assert.match(train.stdout, /Ctrl\+C \(the active brain is saved first\)/);
   assert.notStrictEqual(run('--choice', '1', '--arenas', '61').status, 0);
-  const screen = run('--choice', '2');
-  assert.strictEqual(screen.status, 0, screen.stderr);
-  assert.match(screen.stdout, /"mode":"screen","standby":true/);
-  assert.ok(!/"host"|"port"/.test(screen.stdout.split('\n').find((l) => l.includes('rl.hub'))), 'no host / port in the Screen Control command');
-  for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: launcher option 3 (Update & Repair) is the only updater entry point`);
+  for (const args of [['--choice', '2'], ['--mode', 'screen']]) {
+    const screen = run(...args);
+    assert.strictEqual(screen.status, 0, screen.stderr);
+    assert.match(screen.stdout, /"mode":"screen","standby":true/);
+    assert.ok(!/"host"|"port"/.test(screen.stdout.split('\n').find((l) => l.includes('rl.hub'))), 'no host / port in the Screen Control command');
+  }
+  assert.match(run('--mode', 'train', '--arenas', '7').stdout, /--local-server .*--mode train .*"mode":"train","arenas":7/);
+  assert.match(run('--mode', 'match').stdout, /--lazy-server .*--mode match --standalone .*"mode":"idle"/);
+  assert.notStrictEqual(run('--mode', 'nope').status, 0);
+  assert.notStrictEqual(run('--mode', 'train', '--choice', '1').status, 0);
+  for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: UPDATE_REPAIR.bat / update-repair.sh are the only updater entry points`);
   assert.match(fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8'), /launcher\.js/);
-  assert.match(run('--choice', '99').stdout, /Dashboard only/);
+  for (const out of [run().stdout, run('--choice', '99').stdout]) {
+    assert.match(out, /pick Training, Screen Control, 1v1 Match \(No Training\) or Fight Bot \(1v1 Me\) at the top/);
+    assert.match(out, /--lazy-server .*--mode idle --standalone .*"mode":"idle"/);
+  }
   const repair = run('--choice', '3');
   assert.strictEqual(repair.status, 0, repair.stderr);
   assert.ok(!/Brain:/.test(repair.stdout), 'Update & Repair never picks a brain');

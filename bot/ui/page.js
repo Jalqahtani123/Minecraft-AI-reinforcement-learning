@@ -13,7 +13,7 @@ module.exports = String.raw`<!doctype html>
     html, body { margin: 0; background: #090d16; color: #cbd5e1; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     [hidden] { display: none !important; }
   </style>
-  <!-- three@0.187.0 is bundled in viewer/vendor/: the wireframe view works 100% offline, no CDN. -->
+  <!-- three@0.187.0 is bundled in bot/ui/vendor/: the wireframe view works 100% offline, no CDN. -->
   <script type="importmap">
     { "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/" } }
   </script>
@@ -43,6 +43,15 @@ module.exports = String.raw`<!doctype html>
       </div>
       <button id="btn-stop" data-control hidden>Stop</button>
       <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Deploy to Server, Brains &amp; Skills, tuning, telemetry: one collapsible panel on the right">Control Hub</button>
+    </div>
+    <!-- idle mode picker: START.bat / start.sh open the dashboard here with nothing running. A full-width row of the top bar
+         (never an overlay over the arena); hidden as soon as a mode runs or Screen Control is open, back after Stop. -->
+    <div id="mode-pick" role="group" aria-label="Choose a mode" hidden>
+      <span class="pick-label">Choose a mode</span>
+      <button type="button" data-pick="train" data-control title="Starts the local PaperMC server on demand, then the RL training arenas (resumes your curriculum stage)">Training<small>PaperMC + RL arenas</small></button>
+      <button type="button" data-pick="screen" data-thispc title="Opens the Screen Control panel: the brain plays through your own Minecraft window, F8 / F9 start and stop (no PaperMC)">Screen Control<small>your Minecraft window, F8 / F9</small></button>
+      <button type="button" data-pick="match" data-control title="Red Team Brain vs Blue Team Brain: deterministic, inference only, nothing is learned or saved">1v1 Match (No Training)<small>Localhost Only or Connect to Server</small></button>
+      <button type="button" data-pick="fight" data-control title="Fight your trained brain 1v1 on localhost or send it to an external server">Fight Bot (1v1 Me)<small>localhost or an external server</small></button>
     </div>
   </header>
 
@@ -96,7 +105,7 @@ module.exports = String.raw`<!doctype html>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
 
-    <!-- Screen Control panel: launcher option 2 opens straight into it; it takes the place of the 3D view (never on top of it) -->
+    <!-- Screen Control panel: the mode picker / --mode screen open straight into it; it takes the place of the 3D view (never on top of it) -->
     <section id="screen-panel" aria-label="Screen Control" hidden>
       <div class="screen-head">
         <h2>Screen Control</h2>
@@ -112,6 +121,10 @@ module.exports = String.raw`<!doctype html>
           <figcaption id="screen-preview-note">Live vision preview (<code>/api/screen/debug.jpg</code>) appears here as soon as the Minecraft window is captured.</figcaption>
         </figure>
         <form id="screen-form" class="panel" autocomplete="off">
+          <!-- shown when Minecraft's options.txt has rawMouseInput:true (rl.keybinds raw_mouse_input) -->
+          <p id="screen-rawinput" class="screen-warn" role="alert" hidden><b>Raw Input is ON in Minecraft.</b> It can make the camera ignore or
+            misread the mouse movement Screen Control sends. In Minecraft set <b>Options &rarr; Controls &rarr; Mouse Settings &rarr; Raw Input: OFF</b>,
+            then start Screen Control.</p>
           <ol class="steps">
             <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Hold a sword in hotbar 1 (axe in 2, shield in your off-hand).</span></li>
             <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>

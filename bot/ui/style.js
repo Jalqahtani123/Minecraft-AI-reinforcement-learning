@@ -495,6 +495,24 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   .kpi small { font-size: 10px; }
 }
 
+/* Idle mode picker (START.bat / start.sh open the dashboard with nothing running): a full-width row of the top bar, not an overlay */
+#mode-pick { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 1px 0 3px; }
+#mode-pick .pick-label { flex: none; color: var(--dim); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-right: 2px; }
+#mode-pick button { flex: none; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 3px 12px;
+  border: 1px solid var(--line2); border-radius: 10px; background: #060a12; color: #fff; font-weight: 700; font-size: 13px; line-height: 1.2; white-space: nowrap; }
+#mode-pick button small { font-weight: 400; font-size: 11px; color: var(--dim); }
+#mode-pick button:hover:not(:disabled), #mode-pick button:focus-visible { border-color: var(--cyan); }
+#mode-pick button:disabled { opacity: .45; }
+/* the drawer (Brains & Skills, the 1v1 Match setup, ...) gets the full height while it is open; the picker is back when it closes */
+body:has(#drawer:not(.closed)) #mode-pick { display: none; }
+/* small windows / 125-150 % scaling: one slim line (the sub-labels stay in each button's tooltip) */
+@media (max-width: 1180px) { #mode-pick { padding: 0 0 2px; gap: 4px 6px; } #mode-pick button { padding: 3px 10px; font-size: 12px; } #mode-pick button small { display: none; } }
+
+/* Screen Control: Minecraft's Raw Input is on (options.txt rawMouseInput:true) */
+.screen-warn { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--amber, #f59e0b); border-radius: 8px; background: rgba(245, 158, 11, .12);
+  color: #fde68a; font-size: 13px; line-height: 1.4; }
+.screen-warn b { color: #fff; }
+
 /* Brains & Skills: external backup vault row */
 .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .vault .meta { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; opacity: 0.85; }

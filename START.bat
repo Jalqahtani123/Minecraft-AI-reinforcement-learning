@@ -1,9 +1,9 @@
 @echo off
-rem MC-RL-bot launcher: double-click this file (or run it from a terminal).
-rem It checks Java / Python / Node first, sets everything up on the first run, shows the menu, starts the local
-rem server + bot server + AI brain and opens the dashboard at http://localhost:3001. Ctrl+C stops everything
-rem and saves the active brain first. Menu: 1) Start Training  2) Screen Control Mode  3) Update and Repair Repository
-rem (option 3 keeps your brains, custom skills and settings; they are also backed up to the .mc-rl-bot-backups folder in your user profile).
+rem MC-RL-bot: double-click this file. No menu and no questions: it checks Java / Python / Node, sets everything up by itself
+rem on the first run, repairs config\, restores your brains from the backup folder if this folder is new, starts the dashboard
+rem and opens http://localhost:3001. Pick Training, Screen Control, 1v1 Match or Fight Bot there (the local Minecraft server
+rem starts only when a mode needs it). Ctrl+C here stops everything and saves the active brain first.
+rem Updating or repairing: double-click UPDATE_REPAIR.bat (keeps your brains, custom skills and settings).
 setlocal
 cd /d "%~dp0"
 title MC-RL-bot
@@ -21,6 +21,7 @@ set CODE=%ERRORLEVEL%
 if not "%CODE%"=="0" (
     echo.
     echo MC-RL-bot stopped with exit code %CODE%. Read the message above, fix it and start START.bat again.
+    echo If something is broken or out of date, double-click UPDATE_REPAIR.bat first.
     pause
 )
 endlocal & exit /b %CODE%

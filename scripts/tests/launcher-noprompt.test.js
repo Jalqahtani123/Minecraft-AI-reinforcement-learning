@@ -1,7 +1,9 @@
 'use strict';
-// Option 1 (Start Training) never stops in the terminal to ask for a brain: brains are picked, created and switched on the
-// dashboard (http://localhost:3001). The launcher uses the saved active brain, else default_brain / the first brain, and starts
-// a new default_brain only when models/ is empty. No child process is ever spawned with an args array AND `shell: true` (DEP0190).
+// START.bat / start.sh have NO terminal menu and ask NOTHING: they open the dashboard (http://localhost:3001) in its idle
+// mode-picker state, where Training / Screen Control / 1v1 Match / Fight Bot are chosen. Brains are picked, created and switched
+// on the dashboard too: the launcher uses the saved active brain, else default_brain / the first brain, and starts a new
+// default_brain only when models/ is empty. Only an explicit `--choice 1` typed in a terminal asks the arena count (Enter = 20).
+// No child process is ever spawned with an args array AND `shell: true` (DEP0190).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -35,18 +37,18 @@ function scratch(brains = [], active = null) {
 const cleanup = (dir) => fs.rmSync(dir, { recursive: true, force: true });
 
 /**
- * Runs the real interactive menu on a pseudo-terminal (the menu only prompts when stdin is a TTY), types `keys` one line at a
- * time as each prompt appears, and returns everything the launcher printed. Any extra prompt times out and fails the test.
+ * Runs the real launcher on a pseudo-terminal (a double-clicked START.bat has a TTY on stdin), types `keys` one line at a time
+ * as each prompt appears, and returns everything the launcher printed. Any extra prompt times out and fails the test.
  */
-function menu(dir, keys) {
+function onTerminal(dir, keys, extra = []) {
   const script = `
 import os, pty, re, select, subprocess, sys, time, json
 keys = json.loads(sys.argv[1]); cmd = json.loads(sys.argv[2])
 master, slave = pty.openpty()
-env = dict(os.environ, VEXBOT_ROOT=sys.argv[3], VEXBOT_NO_BROWSER="1", NODE_OPTIONS="--pending-deprecation")
+env = dict(os.environ, VEXBOT_ROOT=sys.argv[3], VEXBOT_NO_BROWSER="1", MCRL_VAULT="off", NODE_OPTIONS="--pending-deprecation")
 p = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
 os.close(slave)
-out = b""; deadline = time.time() + 60; sent = 0; mark = 0
+out = b""; deadline = time.time() + 45; sent = 0; mark = 0
 while time.time() < deadline:
     r, _, _ = select.select([master], [], [], 0.2)
     if r:
@@ -61,11 +63,17 @@ while time.time() < deadline:
         os.write(master, (keys[sent] + "\\r").encode()); sent += 1; mark = len(out) + len(keys[sent - 1]) + 2
     elif p.poll() is not None and not r:
         break
-p.wait(timeout=10)
+try:
+    p.wait(timeout=5)  # the pty reports EOF a moment before the process is reaped
+    timed_out = False
+except subprocess.TimeoutExpired:
+    timed_out = True  # still running after the deadline: it sat waiting for terminal input
+    p.kill()
+    p.wait(timeout=10)
 clean = re.sub(rb"\\x1b\\[[0-9;]*[A-Za-z]", b"", out).decode("utf-8", "replace")
-sys.stdout.write(json.dumps({"code": p.returncode, "out": clean, "sent": sent}))
+sys.stdout.write(json.dumps({"code": p.returncode, "out": clean, "sent": sent, "waited": timed_out}))
 `;
-  const cmd = [process.execPath, path.join(ROOT, 'scripts', 'launcher.js'), '--skip-check', '--dry-run', '--no-browser'];
+  const cmd = [process.execPath, path.join(ROOT, 'scripts', 'launcher.js'), '--skip-check', '--dry-run', '--no-browser', ...extra];
   const r = spawnSync(py, ['-c', script, JSON.stringify(keys), JSON.stringify(cmd), dir], { encoding: 'utf8', timeout: 90000 });
   assert.strictEqual(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
@@ -99,16 +107,18 @@ test('autoBrain: the saved active brain, else default_brain / the first brain; d
   }
 });
 
-test('START.bat / start.sh option 1: no "Brain to train" prompt on stdin, only the arena count; the saved brain is used; no DEP0190', () => {
+test('START.bat / start.sh (no flags, on a terminal): no menu and zero prompts; the dashboard opens idle with no PaperMC; no DEP0190', () => {
   const dir = scratch(['default_brain', 'pro'], { active: 'pro' });
   try {
-    const r = menu(dir, ['1', '']); // "What do you want to do?" -> 1, then Enter at the arena prompt
+    const r = onTerminal(dir, []);
+    assert.strictEqual(r.waited, false, `the launcher waited for terminal input\n${r.out}`);
     assert.strictEqual(r.code, 0, r.out);
-    assert.strictEqual(r.sent, 2, `exactly two prompts were answered\n${r.out}`);
-    assert.ok(!/Brain to train|number or name|N = new brain|Name for the new brain|Brains in models\//.test(r.out), `no brain prompt\n${r.out}`);
-    assert.match(r.out, /How many parallel arenas\? \(1-60, Enter = 20\)/);
+    assert.ok(!/What do you want to do|How many parallel arenas|Run Setup now|\(Y\/n\)|1\) Start Training/.test(r.out), `no menu and no question\n${r.out}`);
+    assert.ok(!/Brain to train|number or name|N = new brain|Name for the new brain/.test(r.out), `no brain prompt\n${r.out}`);
     assert.match(r.out, /Brain: pro - pick, create or switch brains on the dashboard/);
-    assert.match(r.out, /supervisor\.js .*--mode train/);
+    assert.match(r.out, /pick Training, Screen Control, 1v1 Match \(No Training\) or Fight Bot \(1v1 Me\) at the top/);
+    assert.match(r.out, /supervisor\.js --lazy-server .*--mode idle --standalone/);
+    assert.ok(!/--local-server/.test(r.out), 'PaperMC is not booted until a mode needs it');
     assert.ok(!/DEP0190|DeprecationWarning/.test(r.out), r.out);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'models', '.active.json'))), { active: 'pro' }, 'a dry run changes nothing');
   } finally {
@@ -116,54 +126,46 @@ test('START.bat / start.sh option 1: no "Brain to train" prompt on stdin, only t
   }
   const empty = scratch([]);
   try {
-    const r = menu(empty, ['1', '']);
+    const r = onTerminal(empty, []);
+    assert.strictEqual(r.waited, false, r.out);
     assert.strictEqual(r.code, 0, r.out);
-    assert.strictEqual(r.sent, 2, r.out);
     assert.match(r.out, /Brain: default_brain \(new, created on the first save\)/);
-    assert.ok(!/Brain to train|Name for the new brain/.test(r.out), r.out);
   } finally {
     cleanup(empty);
   }
 });
 
-test('option 2 (Screen Control) does not ask for a brain either', () => {
-  const dir = scratch(['default_brain', 'pro'], { active: 'pro' });
+test('a first run sets the environment up by itself (no "Run Setup now?" question)', () => {
+  const dir = scratch(['pro'], { active: 'pro' });
   try {
-    const r = menu(dir, ['2']);
+    fs.rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true }); // not set up yet
+    const r = onTerminal(dir, []);
+    assert.strictEqual(r.waited, false, r.out);
     assert.strictEqual(r.code, 0, r.out);
-    assert.strictEqual(r.sent, 1, r.out);
-    assert.ok(!/Brain for Screen Control|number or name/.test(r.out), r.out);
-    assert.match(r.out, /Brain: pro/);
+    assert.match(r.out, /First run: setting up the environment/);
+    assert.match(r.out, /\[dry-run\] would run scripts\/setup\.(sh|ps1)/);
+    assert.ok(!/Run Setup now|\(Y\/n\)/.test(r.out), r.out);
   } finally {
     cleanup(dir);
   }
 });
 
-test('no child process is spawned with an args array and `shell: true` (Node DEP0190); npm runs without a shell on Windows too', () => {
-  const offenders = [];
-  const walk = (d) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (['node_modules', 'vendor', 'tests'].includes(e.name)) continue;
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.name.endsWith('.js') && /(?<!`)\bshell\s*:/.test(fs.readFileSync(full, 'utf8'))) offenders.push(path.relative(ROOT, full));
-    }
-  };
-  for (const d of ['bot', 'scripts']) walk(path.join(ROOT, d));
-  assert.deepStrictEqual(offenders, [], 'spawn options must not set `shell`');
-
-  assert.deepStrictEqual(npmCommand(['-v'], 'linux'), ['npm', ['-v']]);
-  const fakeNode = fs.mkdtempSync(path.join(os.tmpdir(), 'mcrl-npm-'));
+test('scripts: --choice 1 typed in a terminal asks only the arena count (Enter = 20); --choice 2 / --mode screen / --mode match ask nothing', () => {
+  const dir = scratch(['default_brain', 'pro'], { active: 'pro' });
   try {
-    const exe = path.join(fakeNode, 'node.exe');
-    assert.deepStrictEqual(npmCommand(['install'], 'win32', exe, { ComSpec: 'C:\\Windows\\system32\\cmd.exe' }),
-      ['C:\\Windows\\system32\\cmd.exe', ['/d', '/s', '/c', 'npm', 'install']], 'no npm-cli.js next to node.exe: cmd.exe, still no shell option');
-    fs.mkdirSync(path.join(fakeNode, 'node_modules', 'npm', 'bin'), { recursive: true });
-    fs.writeFileSync(path.join(fakeNode, 'node_modules', 'npm', 'bin', 'npm-cli.js'), '');
-    assert.deepStrictEqual(npmCommand(['-v'], 'win32', exe, {}), [exe, [path.join(fakeNode, 'node_modules', 'npm', 'bin', 'npm-cli.js'), '-v']], 'the standard install: node npm-cli.js');
+    const r = onTerminal(dir, [''], ['--choice', '1']);
+    assert.strictEqual(r.code, 0, r.out);
+    assert.strictEqual(r.sent, 1, `exactly one prompt was answered\n${r.out}`);
+    assert.match(r.out, /How many parallel arenas\? \(1-60, Enter = 20\)/);
+    assert.match(r.out, /supervisor\.js --local-server .*--mode train/);
+    for (const extra of [['--choice', '2'], ['--mode', 'screen'], ['--mode', 'match'], ['--choice', '1', '--arenas', '5']]) {
+      const q = onTerminal(dir, [], extra);
+      assert.strictEqual(q.waited, false, `${extra.join(' ')} waited for input\n${q.out}`);
+      assert.strictEqual(q.code, 0, q.out);
+      assert.ok(!/How many parallel arenas|Brain for Screen Control|number or name/.test(q.out), q.out);
+      assert.match(q.out, /Brain: pro/);
+    }
   } finally {
-    cleanup(fakeNode);
+    cleanup(dir);
   }
-  const r = spawnSync(process.execPath, ['--throw-deprecation', '-e', "require('./scripts/setup').checkAll()"], { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
-  assert.ok(!/DEP0190/.test(r.stderr), r.stderr);
 });

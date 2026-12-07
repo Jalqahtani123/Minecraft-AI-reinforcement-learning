@@ -41,7 +41,8 @@ FOCUS_HINT = "Focus Minecraft (unpaused) to begin"
 RAW_INPUT_NOTE = "Set Raw Input: OFF in Minecraft > Options > Controls > Mouse Settings so the camera follows SendInput."
 TEST_TURN_DEG = 30.0  # the Test Move camera nudge (turned right, then back)
 TEST_STEPS = 10  # 10 x 50 ms each way = about 1 second in total
-UNTRAINED_WARNING = "Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight"
+RAW_INPUT_WARNING = "Raw Input is ON in Minecraft (options.txt rawMouseInput:true): set Options > Controls > Mouse Settings > Raw Input: OFF"
+UNTRAINED_WARNING = "Brain has 0 training steps — pick Training on the dashboard first so it learns to aim and fight"
 
 
 def untrained_warning(meta: dict | None) -> str | None:
@@ -441,6 +442,8 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
         backend = WindowsInput()
     sc = settings.get("screen", {})
     keymap = load_keybinds(settings)
+    if keymap.get("raw_mouse_input"):
+        print(f"[screen] {RAW_INPUT_WARNING}")
     ctl = ScreenController(settings, backend, keymap=keymap, active=active)
     fov = float(sc.get("fov") or keymap.get("fov") or 70.0)
     if source is None:
