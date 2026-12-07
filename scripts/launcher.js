@@ -165,7 +165,7 @@ function parseArenas(value) {
 /** "How many parallel arenas?" - Enter (blank) = 20, anything else must be a whole number from 1 to 60. */
 async function promptArenas(ask) {
   for (;;) {
-    const answer = String(await ask(`How many parallel arenas? (1-${MAX_ARENAS}, press Enter for ${DEFAULT_ARENAS}): `, String(DEFAULT_ARENAS))).trim();
+    const answer = String(await ask(`How many parallel arenas? (1-${MAX_ARENAS}, Enter = ${DEFAULT_ARENAS}): `, String(DEFAULT_ARENAS))).trim();
     if (!answer) return DEFAULT_ARENAS;
     const n = /^\d+$/.test(answer) ? Number(answer) : NaN;
     if (Number.isInteger(n) && n >= 1 && n <= MAX_ARENAS) return n;
@@ -229,6 +229,7 @@ function supervisorCommand(request) {
 async function chooseBrain(choice, opts, models, ask, interactive) {
   let pick = { name: opts.brain || models.selection().active };
   if (opts.newBrain) pick = { create: opts.newBrain };
+  else if (!opts.brain && !models.names().length && !interactive) pick = { create: pick.name || 'default_brain' }; // fresh install: start a new brain
   else if (interactive) {
     // Brains are created / renamed / switched on the dashboard; here only the remembered one is offered (Enter = keep it).
     pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain to play' : 'Brain to fight', { allowNew: choice === 1 });

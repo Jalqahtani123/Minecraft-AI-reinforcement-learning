@@ -28,7 +28,7 @@ const quiet = (fn) => async () => {
 test('arena prompt: the exact question, Enter (blank) = 20', async () => {
   const { ask, asked } = scripted(['']);
   assert.strictEqual(await promptArenas(ask), 20);
-  assert.strictEqual(asked[0], 'How many parallel arenas? (1-60, press Enter for 20): ');
+  assert.strictEqual(asked[0], 'How many parallel arenas? (1-60, Enter = 20): ');
   assert.strictEqual(await promptArenas(scripted(['   ']).ask), 20);
 });
 
