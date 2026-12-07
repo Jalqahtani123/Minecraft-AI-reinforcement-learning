@@ -1,6 +1,6 @@
 'use strict';
 
-// Screen Control settings helper. The screen itself is handled in Python (rl/vision.py captures your Minecraft window,
+// Screen Control settings helper. The screen itself is handled in Python (rl/screen_vision.py captures your Minecraft window,
 // rl/screen_control.py sends the input): Node does no server lookup and joins no world for Screen Control.
 
 const fs = require('fs');

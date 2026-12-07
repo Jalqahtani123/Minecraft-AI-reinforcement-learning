@@ -341,4 +341,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };
+module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };

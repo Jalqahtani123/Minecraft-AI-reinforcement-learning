@@ -13,6 +13,7 @@ mistake other tall objects for one. When nothing plausible is on screen the stat
 """
 from __future__ import annotations
 
+import importlib.util
 import math
 import threading
 import time
@@ -41,6 +42,25 @@ OBS_DIM = len(OBS_FIELDS)
 
 class VisionError(RuntimeError):
     pass
+
+
+def ensure_dependencies(install: bool = True) -> None:
+    """opencv-python-headless and mss are imported lazily; if one is missing, pip-install it once (Screen Control startup)."""
+    import importlib
+    import subprocess
+    import sys
+    need = [(mod, pkg) for mod, pkg in (("cv2", "opencv-python-headless>=4.9"), ("mss", "mss>=9.0"))
+            if importlib.util.find_spec(mod) is None]
+    if not need:
+        return
+    pkgs = [pkg for _, pkg in need]
+    if not install:
+        raise VisionError(f"Screen Control needs {', '.join(pkgs)}: pip install {' '.join(pkgs)}")
+    print(f"[screen] installing missing packages: {' '.join(pkgs)}", flush=True)
+    r = subprocess.run([sys.executable, "-m", "pip", "install", *pkgs], capture_output=True, text=True)
+    importlib.invalidate_caches()
+    if r.returncode != 0 or any(importlib.util.find_spec(m) is None for m, _ in need):
+        raise VisionError(f"Could not install {' '.join(pkgs)} automatically ({(r.stderr or r.stdout).strip()[-200:]}). Run: pip install {' '.join(pkgs)}")
 
 
 def _cv2():
@@ -166,7 +186,9 @@ def measure(det: Detection, vfov_deg: float = DEFAULT_VFOV) -> dict:
     pitch_err = math.atan2(det.frame_h / 2.0 - det.cy, f)
     dist = PLAYER_HEIGHT * f / max(det.h, 1.0)
     on_target = det.x0 <= det.frame_w / 2.0 <= det.x1 and det.y0 <= det.frame_h / 2.0 <= det.y1
-    return {"yaw_err": yaw_err, "pitch_err": pitch_err, "dist": dist, "ray_on_hitbox": on_target}
+    return {"yaw_err": yaw_err, "pitch_err": pitch_err, "dist": dist, "ray_on_hitbox": on_target,
+            "yaw_offset": _clamp((det.cx - det.frame_w / 2.0) / (det.frame_w / 2.0), -1, 1),  # -1 left edge .. 1 right edge
+            "pitch_offset": _clamp((det.frame_h / 2.0 - det.cy) / (det.frame_h / 2.0), -1, 1)}  # -1 bottom .. 1 top
 
 
 def _clamp(v, lo, hi):
@@ -279,7 +301,7 @@ class MssCapture:
         with mss.mss() as sct:  # mss objects belong to the thread that made them
             while not self._stop.is_set():
                 t0 = time.monotonic()
-                rect = self.backend.client_rect() if self.window_word in self.backend.foreground_title().lower() else None
+                rect = self.backend.client_rect() if self.backend.foreground_title().lower().lstrip("*").startswith(self.window_word) else None
                 if rect and rect[2] > 16 and rect[3] > 16:
                     try:
                         shot = sct.grab({"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]})

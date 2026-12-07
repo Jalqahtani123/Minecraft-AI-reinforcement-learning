@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from rl.config import load_settings
-from rl.vision import (NO_TARGET, OBS_DIM, Detection, ListSource, Observer, Pipeline, VisionError, build_obs, detect_target,
+from rl.screen_vision import (NO_TARGET, OBS_DIM, Detection, ListSource, Observer, Pipeline, VisionError, build_obs, detect_target,
                        focal_px, measure)
 
 W, H = 854, 480
@@ -86,6 +86,13 @@ class Measurements(unittest.TestCase):
         self.assertGreater(above["pitch_err"], 0)
         self.assertGreater(measure(self.det(W / 2, H / 2, 50))["dist"], centred["dist"], "smaller box = farther away")
 
+    def test_normalized_offsets_are_minus_one_to_one(self):
+        self.assertAlmostEqual(measure(self.det(W / 2, H / 2, 100))["yaw_offset"], 0)
+        self.assertAlmostEqual(measure(self.det(W, H / 2, 100))["yaw_offset"], 1)
+        self.assertAlmostEqual(measure(self.det(0, H / 2, 100))["yaw_offset"], -1)
+        self.assertAlmostEqual(measure(self.det(W / 2, 0, 100))["pitch_offset"], 1)
+        self.assertEqual(measure(self.det(W * 3, H * 3, 100))["yaw_offset"], 1, "clamped")
+
     def test_distance_is_close_to_the_truth_on_a_rendered_figure(self):
         det = detect_target(scene((427, 140, 200)))
         d = measure(det)["dist"]
@@ -114,6 +121,24 @@ class Observation(unittest.TestCase):
         stacker.reset_rows(np.array([0]))
         out = stacker.push(row)
         self.assertEqual(out.shape, (1, s["env"]["obs_dim"] * stack))
+
+    def test_non_visual_fields_use_safe_combat_defaults(self):
+        from rl.screen_vision import OBS_FIELDS
+        obs = Observer(OBS_DIM).observation(Detection(427 - 40, 100, 427 + 40, 260, W, H, 0.9), 1.0)
+        idx = {n: i for i, n in enumerate(OBS_FIELDS)}
+        for name in ("hp", "t_hp", "cooldown", "on_ground", "t_on_ground", "edge_dist", "t_edge_dist"):
+            self.assertEqual(float(obs[idx[name]]), 1.0, name)  # self_health / target_health / attack_cooldown / on_ground = 1.0
+        for name in ("hurt_recent", "blocking", "busy", "sprinting", "self_in_web"):
+            self.assertEqual(float(obs[idx[name]]), 0.0, name)
+        self.assertAlmostEqual(float(obs[idx["yaw_err"]]), 0.0, places=5, msg="centred target = no turning")
+
+    def test_missing_packages_are_reported_not_crashed(self):
+        import importlib.util
+        from unittest import mock
+        from rl.screen_vision import ensure_dependencies
+        with mock.patch.object(importlib.util, "find_spec", return_value=None):
+            with self.assertRaises(VisionError):
+                ensure_dependencies(install=False)
 
     def test_features_map_the_measurements(self):
         ob = Observer(OBS_DIM)

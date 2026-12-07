@@ -52,13 +52,30 @@ class Focus(unittest.TestCase):
         c = self.make(b)
         c.apply([1, 0, 0, 0, 1, 0, 0, 0, 0])
         self.assertEqual(b.events, [])
-        self.assertIn("not focused", c.status())
+        self.assertEqual(c.status(), "Focus Minecraft (unpaused) to begin")
         w = c.take_warning()
         self.assertIn("Discord", w)
         self.assertIsNone(c.take_warning(), "announced once")
         b.title = "Minecraft 1.21.11"
         c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
         self.assertIsNone(c.warning)
+
+    def test_title_must_start_with_minecraft_and_the_cursor_must_be_locked(self):
+        b = Backend(title="Notes about Minecraft - Chrome")
+        b.locked = True
+        b.cursor_locked = lambda: b.locked
+        c = self.make(b)
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(b.events, [], "a title that merely contains Minecraft is not the game")
+        b.title = "Minecraft 1.21.11 - Singleplayer"
+        b.locked = False  # Esc menu / inventory: cursor visible
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(b.events, [])
+        self.assertIn("Focus Minecraft (unpaused) to begin", c.status())
+        self.assertIn("Raw Input: OFF", c.take_warning())
+        b.locked = True
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertTrue(any(e[0] == "key" and e[2] for e in b.events), "unpaused: input flows")
 
     def test_idle_reason_is_reported_instead_of_a_silent_in_control(self):
         c = self.make(Backend())

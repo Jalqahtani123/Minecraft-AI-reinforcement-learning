@@ -1,5 +1,5 @@
 """Screen Control: turn MC-RL-bot's actions into real keyboard / mouse input for YOUR Minecraft window.
-The opponent is found on screen by rl/vision.py (no server, no observer bot, no PaperMC).
+The opponent is found on screen by rl/screen_vision.py (no server, no observer bot, no PaperMC).
 
 Safety first:
   * F8 starts control (once the Minecraft window is focused) and stops it again: every key and mouse button
@@ -37,6 +37,8 @@ class ScreenError(RuntimeError):
 MOUSEEVENTF_MOVE = 0x0001  # relative motion only (the absolute flag is 0x8000)
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0001, 0x0002, 0x0008
 _INT32 = 2 ** 31 - 1
+FOCUS_HINT = "Focus Minecraft (unpaused) to begin"
+RAW_INPUT_NOTE = "Set Raw Input: OFF in Minecraft > Options > Controls > Mouse Settings so the camera follows SendInput."
 TEST_TURN_DEG = 30.0  # the Test Move camera nudge (turned right, then back)
 TEST_STEPS = 10  # 10 x 50 ms each way = about 1 second in total
 UNTRAINED_WARNING = "Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight"
@@ -98,7 +100,7 @@ class ScreenController:
         self._announced = None
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
         self.turn_deg = self.pitch_deg = 0.0  # camera turn we sent since the last take_turn() (vision removes it from d_yaw)
-        self.pipeline = None  # rl.vision.Pipeline, set by make_screen_controller (frames come from your own window)
+        self.pipeline = None  # rl.screen_vision.Pipeline, set by make_screen_controller (frames come from your own window)
 
     def take_turn(self) -> tuple[float, float]:
         """(yaw, pitch) in radians we turned the camera since the last call (+yaw = left, +pitch = up)."""
@@ -111,7 +113,12 @@ class ScreenController:
         self.armed_at = self.clock() + self.countdown_s
 
     def in_minecraft(self) -> bool:
-        return self.window_word in self.backend.foreground_title().lower()
+        """The focused window's title starts with the window word ("Minecraft") - Fabric / Forge / vanilla titles do."""
+        return self.backend.foreground_title().lower().lstrip("*").startswith(self.window_word)
+
+    def input_ready(self) -> bool:
+        """Minecraft is focused AND the mouse is grabbed (a visible cursor means Esc menu / inventory / chat)."""
+        return self.in_minecraft() and bool(getattr(self.backend, "cursor_locked", lambda: True)())
 
     def start(self) -> None:
         self.active = True
@@ -132,7 +139,7 @@ class ScreenController:
         if self.countdown_left() > 0:
             return f"starting in {self.countdown_left():.0f}s - click into Minecraft"
         if not self.focused:
-            return "paused: Minecraft window not focused - click into Minecraft"
+            return FOCUS_HINT
         return f"in control, idle: {self.reason}" if self.reason else "in control"
 
     def take_warning(self) -> str | None:
@@ -242,12 +249,12 @@ class ScreenController:
         if not self.active or self.countdown_left() > 0:
             return
         was = self.focused
-        self.focused = self.in_minecraft()
+        self.focused = self.input_ready()
         self.reason = reason if action is None else None
         if not self.focused:
             if was or self.warning is None:
-                self.warning = f"Screen Control is paused: the Minecraft window is not focused (current window: '{self.backend.foreground_title()[:40]}'). Click into Minecraft."
-        elif self.warning and "not focused" in self.warning:
+                self.warning = f"{FOCUS_HINT} (current window: '{self.backend.foreground_title()[:40]}'). {RAW_INPUT_NOTE}"
+        elif self.warning and "Focus Minecraft" in self.warning:
             self.warning = None
         if getattr(self.backend, "failures", 0) > self._fails:
             self._fails = getattr(self.backend, "failures", 0)
@@ -361,6 +368,19 @@ class WindowsInput:
         data = {"x1": 1, "x2": 2}.get(which, 0)  # XBUTTON1 / XBUTTON2
         self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(0, 0, data, flags[which][0 if down else 1], 0, 0)))
 
+    def cursor_locked(self) -> bool:
+        """True while Minecraft has grabbed the mouse (GetCursorInfo reports a hidden cursor: no menu / Esc / chat open)."""
+        from ctypes import wintypes
+
+        class CURSORINFO(self.ct.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hCursor", wintypes.HANDLE), ("ptScreenPos", wintypes.POINT)]
+
+        ci = CURSORINFO()
+        ci.cbSize = self.ct.sizeof(CURSORINFO)
+        if not self.user32.GetCursorInfo(self.ct.byref(ci)):
+            return True  # cannot tell: do not block
+        return not (ci.flags & 1)  # CURSOR_SHOWING
+
     def f8_pressed(self) -> bool:
         return bool(self.user32.GetAsyncKeyState(VK_F8) & 0x8001)
 
@@ -386,7 +406,8 @@ class WindowsInput:
 
 def make_screen_controller(settings: dict, active: bool = True, source=None) -> ScreenController:
     """Controller + the vision pipeline that feeds it. `source` replaces the live window capture (tests / dry runs)."""
-    from rl.vision import MssCapture, Observer, Pipeline
+    from rl.screen_vision import MssCapture, Observer, Pipeline, ensure_dependencies
+    ensure_dependencies()  # pip-installs mss / opencv-python-headless once if they are missing
     if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
         raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). Use Fight Bot instead.")
     if os.name != "nt":

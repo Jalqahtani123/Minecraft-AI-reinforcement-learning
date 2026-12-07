@@ -109,11 +109,30 @@ test('the vision observation builder (Python) is identical to buildObs in bot/ob
     yaw_err: -0.31, pitch_err: 0.12, d_yaw: 0.004, d_pitch: -0.002, t_v_forward: 0.05, t_v_right: -0.03, t_vy: 0, dist: 4.25, ray_on_hitbox: true,
     hp: 20, on_ground: true, cooldown: 0.5, t_hp: 20, t_on_ground: true, enemies_near: 1, edge_dist: 1, t_edge_dist: 1, t_facing_me: 9, allies_near: 0,
   };
-  const code = `import json,sys\nfrom rl.vision import build_obs, OBS_FIELDS\nprint(json.dumps({"fields": OBS_FIELDS, "obs": build_obs(json.loads(sys.argv[1]))}))`;
+  const code = `import json,sys\nfrom rl.screen_vision import build_obs, OBS_FIELDS\nprint(json.dumps({"fields": OBS_FIELDS, "obs": build_obs(json.loads(sys.argv[1]))}))`;
   const r = spawnSync(findPython(), ['-c', code, JSON.stringify(features)], { cwd: ROOT, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr);
   const py = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.deepStrictEqual(py.fields, O.OBS_FIELDS);
   assert.strictEqual(py.obs.length, O.OBS_DIM);
   assert.deepStrictEqual(py.obs, O.buildObs(features));
+});
+
+test('option 2 passes the prerequisite check without Java (PaperMC is never started); training still needs it', { skip: process.platform === 'win32' }, () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'mcrl-nojava-'));
+  fs.symlinkSync(process.execPath, path.join(bin, path.basename(process.execPath)));
+  for (const tool of ['npm', 'npx']) {
+    const real = spawnSync('sh', ['-c', `readlink -f $(command -v ${tool})`], { encoding: 'utf8' }).stdout.trim();
+    if (real) fs.symlinkSync(real, path.join(bin, tool));
+  }
+  const py = findPython();
+  const pyPath = spawnSync(py, ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).stdout.trim();
+  fs.symlinkSync(pyPath, path.join(bin, path.basename(pyPath)));
+  const run = (choice) => spawnSync(process.execPath, ['-e', `process.exit(require('./scripts/launcher').checkPrerequisites(${choice}) ? 0 : 3)`], {
+    cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: bin, JAVA_HOME: '' },
+  });
+  const screen = run(2);
+  assert.strictEqual(screen.status, 0, screen.stdout + screen.stderr);
+  assert.ok(!/Java/.test(screen.stdout), 'no Java complaint for Screen Control');
+  assert.strictEqual(run(1).status, 3, 'Training without Java is still reported');
 });

@@ -238,7 +238,7 @@ class Manager {
         break;
       }
       case 'screen':
-        // Screen Control is client-side: Python captures your Minecraft window (rl/vision.py) and sends the input.
+        // Screen Control is client-side: Python captures your Minecraft window (rl/screen_vision.py) and sends the input.
         // Node only shows the dashboard; no bot joins any server and no arenas run.
         this.shutdownArenas();
         await this._stopSolo();

@@ -29,7 +29,7 @@ from rl.brains import build_inference_model, ensure_brains
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
-from rl.vision import VisionError
+from rl.screen_vision import VisionError
 from rl.netinfo import dashboard_banner
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
@@ -67,7 +67,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     screen = None
     if mode == "screen":
         standby = bool(request.get("standby"))  # launcher option 2: wait for F8 / the dashboard button
-        try:  # no server, no observer bot: the opponent is found on screen (rl/vision.py)
+        try:  # no server, no observer bot: the opponent is found on screen (rl/screen_vision.py)
             screen = (controller_factory or make_screen_controller)(settings, active=not standby)
         except (ScreenError, VisionError) as exc:
             print(f"\n{exc}")
