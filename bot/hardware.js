@@ -6,9 +6,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ROOT } = require('./config');
+const { CONFIG_DIR, readSettings, readObject, updateSettings } = require('./config');
 
-const SETTINGS_FILE = path.join(ROOT, 'config', 'settings.json');
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
 const COMPUTE_OPTIONS = [
   { id: 'auto', label: 'Auto (Fastest Available)' },
   { id: 'cpu', label: 'CPU (Any PC)' },
@@ -32,12 +32,13 @@ function validateHardware(body = {}) {
 }
 
 function readHardware(file = SETTINGS_FILE) {
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const s = readSettings(file);
   return { compute_device: s.compute_device || 'auto', custom_device: s.custom_device || '' };
 }
 
 /** Rewrites only the two keys (the rest of the hand-formatted file stays byte-identical), temp file + rename. */
 function writeHardwareAtomic(file, hw) {
+  if (!readObject(file)) updateSettings(file, () => {}); // deleted / broken while running: rebuilt from the defaults first
   let text = fs.readFileSync(file, 'utf8');
   for (const key of ['compute_device', 'custom_device']) {
     const re = new RegExp(`("${key}"\\s*:\\s*)"[^"\\n]*"`);

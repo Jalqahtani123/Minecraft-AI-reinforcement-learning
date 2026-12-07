@@ -193,6 +193,9 @@ Run "npm" @("install", "--no-audit", "--no-fund")
 
 New-Item -ItemType Directory -Force -Path "models", "logs", "local_server" | Out-Null
 
+Write-Host "Checking config/ (recreates missing or broken settings / rewards files from the built-in defaults)..." -ForegroundColor Cyan
+Run "node" @("bot/defaults.js")
+
 Write-Host "Setting up the local PaperMC 1.21.11 training server (local_server/)..." -ForegroundColor Cyan
 # Downloads the latest Paper build to local_server/paper.jar, writes eula.txt, server.properties,
 # bukkit.yml (connection-throttle: -1) and ops.json (Referee pre-opped at level 4).

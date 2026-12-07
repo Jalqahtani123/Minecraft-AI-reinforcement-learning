@@ -10,10 +10,13 @@ const { ROOT } = require('./config');
 
 const isWin = process.platform === 'win32';
 
+/** The project's virtual-env Python (it may not exist yet: Setup creates it). */
+const venvPython = () => path.join(ROOT, '.venv', isWin ? 'Scripts' : 'bin', isWin ? 'python.exe' : 'python');
+
+/** .venv first, then the Python on PATH. */
 function findPython() {
-  const venv = isWin ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, '.venv', 'bin', 'python');
-  if (fs.existsSync(venv)) return venv;
-  return isWin ? 'python' : 'python3';
+  const venv = venvPython();
+  return fs.existsSync(venv) ? venv : isWin ? 'python' : 'python3';
 }
 
 /** Runs python with `args` in the project root. Never rejects: resolves {code, stdout, stderr}. */
@@ -36,4 +39,4 @@ function runPython(args, { timeoutMs = 180000 } = {}) {
   });
 }
 
-module.exports = { findPython, runPython };
+module.exports = { venvPython, findPython, runPython };

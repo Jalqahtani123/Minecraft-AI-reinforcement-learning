@@ -10,12 +10,13 @@ __pycache__/
 .pytest_cache/
 
 # Your data stays local and is never overwritten by updates: brains (models/<name>/ folders, models/trash_backups/
-# incl. update backups and legacy zips) and your config copies. The shipped warm-up brain lives in rl/starter_brain/
-# (folder format, tracked) and is copied to models/default_brain/ on first start. No .zip is ever tracked.
+# incl. update backups and legacy zips) and your config copies (plus the <name>.broken copy kept when a config file was
+# unreadable). No brain ships with the repository and no .zip is ever tracked.
 models/*
 !models/.gitkeep
 config/settings.json
 config/rewards.json
+config/*.broken
 *.zip
 logs/
 *.log

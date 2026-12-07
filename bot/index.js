@@ -11,6 +11,8 @@ const { Manager, MODES } = require('./manager');
 const { Bridge } = require('./bridge');
 const log = require('./log');
 
+const LAUNCH_VIEWS = ['train', 'screen', 'play', 'idle'];
+
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
@@ -35,7 +37,9 @@ async function main() {
   const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
   const teamSize = arg('team-size') ? Number(arg('team-size')) : undefined;
   const bots = arg('bots') ? Number(arg('bots')) : undefined;
-  const manager = new Manager(cfg, { arenas, external, teamSize, bots, standalone: flag('standalone') }); // --standalone: Screen Control, no PaperMC
+  // --standalone: Screen Control, no PaperMC. --launch: the view the dashboard opens with (launcher option 1 = train, 2 = screen).
+  const launch = LAUNCH_VIEWS.includes(arg('launch')) ? arg('launch') : 'idle';
+  const manager = new Manager(cfg, { arenas, external, teamSize, bots, standalone: flag('standalone'), launch });
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);
   bridge.start();

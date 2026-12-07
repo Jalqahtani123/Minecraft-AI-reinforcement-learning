@@ -165,10 +165,8 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 .binds td { padding: 2px 6px; }
 .binds kbd { font: 700 12px var(--mono); padding: 1px 6px; border: 1px solid var(--cyan); border-radius: 4px; }
 .f8k { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid var(--amber); border-radius: 4px; }
-#screen-debug { width: 100%; max-width: 480px; border: 1px solid var(--line, #333); border-radius: 6px; display: block; margin: 6px 0; image-rendering: auto; }
-#screen-debug[hidden] { display: none; }
 #screen-vision.locked { color: var(--green, #3ddc84); font-weight: 700; }
-#wizard-status { text-align: center; margin-top: 8px; }
+#fight-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
 .rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
@@ -296,6 +294,28 @@ input[type="range"] { accent-color: var(--cyan); }
 .modeswitch { background: #060a12; border: 1px solid var(--line2); border-radius: 999px; padding: 2px; display: inline-flex; gap: 2px; }
 .modeswitch button { border: 0; border-radius: 999px; background: transparent; padding: 5px 14px; color: var(--dim); }
 body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] .modeswitch [data-ui="advanced"] { background: var(--cyan); color: #03121a; box-shadow: none; }
+/* compact mode switch (Training / Fight Bot / Screen Control): the only way modes change, no startup prompt */
+.modeswitch.go button { padding: 5px 11px; }
+.modeswitch.go button.on { background: var(--green, #22c55e); color: #03121a; font-weight: 700; }
+.modeswitch.go button:disabled { opacity: .45; }
+/* Screen Control panel: takes the place of the 3D view (the arena canvas and its HUD are hidden, never covered) */
+body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left { display: none; }
+#screen-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+#screen-panel[hidden] { display: none; }
+#stage-area:has(#drawer:not(.closed)) #screen-panel { right: 392px; }
+.screen-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.screen-head h2 { margin: 0; font-size: 18px; color: #fff; }
+.screen-live { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.screen-live .pill b { white-space: normal; font-size: 12px; }
+#screen-vision.locked { color: var(--green, #22c55e); }
+.screen-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.screen-preview { margin: 0; display: grid; gap: 6px; }
+.screen-preview figcaption { color: var(--dim); font-size: 12px; }
+#screen-debug { width: 100%; border: 1px solid var(--line2, #333); border-radius: 8px; display: block; background: #000; }
+#screen-debug[hidden] { display: none; }
+.screen-preview:has(#screen-debug[hidden]) { aspect-ratio: 16 / 9; border: 1px dashed var(--line2, #333); border-radius: 8px; place-items: center; padding: 16px; text-align: center; }
+#screen-status { min-height: 1.2em; }
+@media (max-width: 900px) { .screen-body { grid-template-columns: minmax(0, 1fr); } #stage-area:has(#drawer:not(.closed)) #screen-panel { right: 0; } }
 
 /* connection badge */
 .conn { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--panel2); font-size: 12px; font-weight: 600; white-space: nowrap; }

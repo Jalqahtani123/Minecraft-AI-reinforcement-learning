@@ -171,7 +171,7 @@ class BrainFolderTests(unittest.TestCase):
             (d / "rewards.json").write_text("{ hand edited, broken")
             cfg.ensure_local_config()
             self.assertEqual(json.loads((d / "rewards.json").read_text()), {"hit_landed": 1})
-            self.assertEqual(len(list(d.glob("rewards.json.unreadable-*"))), 1, "the broken file is kept, not destroyed")
+            self.assertEqual(len(list(d.glob("rewards.json.broken"))), 1, "the broken file is kept, not destroyed")
         finally:
             cfg.CONFIG_DIR = old
 

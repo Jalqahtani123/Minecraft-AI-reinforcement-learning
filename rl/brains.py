@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from rl.config import ROOT
+from rl.config import ROOT, read_json, write_json_atomic
 
 WEIGHTS, META, REWARDS = "weights.pt", "metadata.json", "rewards_snapshot.json"
 TRASH, BACKUP = "trash_backups", "backup_pre_refactor"
@@ -56,28 +56,6 @@ def clean_name(name) -> str:
 
 def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
-
-
-def write_json_atomic(path: Path, data) -> None:
-    """2-space JSON written to a temp file in the same folder, then renamed over `path`."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-            fh.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def read_json(path: Path, default=None):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
 
 
 def signature_of(model) -> dict:

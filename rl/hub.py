@@ -1,10 +1,10 @@
-"""START.bat backend: one Python process that waits for the dashboard's welcome wizard.
+"""START.bat backend: one Python process that waits for a mode request (the launcher's --request, or the dashboard's mode switch).
 
-    1. Start Learning Cycle  -> the 6-stage curriculum, resumed where it left off (rl.train.run_training)
-    2. Fight Bot             -> 1-10 PvpBot bots join the chosen server (rl.play.run_inference)
-    3. Screen Control     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
+    Training                 -> the 6-stage curriculum, resumed where it left off (rl.train.run_training)
+    Fight Bot                -> 1-10 PvpBot bots join the chosen server (rl.play.run_inference)
+    Screen Control           -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
-Starts idle: open http://localhost:3001 and click a card. Terminal commands (save, pause, duel, ...)
+Starts with the launcher's request (option 1 = training, option 2 = Screen Control standby) or idle; the dashboard's top-bar switch changes mode. Terminal commands (save, pause, duel, ...)
 work as in the terminal; Ctrl+C saves the active models/<brain>/ folder if training and exits cleanly.
 
     python -m rl.hub [--request '{"mode": "train"}']   # scripts/launcher.js passes the menu choice here
@@ -37,7 +37,7 @@ def main(argv=None) -> None:
     device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
     print(dashboard_banner(settings))
-    print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Screen Control in the browser. Ctrl+C here stops everything.")
+    print("Pick Training, Fight Bot or Screen Control at the top of the dashboard. Ctrl+C here stops everything.")
     terminal = Terminal().start()
     run(initial, settings, device, train_fn=run_training, play_fn=run_inference, terminal=terminal)
 

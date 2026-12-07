@@ -25,7 +25,7 @@ const { ROOT, load } = require('../bot/config');
 const { Models, validName } = require('../bot/models');
 const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts');
 const { SkillStore } = require('../bot/skills');
-const { findPython } = require('../bot/python');
+const { findPython, venvPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
 
 const isWin = process.platform === 'win32';
@@ -65,7 +65,6 @@ function checkPrerequisites(choice) {
   return false;
 }
 
-const venvPython = () => path.join(ROOT, '.venv', isWin ? 'Scripts/python.exe' : 'bin/python');
 const environmentReady = () => fs.existsSync(venvPython()) && fs.existsSync(path.join(ROOT, 'node_modules'));
 
 /** Runs scripts/setup.ps1 (Windows) or scripts/setup.sh. Exit code 2 = prerequisites missing (message already printed). */
@@ -81,8 +80,9 @@ function runSetup() {
   return r.status === null ? 1 : r.status;
 }
 
-function runUpdater() {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'updater.js')], { cwd: ROOT, stdio: 'inherit' });
+function runUpdater(dryRun = false) {
+  const args = [path.join(ROOT, 'scripts', 'updater.js'), ...(dryRun ? ['--dry-run'] : [])]; // --dry-run really is a dry run
+  const r = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
   return r.status === null ? 1 : r.status;
 }
 
@@ -206,12 +206,14 @@ function openWhenReady(port, tries = 120) {
   attempt(tries);
 }
 
-/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / Fight Bot is chosen later. */
+/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / Fight Bot is chosen later.
+ *  --launch tells the dashboard which view to open directly (option 1: training, option 2: the Screen Control panel), no chooser. */
 function supervisorCommand(request) {
   const standalone = request.mode === 'screen';
+  const bot = `--mode idle${standalone ? ' --standalone' : ''} --launch ${request.mode || 'idle'}`;
   return [
     process.execPath,
-    [path.join('scripts', 'supervisor.js'), ...(standalone ? ['--lazy-server'] : ['--local-server']), '--bot-early', '--bot', standalone ? '--mode idle --standalone' : '--mode idle', '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],
+    [path.join('scripts', 'supervisor.js'), ...(standalone ? ['--lazy-server'] : ['--local-server']), '--bot-early', '--bot', bot, '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],
   ];
 }
 
@@ -268,7 +270,7 @@ async function main() {
 
   if (choice === 4) {
     close();
-    process.exit(runUpdater());
+    process.exit(runUpdater(opts.dryRun));
   }
 
   // Upfront prerequisite check: every missing runtime is listed together, before anything is installed or started.

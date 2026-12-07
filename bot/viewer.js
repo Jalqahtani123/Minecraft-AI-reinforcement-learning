@@ -14,7 +14,7 @@
 //   POST /api/models/create {name}, /api/models/rename {name, to}, /api/models/duplicate {name, to?}, /api/models/purge {id}
 //   GET  /api/skills                     POST /api/skills {id, mode: active|frozen|off} | {modes: {id: mode}}, /api/skills/reset {id}       (skills/<id>/skill.json)
 //   POST /api/tuning/reset               restores config/rewards.json + the combat settings from the *.default.json files
-//   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (welcome wizard)
+//   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (the top-bar mode switch)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
 
@@ -24,11 +24,10 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
-const { ROOT } = require('./config');
+const { ROOT, persistRequireNameplate } = require('./config');
 const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { runPython } = require('./python');
-const { persistRequireNameplate } = require('./screen');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
@@ -362,6 +361,7 @@ class Viewer {
       info: this.info,
       server_ready: m.serverReady !== false || m.localServer === 'off', // standalone: PaperMC starts when Training / Fight Bot is clicked
       local_server: m.localServer,
+      launch: m.launch || 'idle',
       trainer: !!(m.bridge && m.bridge.control),
       notice: m.notice || null,
       fighters,
@@ -468,6 +468,7 @@ class Viewer {
       if (p === '/api/skills') return send(res, 200, this.skills.list());
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
       if (p === '/api/screen/debug.jpg') {
+        if (!this._isThisPc(req)) return send(res, 403, { error: 'The Screen Control preview shows this PC\'s screen, so it is only served to this PC (http://localhost:3001).' });
         const img = this.screenDebug;
         if (!img || Date.now() - this.screenDebugAt > 5000) return send(res, 404, { error: 'No Screen Control preview yet: start Screen Control and focus Minecraft.' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': img.length });

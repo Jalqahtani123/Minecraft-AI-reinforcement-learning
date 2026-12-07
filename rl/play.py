@@ -52,6 +52,17 @@ def _notice(bridge, text, level="error") -> None:
 HELLO_KEYS = ("host", "port", "kit", "microsoft")
 
 
+def screen_step(screen):
+    """One Screen Control vision tick: capture -> detect -> the same observation vector as in arenas, plus the ~5 FPS preview JPEG.
+    On standby (F8 / F9 not pressed yet) the detector still runs, so the dashboard shows the live preview and the target lock, but
+    the brain gets no observation (seen is False) and nothing is pressed until control is on. Returns (row, seen, jpg)."""
+    if not screen.pipeline.source.running:
+        screen.pipeline.start()
+    yaw_turn, pitch_turn = screen.take_turn() if screen.active else (0.0, 0.0)
+    row, seen = screen.pipeline.step(own_turn_rad=yaw_turn, own_pitch_rad=pitch_turn)
+    return row, bool(seen and screen.active), screen.pipeline.debug_jpeg()
+
+
 def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
     """Drive k PvpBot bots (one team) - or your own Minecraft window in screen mode - with one batched
     policy call per 50 ms tick. Writes nothing."""
@@ -62,7 +73,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     ckpt = ckpts.selection()["active"]  # brain folder name: models/<name>/
     if not ckpts.exists(ckpt):
         print("No trained brain found in models/. Start the learning cycle first. Pausing.")
-        _notice(bridge, "No trained model found in models/ - click Start Learning Cycle first.")
+        _notice(bridge, "No trained model found in models/ - click Training (top of the dashboard) first.")
         return {"mode": "idle"}
     screen = None
     if mode == "screen":
@@ -239,18 +250,10 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         obs = np.zeros((k, obs_dim), dtype=np.float32)
         ready = np.zeros(k, dtype=bool)
         if screen is not None:
-            # Vision instead of a server: capture (only while control is on) -> detect -> the same observation vector as in arenas.
-            if screen.active and not screen.pipeline.source.running:
-                screen.pipeline.start()
-            elif not screen.active and screen.pipeline.source.running:
-                screen.pipeline.stop()
-            if screen.active:
-                yaw_turn, pitch_turn = screen.take_turn()
-                row, seen = screen.pipeline.step(own_turn_rad=yaw_turn, own_pitch_rad=pitch_turn)
-                if seen:
-                    obs[0], ready[0] = row, True
-                    screen.patch_obs(obs[0])
-            jpg = screen.pipeline.debug_jpeg() if screen.active else None  # ~5 FPS live preview for the dashboard
+            row, seen, jpg = screen_step(screen)
+            if seen:
+                obs[0], ready[0] = row, True
+                screen.patch_obs(obs[0])
             if jpg:
                 bridge.notify({"type": "screen_debug", "jpg": base64.b64encode(jpg).decode("ascii")})
             time.sleep(0.05)  # the policy runs at the arenas' 20 ticks per second; frames are captured at 30-60 FPS on their own thread

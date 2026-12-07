@@ -8,63 +8,21 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULTS_FILE = path.join(__dirname, '..', 'config', 'rewards.default.json');
+const { CANONICAL_REWARDS, readObject, writeJsonAtomic, backupBroken } = require('./defaults');
 
-// Built-in canonical copy of config/rewards.default.json (a test keeps both identical). It is only used to RECREATE the file
-// if it was deleted or corrupted locally, so the bot never crashes on startup with ENOENT.
-const CANONICAL_REWARDS = Object.freeze({
-  hit_landed: 1.3,
-  sprint_crit_bonus: 2,
-  w_tap_combo_bonus: 1.1,
-  jump_reset_bonus: 0.6,
-  hit_select_bonus: 0.3,
-  strafe_switch_bonus: 0.05,
-  shield_disable_bonus: 1.4,
-  shield_block_bonus: 0.3,
-  wind_charge_play_bonus: 1,
-  pearl_play_bonus: 0.7,
-  cobweb_trap_bonus: 0.6,
-  bow_hit_bonus: 0.6,
-  smart_heal_bonus: 0.6,
-  wasted_heal_penalty: -0.5,
-  outnumbered_retreat_bonus: 0.1,
-  kill_win: 12,
-  death_loss: -8,
-  damage_taken: -0.5,
-  ring_out_penalty: -5,
-  missed_swing: -0.05,
-  early_swing_penalty: -0.15,
-  optimal_spacing_per_tick: 0.03,
-  facing_away_per_tick: -0.05,
-  spacing_min: 2.5,
-  spacing_max: 3,
-  facing_away_angle_deg: 45,
-});
-
-/** Reads the defaults file; when it is missing or not valid JSON it is recreated from the built-in copy (a broken one is kept as .broken). */
+/** Reads the defaults file; when it is missing or not valid JSON it is recreated from the built-in copy in bot/defaults.js (a broken one is kept as .broken). */
 function loadDefaultRewards(file = DEFAULTS_FILE) {
+  const data = readObject(file);
+  if (data) return { ...CANONICAL_REWARDS, ...data };
+  const had = fs.existsSync(file);
+  if (had) backupBroken(file);
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (data && typeof data === 'object' && !Array.isArray(data)) return { ...CANONICAL_REWARDS, ...data };
-    throw new SyntaxError('not an object');
-  } catch (err) {
-    if (err.code !== 'ENOENT') {
-      try {
-        fs.copyFileSync(file, `${file}.broken`);
-      } catch (_) {
-        /* nothing to keep */
-      }
-    }
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, `${JSON.stringify(CANONICAL_REWARDS, null, 2)}\n`);
-      fs.renameSync(tmp, file);
-      console.warn(`[rewards] ${path.basename(file)} was missing or unreadable: recreated it from the built-in defaults`);
-    } catch (_) {
-      /* read-only checkout: the in-memory defaults still work */
-    }
-    return { ...CANONICAL_REWARDS };
+    writeJsonAtomic(file, CANONICAL_REWARDS);
+    console.warn(`[rewards] ${path.basename(file)} was ${had ? 'unreadable' : 'missing'}: recreated it from the built-in defaults`);
+  } catch (_) {
+    /* read-only checkout: the in-memory defaults still work */
   }
+  return { ...CANONICAL_REWARDS };
 }
 
 const DEFAULT_REWARDS = loadDefaultRewards();
@@ -226,9 +184,7 @@ function readRewards(file) {
 /** Write via temp file + rename so the trainer never reads a half-written file. */
 function writeRewardsAtomic(file, values) {
   const ordered = Object.fromEntries(Object.keys(SPEC).map((k) => [k, values[k]]));
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(ordered, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(file, ordered);
   return ordered;
 }
 

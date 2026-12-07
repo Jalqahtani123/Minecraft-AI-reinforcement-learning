@@ -313,7 +313,7 @@ function applyFrame(fr) {
     shownArena = fr.arena;
     center = { x: 0, y: 0, z: 0 };
   }
-  updateChooser(fr);
+  updateView(fr);
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
   if (builtRadius !== fr.radius) {
@@ -594,16 +594,20 @@ function updateKeys(fr) {
 function updateHud(fr) {
   const i = fr.info || {};
   if (fr.mode === 'screen') {
-    if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
+    if (i.screen) $('screen-state').textContent = `${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
     const v = i.screen_vision;
     if (v) {
-      const lock = v.target_found ? `TARGET LOCKED | confidence ${Math.round((v.confidence || 0) * 100)}% | yaw ${v.yaw_offset >= 0 ? '+' : ''}${v.yaw_offset} | distance ${v.distance} blocks` : v.status;
-      $('screen-vision').textContent = `Vision: ${lock} | capture ${v.fps} FPS`;
+      const lock = v.target_found ? `LOCKED | ${Math.round((v.confidence || 0) * 100)}% | yaw ${v.yaw_offset >= 0 ? '+' : ''}${v.yaw_offset} | ${v.distance} blocks` : v.status;
+      $('screen-vision').textContent = `${lock} | ${v.fps} FPS`;
       $('screen-vision').classList.toggle('locked', !!v.target_found);
     }
-    screenPreview(fr.mode === 'screen' && i.screen_active);
+  } else if (document.body.classList.contains('screen-view')) {
+    $('screen-state').textContent = 'not running - click Start Screen Control, or focus Minecraft and press F8 / F9';
+    $('screen-vision').textContent = 'waiting for Minecraft';
+    $('screen-vision').classList.remove('locked');
   }
+  screenPreview(fr.mode === 'screen'); // the detector also runs on standby, so the preview shows before F8 / F9
   const badge = gpuText(i);
   $('gpu').textContent = badge;
   $('pill-hw').classList.toggle('cpu', badge.startsWith('CPU'));
@@ -834,11 +838,15 @@ function drawCharts() {
   }
 }
 
-// ---- access, startup chooser modal -----------------------------------------------------------------
+// ---- access, views (training / Screen Control panel), Fight Bot dialog ----------------------------------------
 let access = { role: 'host', can_control: true, this_pc: true };
 let lastNotice = 0;
-let chooserDismissed = false;
 let wasIdle = null;
+let everStarted = false;
+/** Training reports its curriculum stage as the mode (scripted, selfplay, ...): anything but idle / play / screen is training. */
+const isTraining = (mode) => !['idle', 'play', 'screen'].includes(mode);
+let lastViewMode = null;
+let screenWanted = null; // null until the first frame: then launcher option 2 (launch = 'screen') opens the panel directly
 
 function applyAccess(a) {
   if (!a) return;
@@ -852,14 +860,6 @@ function applyAccess(a) {
   if (a.pin) $('share-pin').textContent = a.pin;
 }
 
-let wizardCard = null;
-function openCard(name) {
-  wizardCard = wizardCard === name ? null : name;
-  document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', c.dataset.card === wizardCard));
-  $('fight-form').hidden = wizardCard !== 'fight';
-  $('screen-form').hidden = wizardCard !== 'screen';
-  if (wizardCard === 'screen') loadScreenBinds();
-}
 let bindsLoaded = 0;
 /** Detected Minecraft keybinds (from options.txt, or clean defaults) in the Screen Control panel. */
 async function loadScreenBinds() {
@@ -875,10 +875,10 @@ async function loadScreenBinds() {
 $('screen-nameplate').addEventListener('change', async (e) => {
   try {
     const r = await post('/api/screen/target', { require_nameplate: e.target.checked });
-    status('wizard-status', r.message, 'ok');
+    status('screen-status', r.message, 'ok');
   } catch (err) {
     e.target.checked = !e.target.checked;
-    status('wizard-status', err.message, 'err');
+    status('screen-status', err.message, 'err');
   }
 });
 function showScreenBinds(b) {
@@ -896,28 +896,43 @@ function showScreenBinds(b) {
     if (!k.supported) td.appendChild(document.createTextNode(' (cannot be sent)'));
   }
 }
-function showChooser(card = null) {
-  chooserDismissed = false;
-  $('chooser').hidden = false;
-  wizardCard = null;
-  openCard(card);
+/** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
+/** Highlights the current mode in the top-bar switch. */
+function markMode(mode) {
+  const on = screenWanted ? 'screen' : isTraining(mode) ? 'train' : mode === 'play' ? 'fight' : null;
+  document.querySelectorAll('[data-go]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.go === on);
+    b.setAttribute('aria-pressed', String(b.dataset.go === on));
+  });
 }
-function hideChooser() {
-  $('chooser').hidden = true;
+function setScreenView(on) {
+  markMode(run.mode);
+  if (document.body.classList.contains('screen-view') === on) return;
+  document.body.classList.toggle('screen-view', on);
+  $('screen-panel').hidden = !on;
+  if (on) loadScreenBinds();
+  requestAnimationFrame(resize);
 }
-function updateChooser(fr) {
+function openFight() {
+  $('fight-dialog').hidden = false;
+}
+/** No startup prompt: option 1 opens in Training (it starts by itself), option 2 straight into the Screen Control panel; the
+ *  compact Training / Fight Bot / Screen Control switch in the top bar changes mode at any time. */
+function updateView(fr) {
   const idle = fr.mode === 'idle';
   $('boot').hidden = fr.server_ready !== false;
-  for (const id of ['card-train', 'card-fight', 'btn-run', 'btn-fight']) $(id).disabled = fr.server_ready === false;
-  if (idle && wasIdle !== true) {
-    if (wasIdle === false) status('wizard-status', 'Stopped. Pick what to do next.', 'ok');
-    if (!chooserDismissed && uiMode === 'advanced') $('chooser').hidden = false; // Simple mode uses the Start button instead
-  }
-  if (!idle) {
-    hideChooser(); // auto-close as soon as any mode starts
-    chooserDismissed = false;
-  }
+  for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false;
+  if (screenWanted === null) screenWanted = fr.launch === 'screen' || fr.mode === 'screen';
+  if (!idle) everStarted = true;
+  const kind = isTraining(fr.mode) ? 'train' : fr.mode; // a stage change inside training is not a new mode
+  if (kind !== lastViewMode && (kind === 'train' || kind === 'play')) screenWanted = false; // a training / fight just started
+  lastViewMode = kind;
+  if (fr.mode === 'screen') screenWanted = true;
+  setScreenView(!!screenWanted);
+  if (idle && wasIdle === false) status('quick-status', 'Stopped. Press Start, or pick Training / Fight Bot / Screen Control at the top.', 'ok');
+  else if (idle && !everStarted && fr.launch === 'train') status('quick-status', 'Starting the learning cycle...', 'ok');
   wasIdle = idle;
+  markMode(fr.mode);
   const n = fr.notice;
   if (n && n.t !== lastNotice) {
     lastNotice = n.t;
@@ -931,65 +946,60 @@ function updateChooser(fr) {
 document.querySelectorAll('[data-close]').forEach((b) =>
   b.addEventListener('click', () => {
     $(b.dataset.close).hidden = true;
-    if (b.dataset.close === 'chooser') chooserDismissed = true;
   }),
 );
 document.querySelectorAll('.modal').forEach((m) =>
   m.addEventListener('mousedown', (e) => {
-    if (e.target === m) {
-      m.hidden = true;
-      if (m.id === 'chooser') chooserDismissed = true;
-    }
+    if (e.target === m) m.hidden = true;
   }),
 );
 
-async function startMode(body, label) {
-  status('wizard-status', `${label}...`);
+async function startMode(body, label, where = 'quick-status') {
+  status(where, `${label}...`);
   $('banner').hidden = true;
   try {
     const r = await post('/api/start', body);
-    status('wizard-status', r.message || 'started', 'ok');
-    if (uiMode === 'simple') status('quick-status', r.message || 'started', 'ok');
-    hideChooser();
+    status(where, r.message || 'started', 'ok');
+    if (where !== 'quick-status') status('quick-status', r.message || 'started', 'ok');
+    if (body.mode === 'fight') $('fight-dialog').hidden = true;
   } catch (e) {
-    if (uiMode === 'simple') status('quick-status', e.message, 'err');
-    else {
-      status('wizard-status', e.message, 'err');
-      showChooser(wizardCard);
-    }
+    status(where, e.message, 'err');
+    if (where !== 'quick-status') status('quick-status', e.message, 'err');
   }
 }
-const startLearning = () => startMode({ mode: 'train' }, 'Starting the learning cycle (resumes at your current stage)');
-$('card-train').addEventListener('click', startLearning);
-$('card-fight').addEventListener('click', () => openCard('fight'));
-$('card-screen').addEventListener('click', () => openCard('screen'));
-$('btn-fight').addEventListener('click', () => showChooser('fight'));
-$('btn-screen').addEventListener('click', () => showChooser('screen'));
+const startLearning = () => {
+  screenWanted = false;
+  return startMode({ mode: 'train' }, 'Starting the learning cycle (resumes at your current stage)');
+};
+$('go-train').addEventListener('click', () => (isTraining(run.mode) ? setScreenView((screenWanted = false)) : startLearning()));
+$('go-fight').addEventListener('click', openFight);
+$('go-screen').addEventListener('click', () => setScreenView((screenWanted = true)));
+$('screen-close').addEventListener('click', () => setScreenView((screenWanted = false)));
 $('fight-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const microsoft = f.get('microsoft') === 'on';
-  if (microsoft && f.get('team') !== '1') return status('wizard-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
+  if (microsoft && f.get('team') !== '1') return status('fight-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
   startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit'), microsoft },
-    `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`);
+    `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
 });
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  startMode({ mode: 'screen' }, 'Starting Screen Control - focus Minecraft (F8 stops)');
+  startMode({ mode: 'screen' }, 'Starting Screen Control - focus Minecraft (F8 stops)', 'screen-status');
 });
 $('btn-screen-test').addEventListener('click', async () => {
   try {
     const r = await post('/api/screen/test', {});
-    status('wizard-status', `${r.message} (switch to the Minecraft window now)`, 'ok');
+    status('screen-status', `${r.message} (switch to the Minecraft window now)`, 'ok');
   } catch (e) {
-    status('wizard-status', e.message, 'err');
+    status('screen-status', e.message, 'err');
     showError(e.message);
   }
 });
 $('btn-screen-stop').addEventListener('click', async () => {
   try {
     await post('/api/stop', {});
-    status('wizard-status', 'Screen Control stopped - every key released, manual control is yours', 'ok');
+    status('screen-status', 'Screen Control stopped - every key released, manual control is yours', 'ok');
   } catch (e) {
     showError(e.message);
   }

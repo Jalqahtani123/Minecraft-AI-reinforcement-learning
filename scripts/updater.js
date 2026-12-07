@@ -20,7 +20,9 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { ROOT, CONFIG_DIR, ensureLocalConfig } = require('../bot/config');
+const { ROOT, CONFIG_DIR } = require('../bot/config');
+const { ensureConfig, describe } = require('../bot/defaults');
+const { findPython, venvPython } = require('../bot/python');
 
 const isWin = process.platform === 'win32';
 const opts = { dryRun: process.argv.includes('--dry-run'), noPull: process.argv.includes('--no-pull'), force: process.argv.includes('--force') };
@@ -125,7 +127,7 @@ function restoreModels(backupDir) {
 function migrateLegacy() {
   const zips = fs.existsSync(path.join(ROOT, 'models')) ? fs.readdirSync(path.join(ROOT, 'models')).filter((n) => /^checkpoint_.*\.zip$/.test(n)) : [];
   if (!zips.length) return;
-  const r = run(pythonPath(), ['-m', 'rl.brains', 'migrate']);
+  const r = run(findPython(), ['-m', 'rl.brains', 'migrate']);
   if (r.status === 0) for (const l of (r.stdout || '').split('\n').filter(Boolean)) say(l);
   else say(`${zips.length} old .zip checkpoint(s) are kept in models/ and will be converted into brain folders the next time you start (START.bat / start.sh)`);
 }
@@ -167,20 +169,15 @@ function syncDependencies(changed) {
     if (run('npm', ['install', '--no-audit', '--no-fund'], { stdio: 'inherit' }).status !== 0) say('WARNING: npm install failed - run it manually');
   }
   if (changed.includes('rl/requirements.txt')) {
-    const py = isWin ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, '.venv', 'bin', 'python');
+    const py = venvPython();
     if (!fs.existsSync(py)) return say('rl/requirements.txt changed but .venv is missing - run START.bat / start.sh once to set up');
     say('Python dependencies changed: pip install -r rl/requirements.txt');
     if (run(py, ['-m', 'pip', 'install', '-r', 'rl/requirements.txt'], { stdio: 'inherit' }).status !== 0) say('WARNING: pip install failed - run it manually');
   }
 }
 
-function pythonPath() {
-  const venv = isWin ? path.join(ROOT, '.venv', 'Scripts', 'python.exe') : path.join(ROOT, '.venv', 'bin', 'python');
-  return fs.existsSync(venv) ? venv : isWin ? 'python' : 'python3';
-}
-
 function verifyBrains() {
-  const py = pythonPath();
+  const py = findPython();
   const r = run(py, ['-m', 'rl.brains', 'verify']);
   if (r.error || /No module named/.test(r.stderr || '')) return say('could not verify brains (Python / PyTorch not set up yet) - skipped');
   for (const line of (r.stdout || '').split('\n').filter(Boolean)) say(`brain ${line}`);
@@ -263,8 +260,10 @@ function main() {
     }
     restoreMissingConfig(dest);
     if (pullError) throw pullError;
-    const rep = ensureLocalConfig();
-    for (const [name, v] of Object.entries(rep)) say(v === 'created' ? `config/${name}.json created from its defaults` : `config/${name}.json: ${v} new default key(s) merged (your values kept)`);
+    // The pulled bot/defaults.js (fresh process: this one still runs the old code) recreates / repairs config/; never fatal.
+    const fresh = run(process.execPath, [path.join(ROOT, 'bot', 'defaults.js')]);
+    if (fresh.status === 0) for (const l of (fresh.stdout || '').split('\n').filter(Boolean)) say(l.replace(/^\[config\] /, ''));
+    else for (const l of describe(ensureConfig())) say(l);
     syncDependencies(pulled.changed);
     verifyBrains();
   }

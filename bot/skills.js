@@ -11,12 +11,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ROOT, writeJsonAtomic, readJson } = require('./config');
+const { ROOT, CONFIG_DIR, writeJsonAtomic, readJson, updateSettings } = require('./config');
 const { ITEM_ACTIONS } = require('./kit');
 const { DEFAULT_REWARDS } = require('./rewards');
 
 const SKILLS_DIR = path.join(ROOT, 'skills');
-const SETTINGS_FILE = path.join(ROOT, 'config', 'settings.json');
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
 const ID_RE = /^[a-z][a-z0-9_]{0,47}$/;
 const CATEGORIES = ['combat', 'movement', 'utility', 'team'];
 const MODES = ['active', 'frozen', 'off'];
@@ -133,9 +133,9 @@ class SkillStore {
   }
 
   _write(state) {
-    const settings = readJson(this.settingsFile, {}) || {};
-    settings.skills = state;
-    writeJsonAtomic(this.settingsFile, settings);
+    updateSettings(this.settingsFile, (s) => {
+      s.skills = state;
+    });
   }
 
   modes() {

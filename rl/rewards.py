@@ -11,23 +11,23 @@ import math
 from collections import deque
 from pathlib import Path
 
-from rl.config import CONFIG_DIR
+from rl.config import CONFIG_DIR, repair_config
 from rl.skills import SkillSet
 
 # config/rewards.default.json is the single source of the default weights (the dashboard reads the same file).
 def load_defaults(path: Path | None = None) -> dict:
-    """Default weights from config/rewards.default.json. If the file was deleted, bot/rewards.js (the built-in canonical copy)
-    recreates it first, so a local deletion never crashes startup with FileNotFoundError."""
+    """Default weights from config/rewards.default.json. If the file was deleted or corrupted, bot/defaults.js (the built-in
+    canonical copy) recreates it first (rl.config.repair_config), so it never crashes startup with FileNotFoundError."""
     path = Path(path) if path else CONFIG_DIR / "rewards.default.json"
-    if not path.exists():
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        script = Path(__file__).resolve().parents[1] / "bot" / "rewards.js"
-        if node and script.exists():
-            subprocess.run([node, "-e", "require(process.argv[1]).loadDefaultRewards(process.argv[2])", str(script), str(path)],
-                           capture_output=True, timeout=30, check=False)
-    return {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ok = isinstance(data, dict)
+    except (OSError, ValueError):
+        ok = False
+    if not ok:
+        repair_config(path.parent)
+        data = json.loads(path.read_text(encoding="utf-8"))
+    return {k: float(v) for k, v in data.items()}
 
 
 DEFAULTS = load_defaults()

@@ -400,3 +400,33 @@ class Observation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Standby(unittest.TestCase):
+    """Launcher option 2 starts on standby: the detector already runs (live preview + target lock on the dashboard), but the
+    brain gets no observation and not a single key or mouse event is sent until F8 / F9 (or Start Screen Control)."""
+
+    def test_standby_previews_and_locks_without_input_then_f8_feeds_the_brain(self):
+        try:
+            from rl.play import screen_step
+        except ImportError as exc:  # PyTorch / SB3 missing
+            self.skipTest(str(exc))
+        from rl.screen_control import ScreenController
+        from rl.tests.test_keybinds import Backend
+
+        backend = Backend(f8=[1])
+        ctl = ScreenController(load_settings(), backend, clock=lambda: 1000.0, countdown_s=0, active=False)
+        ctl.pipeline = Pipeline(ListSource([alex(x=500)] * 40), Observer(OBS_DIM))
+        row, seen, jpg = screen_step(ctl)
+        self.assertTrue(ctl.pipeline.source.running, "capture runs on standby")
+        self.assertFalse(seen, "no observation reaches the brain on standby")
+        self.assertTrue(jpg and jpg[:2] == b"\xff\xd8", "a JPEG preview is produced on standby")
+        for _ in range(5):
+            screen_step(ctl)
+        self.assertTrue(ctl.pipeline.info()["target_found"], "the target lock shows on standby")
+        ctl.apply(None, ctl.pipeline.status)
+        self.assertEqual(backend.events, [], "standby presses nothing")
+        self.assertEqual(ctl.poll_hotkey(), "started")
+        row, seen, _ = screen_step(ctl)
+        self.assertTrue(seen, "after F8 the brain gets the observation")
+        self.assertEqual(len(row), OBS_DIM)

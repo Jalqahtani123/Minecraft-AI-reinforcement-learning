@@ -133,6 +133,9 @@ function report(result) {
 }
 
 function main() {
+  const cfg = require('../bot/defaults');
+  const fixed = cfg.describe(cfg.ensureConfig()); // config/ self-heals before anything else (never on stdout with --json)
+  if (!process.argv.includes('--json')) for (const line of fixed) console.log(`[config] ${line}`);
   const result = checkAll({ install: process.argv.includes('--install') });
   const { missing, lines } = report(result);
   if (process.argv.includes('--json')) {

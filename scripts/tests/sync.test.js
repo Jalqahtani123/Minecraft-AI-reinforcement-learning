@@ -43,7 +43,7 @@ test('local config: created from defaults when missing, merged without touching 
   const cfgDir = path.join(dir, 'config');
   fs.mkdirSync(cfgDir);
   for (const f of ['settings.default.json', 'rewards.default.json']) fs.copyFileSync(path.join(ROOT, 'config', f), path.join(cfgDir, f));
-  const run = () => spawnSync(process.execPath, ['-e', "console.log(JSON.stringify(require('./bot/config').ensureLocalConfig()))"], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: dir } });
+  const run = () => spawnSync(process.execPath, ['-e', "console.log(JSON.stringify(require('./bot/config').ensureConfig()))"], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, VEXBOT_ROOT: dir } });
   assert.strictEqual(run().status, 0); // requiring bot/config already creates both files
   const settings = path.join(cfgDir, 'settings.json');
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(settings)), json('config', 'settings.default.json'));
@@ -60,7 +60,7 @@ test('local config: created from defaults when missing, merged without touching 
   fs.writeFileSync(path.join(cfgDir, 'rewards.json'), '{ broken by hand');
   run();
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(cfgDir, 'rewards.json'))), DEFAULT_REWARDS);
-  assert.strictEqual(fs.readdirSync(cfgDir).filter((n) => n.startsWith('rewards.json.unreadable-')).length, 1);
+  assert.strictEqual(fs.readdirSync(cfgDir).filter((n) => n === 'rewards.json.broken').length, 1);
   assert.strictEqual(mergeMissing({ a: 1 }, { a: 2, b: 3 }), 1);
 });
 

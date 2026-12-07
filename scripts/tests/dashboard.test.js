@@ -174,10 +174,11 @@ test('first paint is dark even before style.css loads', () => {
 test('Screen Control panel: keybind map endpoint, one Start button, no host / port fields, F8 start / stop wording', async () => {
   assert.match(PAGE, /id="screen-binds"/);
   assert.match(PAGE, /Start Screen Control/);
-  const form = PAGE.slice(PAGE.indexOf('id="screen-form"'), PAGE.indexOf('id="wizard-status"'));
+  const form = PAGE.slice(PAGE.indexOf('id="screen-panel"'), PAGE.indexOf('id="screen-status"'));
   assert.ok(!/name="server"|\b(host|port|server ip)\b/i.test(form), 'the Screen Control panel asks for no host or port');
   assert.match(form, /F8/);
   assert.match(form, /id="btn-screen-stop"/);
+  for (const id of ['screen-state', 'screen-vision', 'screen-debug', 'screen-binds', 'screen-nameplate']) assert.match(form, new RegExp(`id="${id}"`), `the panel shows #${id}`);
   const { buildStartRequest } = require('../../bot/viewer');
   assert.deepStrictEqual(buildStartRequest({ mode: 'screen' }), { type: 'mode', mode: 'screen', source: 'dashboard' });
   assert.ok(!('player' in buildStartRequest({ mode: 'screen', player: 'Steve_1' })), 'no player lookup: the opponent is found on screen');
@@ -279,4 +280,23 @@ test('audit regression: the telemetry websockets accept only tiny inbound messag
       assert.strictEqual(closed, 1009, `${url} must close with "message too big"`);
     }
   });
+});
+
+test('no startup mode chooser: option 1 opens in Training, option 2 straight into the Screen Control panel, a compact switch changes mode', () => {
+  const app = read('bot', 'ui', 'app.js');
+  assert.ok(!/id="chooser"|What do you want to do\?|class="card"/.test(PAGE), 'the blocking "what do you want to do" prompt is gone');
+  assert.ok(!/\$\('chooser'\)|showChooser|openCard/.test(app));
+  const sw = PAGE.slice(PAGE.indexOf('id="mode-go"'), PAGE.indexOf('</div>', PAGE.indexOf('id="mode-go"')));
+  for (const go of ['train', 'fight', 'screen']) assert.match(sw, new RegExp(`data-go="${go}"`), `switch button ${go}`);
+  // the Screen Control panel lives in the stage (it replaces the 3D view) and not in a modal; the Fight Bot dialog opens only on click
+  const panelAt = PAGE.indexOf('id="screen-panel"');
+  assert.ok(panelAt > PAGE.indexOf('id="stage-area"') && panelAt < PAGE.indexOf('id="hud-left"'));
+  assert.match(PAGE, /<div id="fight-dialog" class="modal" hidden>/);
+  const view = app.slice(app.indexOf('function updateView(fr)'), app.indexOf("document.querySelectorAll('[data-close]')"));
+  assert.ok(view.length > 100 && !/\.hidden = false|openFight\(/.test(view), 'updateView never opens a dialog by itself');
+  assert.match(view, /fr\.launch === 'screen'/);
+  assert.match(app, /\$\('go-fight'\)\.addEventListener\('click', openFight\)/);
+  assert.match(read('bot', 'viewer.js'), /launch: m\.launch \|\| 'idle'/);
+  assert.match(read('bot', 'index.js'), /LAUNCH_VIEWS\.includes\(arg\('launch'\)\)/);
+  assert.match(require('../../bot/ui/style'), /body\.screen-view #scene/);
 });

@@ -21,7 +21,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+const { ROOT } = require('../bot/config'); // honours VEXBOT_ROOT, repairs config/ on load
 const settings = require('../bot/config').load();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const state = { aborting: false };

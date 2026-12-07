@@ -77,6 +77,9 @@ $PY -m pip install -r rl/requirements.txt
 npm install --no-audit --no-fund
 mkdir -p models logs local_server
 
+echo "Checking config/ (recreates missing or broken settings / rewards files from the built-in defaults)..."
+node bot/defaults.js
+
 echo "Setting up the local PaperMC 1.21.11 training server (local_server/)..."
 java -version 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
 # Downloads the latest Paper build to local_server/paper.jar and writes eula.txt, server.properties,
@@ -84,4 +87,4 @@ java -version 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
 node scripts/setup_local_server.js
 
 $PY -m rl.device  # which compute hardware PyTorch can use on this machine
-echo "Setup complete. Next: scripts/train.sh (starts the local server for you)"
+echo "Setup complete. Next: ./start.sh and choose 1 (starts everything and opens the dashboard)"

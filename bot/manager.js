@@ -33,6 +33,7 @@ class Manager {
     this.play = null;
     this.target = null; // {host, port, auth} for play; null = the configured server
     this.notice = null; // last problem shown in the dashboard banner {level, text, t}
+    this.launch = opts.launch || 'idle'; // the view the launcher asked for (the dashboard opens it directly, no chooser)
     this.standalone = !!opts.standalone; // Screen Control: no PaperMC until Training / Fight Bot asks for it
     this.serverReady = this.external;
     this._ready = null;

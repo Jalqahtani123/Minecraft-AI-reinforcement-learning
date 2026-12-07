@@ -25,12 +25,12 @@ const DEFAULT_ARENAS = 20;
 
 /** Saves the chosen arena count as `parallel_arenas` in config/settings.json (atomic; every other setting is kept). */
 function persistArenaCount(n, file) {
-  const { CONFIG_DIR, writeJsonAtomic, readJson } = require('./config');
-  const target = file || require('path').join(CONFIG_DIR, 'settings.json');
-  const settings = readJson(target, {}) || {};
-  settings.parallel_arenas = validateCount(n);
-  writeJsonAtomic(target, settings);
-  return settings.parallel_arenas;
+  const { CONFIG_DIR, updateSettings } = require('./config');
+  const value = validateCount(n);
+  updateSettings(file || require('path').join(CONFIG_DIR, 'settings.json'), (s) => {
+    s.parallel_arenas = value;
+  });
+  return value;
 }
 
 module.exports = { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS, MAX_TEAM, DEFAULT_ARENAS };

@@ -95,7 +95,7 @@ const RULES = [
   {
     test: /no trained model/i,
     title: 'No trained brain yet',
-    help: 'Click Start Learning Cycle first (the first training run starts from a fresh, untrained brain).',
+    help: 'Click Training at the top of the dashboard first (the first training run starts from a fresh, untrained brain).',
   },
   {
     test: /could not reach the minecraft server/i,

@@ -8,7 +8,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { load } = require('../../bot/config');
 const { Manager } = require('../../bot/manager');
-const { persistRequireNameplate } = require('../../bot/screen');
+const { persistRequireNameplate } = require('../../bot/config');
 const O = require('../../bot/obs');
 const { findPython } = require('../../bot/python');
 const { buildPlan, supervisorCommand, shouldOpenBrowser } = require('../launcher');
@@ -20,11 +20,12 @@ const launcher = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'scripts
 test('option 2 plans a standalone run: no PaperMC (--lazy-server); training, duel and the dashboard menu still start it', () => {
   const [, screenArgs] = supervisorCommand(buildPlan(2, {}, { server: { port: 25565 } }).request);
   assert.ok(screenArgs.includes('--lazy-server') && !screenArgs.includes('--local-server'), screenArgs.join(' '));
-  assert.ok(screenArgs.includes('--mode idle --standalone'));
+  assert.ok(screenArgs.includes('--mode idle --standalone --launch screen'), screenArgs.join(' '));
   for (const request of [{ mode: 'train' }, { mode: 'play' }, { mode: 'idle' }]) {
     const args = supervisorCommand(request)[1];
     assert.ok(args.includes('--local-server') && !args.includes('--lazy-server'), request.mode);
     assert.ok(!args.join(' ').includes('--standalone'));
+    assert.ok(args.includes(`--mode idle --launch ${request.mode}`), 'the dashboard opens this view directly');
   }
   const out = launcher('--choice', '2');
   assert.strictEqual(out.status, 0, out.stderr);
@@ -71,7 +72,7 @@ test('the Node side has no observer bot: Screen Control mode starts without any 
   } finally {
     await m.viewer.stop();
   }
-  for (const f of ['bot/screen.js', 'bot/manager.js', 'bot/viewer.js']) {
+  for (const f of ['bot/manager.js', 'bot/viewer.js']) {
     const src = read(...f.split('/'));
     assert.ok(!/ScreenSession|PvpEyes|observer|mineflayer|not found in this world/.test(src), `${f} still mentions the server observer`);
   }

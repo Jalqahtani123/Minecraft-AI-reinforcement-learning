@@ -35,8 +35,11 @@ module.exports = String.raw`<!doctype html>
       <div id="conn" class="conn connecting" role="status" aria-live="polite" title="Connection to the backend"><i></i><span id="conn-text">Connecting...</span></div>
     </div>
     <div class="actions">
-      <button id="btn-fight" class="adv" data-control>Fight Bot</button>
-      <button id="btn-screen" class="adv" data-thispc>Screen Control [F8 / F9]</button>
+      <div class="modeswitch go" id="mode-go" role="group" aria-label="Switch mode">
+        <button type="button" id="go-train" data-go="train" data-control title="Start (or resume) the learning cycle">Training</button>
+        <button type="button" id="go-fight" data-go="fight" data-control title="Send the bot to a Minecraft server or your Open-to-LAN world (1v1 - 10v10)">Fight Bot</button>
+        <button type="button" id="go-screen" data-go="screen" data-thispc title="Let the brain play through your own Minecraft window (F8 / F9 start / stop)">Screen Control</button>
+      </div>
       <button id="btn-stop" data-control hidden>Stop</button>
       <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Deploy to Server, Brains &amp; Skills, tuning, telemetry: one collapsible panel on the right">Control Hub</button>
     </div>
@@ -88,8 +91,45 @@ module.exports = String.raw`<!doctype html>
       <div id="offline" class="banner" hidden role="alert">
         <div><b>Waiting for the backend</b><p id="offline-help">The dashboard cannot reach <code id="offline-url">http://localhost:3001</code>. Start it with START.bat (Windows) or ./start.sh - this page reconnects by itself, nothing to refresh.</p></div>
       </div>
+      <div id="spectator-note" class="banner info" hidden>You're watching as a <b>spectator</b>. Ask the host for the 4-digit PIN to take control.</div>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
+
+    <!-- Screen Control panel: launcher option 2 opens straight into it; it takes the place of the 3D view (never on top of it) -->
+    <section id="screen-panel" aria-label="Screen Control" hidden>
+      <div class="screen-head">
+        <h2>Screen Control</h2>
+        <div class="screen-live">
+          <div class="pill"><label>F8 / F9</label><b id="screen-state">not running</b></div>
+          <div class="pill"><label>Target</label><b id="screen-vision">waiting for Minecraft</b></div>
+        </div>
+        <button type="button" class="ghost" id="screen-close" title="Back to the 3D arena view (Screen Control keeps its state)">Arena view</button>
+      </div>
+      <div class="screen-body">
+        <figure class="screen-preview">
+          <img id="screen-debug" alt="What the detector sees: the Minecraft frame with the target box, confidence and crosshair" hidden>
+          <figcaption id="screen-preview-note">Live vision preview (<code>/api/screen/debug.jpg</code>) appears here as soon as the Minecraft window is captured.</figcaption>
+        </figure>
+        <form id="screen-form" class="panel" autocomplete="off">
+          <ol class="steps">
+            <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Hold a sword in hotbar 1 (axe in 2, shield in your off-hand).</span></li>
+            <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
+            <li><b>3</b><span>Press <kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> again (or <b>Stop</b>) to release every key and take over.</span></li>
+          </ol>
+          <div class="binds" id="screen-binds-box">
+            <p class="hint" id="screen-binds-src">Reading your Minecraft keybinds...</p>
+            <table id="screen-binds" aria-label="Detected Minecraft keybinds"></table>
+          </div>
+          <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
+          <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
+          <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
+          <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
+          <p class="f8"><kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
+            the Minecraft window also pauses all input.</p>
+        </form>
+      </div>
+      <div id="screen-status" class="status" role="status"></div>
+    </section>
 
     <div id="hud-left">
       <section id="teams">
@@ -260,28 +300,13 @@ module.exports = String.raw`<!doctype html>
   </main>
 </div>
 
-<!-- startup chooser modal -->
-<div id="chooser" class="modal" hidden>
-  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="chooser-title">
-    <button class="modal-close ghost" data-close="chooser" aria-label="Close">&times;</button>
-    <h2 id="chooser-title">What do you want to do?</h2>
-    <p class="sub" id="spectator-note" hidden>You're watching as a <b>spectator</b>. Ask the host for the 4-digit PIN to take control.</p>
-    <div class="cards">
-      <button class="card" id="card-train" data-card="train" data-control>
-        <b>1. Start Learning Cycle</b>
-        <span>One click: the bot climbs 6 stages, from aiming at a dummy to team self-play. Progress saves automatically.</span>
-      </button>
-      <button class="card" id="card-fight" data-card="fight" data-control>
-        <b>2. Fight Bot [1v1 - 10v10]</b>
-        <span>The bot joins a Minecraft server or your Open-to-LAN world and fights you and your friends.</span>
-      </button>
-      <button class="card" id="card-screen" data-card="screen" data-thispc>
-        <b>3. Screen Control [F8 / F9 start / stop]</b>
-        <span>The bot plays through your own Minecraft window with your own keybinds. F8 (or F9, if your laptop uses F8 for Airplane Mode) starts it; press it again to hand control back instantly.</span>
-      </button>
-    </div>
-
-    <form id="fight-form" class="panel" hidden autocomplete="off">
+<!-- Fight Bot dialog (opened only from the Fight Bot switch in the top bar; nothing opens by itself) -->
+<div id="fight-dialog" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fight-title">
+    <button class="modal-close ghost" data-close="fight-dialog" aria-label="Close">&times;</button>
+    <h2 id="fight-title">Fight Bot [1v1 - 10v10]</h2>
+    <p class="sub">The bot joins a Minecraft server or your Open-to-LAN world and fights you and your friends.</p>
+    <form id="fight-form" class="panel" autocomplete="off">
       <label>Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false"></label>
       <label>Team Size
         <select name="team">
@@ -304,28 +329,7 @@ module.exports = String.raw`<!doctype html>
       <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). For a Singleplayer world:
         Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
     </form>
-
-    <form id="screen-form" class="panel" hidden autocomplete="off">
-      <ol class="steps">
-        <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Hold a sword in hotbar 1 (axe in 2, shield in your off-hand).</span></li>
-        <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
-        <li><b>3</b><span>Press <kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> again (or <b>Stop</b>) to release every key and take over.</span></li>
-      </ol>
-      <div class="binds" id="screen-binds-box">
-        <p class="hint" id="screen-binds-src">Reading your Minecraft keybinds...</p>
-        <table id="screen-binds" aria-label="Detected Minecraft keybinds"></table>
-      </div>
-      <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
-      <p class="hint" id="screen-vision">Vision: waiting for Minecraft</p>
-      <img id="screen-debug" class="screen-debug" alt="What the detector sees: the Minecraft frame with the target box, confidence and crosshair" hidden>
-      <p class="hint" id="screen-state">Screen Control: not running</p>
-      <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
-      <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
-      <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
-      <p class="f8"><kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
-        the Minecraft window also pauses all input.</p>
-    </form>
-    <div id="wizard-status" class="status"></div>
+    <div id="fight-status" class="status"></div>
   </div>
 </div>
 

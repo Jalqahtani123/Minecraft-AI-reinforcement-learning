@@ -24,6 +24,7 @@ for (const f of ['bot', 'scripts'].flatMap((d) => walk(d, '.js'))) run(process.e
 const py = process.platform === 'win32' ? 'python' : 'python3';
 for (const f of walk('rl', '.py')) run(py, ['-B', '-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8").read(),sys.argv[1],"exec")', f], f);
 if (process.platform !== 'win32') for (const f of ['start.sh', 'scripts/setup.sh']) run('bash', ['-n', f], f);
+require('../bot/defaults').ensureConfig(); // a deleted / broken default file is recreated first (self-healing)
 const skillManifests = fs.existsSync(path.join(ROOT, 'skills')) ? walk('skills', '.json') : [];
 for (const f of ['config/settings.default.json', 'config/rewards.default.json', 'package.json', ...skillManifests]) run(process.execPath, ['-e', `JSON.parse(require('fs').readFileSync(${JSON.stringify(f)},'utf8'))`], f);
 // Unit tests: Node (node:test) and Python (unittest; the PyTorch tests skip themselves when torch is missing).

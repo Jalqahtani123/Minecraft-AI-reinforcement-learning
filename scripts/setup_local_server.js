@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+const { ROOT } = require('../bot/config'); // honours VEXBOT_ROOT, repairs config/ on load
 const UA = 'minecraft-rl-pvp-bot-setup (local training server)';
 
 /** Offline-mode (online-mode=false) UUID: UUID v3 of "OfflinePlayer:<name>". */

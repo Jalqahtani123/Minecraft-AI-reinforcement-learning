@@ -1,0 +1,378 @@
+'use strict';
+
+// The ONE place that knows the shipped defaults in code. config/settings.default.json and config/rewards.default.json
+// are tracked files, but they can be deleted (OneDrive sync, a bad update, a tidy-up): every entry point (launcher options 1-4,
+// the bot server, setup_local_server.js, the updater, Python through `node bot/defaults.js`) calls ensureConfig() first, which
+//   - recreates a missing / corrupted *.default.json from the objects below (a corrupted one is kept as <file>.broken),
+//   - creates config/settings.json / rewards.json from the defaults when missing (a corrupted one is kept as <file>.broken),
+//   - merges keys that a newer version added into your local files without touching your values.
+// A test keeps these objects identical to the tracked files.
+
+const fs = require('fs');
+const path = require('path');
+
+const deepFreeze = (o) => {
+  Object.values(o).forEach((v) => v && typeof v === 'object' && deepFreeze(v));
+  return Object.freeze(o);
+};
+
+const CANONICAL_SETTINGS = deepFreeze({
+  "parallel_arenas": 20,
+  "team_size": 1,
+  "humanize_aim": true,
+  "reaction_delay_ticks": 1,
+  "compute_device": "auto",
+  "custom_device": "",
+  "server": {
+    "host": "127.0.0.1",
+    "port": 25565,
+    "version": null,
+    "auth": "offline",
+    "referee_name": "Referee",
+    "play_name": "PvpBot",
+    "join_stagger_ms": 250,
+    "command_interval_ms": 20
+  },
+  "local_server": {
+    "dir": "local_server",
+    "jar": "paper.jar",
+    "minecraft_version": "1.21.11",
+    "java_args": [
+      "-Xms2G",
+      "-Xmx3G"
+    ],
+    "ready_timeout_s": 240
+  },
+  "bridge": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "viewer": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 3001,
+    "ws_port": 3002,
+    "interval_ms": 100,
+    "default_arena": 1,
+    "open_browser": true
+  },
+  "arenas": {
+    "spacing": 500,
+    "origin": {
+      "x": 0,
+      "y": 100,
+      "z": 0
+    },
+    "radius": 12,
+    "spawn_distance": 5,
+    "ring_out_drop": 2.5,
+    "build_on_start": true
+  },
+  "episode": {
+    "step_ms": 50,
+    "max_steps": 2400,
+    "stalemate_s": 20,
+    "settle_ms": 250
+  },
+  "combat": {
+    "reach": 3.0,
+    "hitbox_margin": 0.1,
+    "min_attack_cooldown": 0.88,
+    "crit_fall_vy": -0.08,
+    "place_reach": 4.5,
+    "sword_cooldown_ticks": 12.5,
+    "axe_cooldown_ticks": 20,
+    "auto_axe": true,
+    "shield_disable_ms": 5000,
+    "wind_charge_cooldown_ms": 500,
+    "pearl_cooldown_ms": 1000,
+    "eat_ms": 1650,
+    "potion_intent_ms": 700,
+    "bow_draw_ms": 1000,
+    "bow_min_range": 4.5,
+    "heal_threshold_hp": 12.0,
+    "wasted_heal_hp": 18.0,
+    "safe_heal_dist": 6.0
+  },
+  "aim": {
+    "sensitivity": 0.5,
+    "acceleration": 0.55,
+    "max_yaw_snap_deg": 35,
+    "max_pitch_snap_deg": 25
+  },
+  "mechanics": {
+    "tap_window_ms": 300,
+    "combo_window_ms": 1200,
+    "sprint_memory_ms": 600,
+    "jump_reset_ms": 100,
+    "bait_ms": 250,
+    "counter_ms": 600,
+    "strafe_min_hold_ms": 150,
+    "strafe_reward_cooldown_ms": 500,
+    "strafe_near_blocks": 4.5
+  },
+  "kit": {
+    "preset": "utility"
+  },
+  "env": {
+    "obs_dim": 43,
+    "frame_stack": 4,
+    "action_dims": [
+      3,
+      3,
+      2,
+      2,
+      2,
+      9,
+      7,
+      2,
+      10
+    ],
+    "yaw_bins_deg": [
+      -30,
+      -12,
+      -5,
+      -1.5,
+      0,
+      1.5,
+      5,
+      12,
+      30
+    ],
+    "pitch_bins_deg": [
+      -12,
+      -4,
+      -1,
+      0,
+      1,
+      4,
+      12
+    ]
+  },
+  "play": {
+    "skill": 10
+  },
+  "screen": {
+    "fps": 30,
+    "detect_width": 320,
+    "mc_sensitivity": 0.5,
+    "use_options_txt": true,
+    "options_path": "",
+    "countdown_s": 0,
+    "require_nameplate": false,
+    "window_title": "Minecraft"
+  },
+  "curriculum": {
+    "enabled": true,
+    "stages": [
+      "standing_dummy",
+      "strafing_dummy",
+      "jump_dummy",
+      "scripted_pvp_bot",
+      "parallel_selfplay",
+      "team_selfplay"
+    ],
+    "team_stage_size": 2,
+    "promote_win_rate": 0.75,
+    "min_episodes": 100,
+    "window": 100
+  },
+  "elo": {
+    "start": 1000,
+    "k": 16,
+    "opponent_ratings": {
+      "standing_dummy": 600,
+      "strafing_dummy": 800,
+      "jump_dummy": 900,
+      "scripted_pvp_bot": 1000
+    }
+  },
+  "opponent_pool": {
+    "size": 2,
+    "arena_fraction": 0.2,
+    "update_steps": 51200
+  },
+  "controllers": [],
+  "training": {
+    "n_steps": 512,
+    "batch_size": 1024,
+    "n_epochs": 4,
+    "learning_rate": 0.0003,
+    "gamma": 0.99,
+    "gae_lambda": 0.95,
+    "clip_range": 0.2,
+    "ent_coef": 0.01,
+    "net_arch": [
+      256,
+      256
+    ],
+    "seed": 0,
+    "dashboard_interval_s": 1.0,
+    "frozen_kl_coef": 1.0,
+    "frozen_kl_steps": 16
+  },
+  "storage": {
+    "model_dir": "models",
+    "checkpoint_every_steps": 102400
+  }
+});
+
+const CANONICAL_REWARDS = deepFreeze({
+  "hit_landed": 1.3,
+  "sprint_crit_bonus": 2,
+  "w_tap_combo_bonus": 1.1,
+  "jump_reset_bonus": 0.6,
+  "hit_select_bonus": 0.3,
+  "strafe_switch_bonus": 0.05,
+  "shield_disable_bonus": 1.4,
+  "shield_block_bonus": 0.3,
+  "wind_charge_play_bonus": 1,
+  "pearl_play_bonus": 0.7,
+  "cobweb_trap_bonus": 0.6,
+  "bow_hit_bonus": 0.6,
+  "smart_heal_bonus": 0.6,
+  "wasted_heal_penalty": -0.5,
+  "outnumbered_retreat_bonus": 0.1,
+  "kill_win": 12,
+  "death_loss": -8,
+  "damage_taken": -0.5,
+  "ring_out_penalty": -5,
+  "missed_swing": -0.05,
+  "early_swing_penalty": -0.15,
+  "optimal_spacing_per_tick": 0.03,
+  "facing_away_per_tick": -0.05,
+  "spacing_min": 2.5,
+  "spacing_max": 3,
+  "facing_away_angle_deg": 45
+});
+
+const CANONICAL = { settings: CANONICAL_SETTINGS, rewards: CANONICAL_REWARDS };
+const NAMES = ['settings', 'rewards'];
+
+const ROOT = process.env.VEXBOT_ROOT ? path.resolve(process.env.VEXBOT_ROOT) : path.resolve(__dirname, '..');
+const CONFIG_DIR = path.join(ROOT, 'config');
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+/** Add keys of `defaults` that `local` lacks (recursively). Values already in `local` always win. Returns the number added. */
+function mergeMissing(local, defaults) {
+  let added = 0;
+  for (const [k, v] of Object.entries(defaults)) {
+    if (!(k in local)) {
+      local[k] = clone(v);
+      added += 1;
+    } else if (isObj(local[k]) && isObj(v)) added += mergeMissing(local[k], v);
+  }
+  return added;
+}
+
+/** 2-space JSON, written to a temp file and renamed so a crash never leaves a half-written file. */
+function writeJsonAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+}
+
+/** Parsed JSON object or null (missing, unreadable or not an object). */
+function readObject(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return isObj(data) ? data : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Keep a corrupted file next to itself as <file>.broken (a hand-edited but broken file is never destroyed). */
+function backupBroken(file) {
+  if (!fs.existsSync(file)) return false;
+  try {
+    fs.copyFileSync(file, `${file}.broken`);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Make config/ complete. Never throws for a missing or corrupted file (a read-only checkout just keeps working in memory).
+ * Returns { '<file name>': 'created' | 'restored' | <keys added> } for everything it had to do.
+ */
+function ensureConfig(dir = CONFIG_DIR) {
+  const report = {};
+  for (const name of NAMES) {
+    try {
+      const defFile = path.join(dir, `${name}.default.json`);
+      let def = readObject(defFile);
+      if (!def) {
+        const had = fs.existsSync(defFile);
+        if (had) backupBroken(defFile);
+        def = clone(CANONICAL[name]);
+        writeJsonAtomic(defFile, def);
+        report[`${name}.default.json`] = had ? 'restored' : 'created';
+      }
+      const file = path.join(dir, `${name}.json`);
+      const local = readObject(file);
+      if (!local) {
+        const had = fs.existsSync(file);
+        if (had) backupBroken(file);
+        writeJsonAtomic(file, def);
+        report[`${name}.json`] = had ? 'restored' : 'created';
+      } else {
+        const added = mergeMissing(local, def);
+        if (added) {
+          writeJsonAtomic(file, local);
+          report[`${name}.json`] = added;
+        }
+      }
+    } catch (_) {
+      /* read-only / locked folder: callers fall back to the in-memory defaults */
+    }
+  }
+  return report;
+}
+
+/** The default settings / rewards: the tracked file when it is valid, else the built-in object (after ensureConfig repaired it). */
+function loadDefaults(name, dir = CONFIG_DIR) {
+  return readObject(path.join(dir, `${name}.default.json`)) || clone(CANONICAL[name]);
+}
+
+/** Human-readable lines for an ensureConfig() report. */
+function describe(report) {
+  return Object.entries(report).map(([file, v]) =>
+    v === 'created' ? `config/${file} was missing: recreated from the built-in defaults`
+      : v === 'restored' ? `config/${file} was unreadable: kept as config/${file}.broken and restored from the defaults`
+        : `config/${file}: ${v} new default key(s) merged (your values kept)`);
+}
+
+/** A settings-style file as an object. Missing / corrupted settings.json or rewards.json -> the defaults (a corrupted file is kept
+ *  as <file>.broken first); any other missing file -> {}. Never throws. */
+function readSettings(file) {
+  const data = readObject(file);
+  if (data) return data;
+  if (fs.existsSync(file)) backupBroken(file);
+  const name = path.basename(file, '.json');
+  return CANONICAL[name] ? loadDefaults(name, path.dirname(file)) : {};
+}
+
+/** Read-modify-write of a settings file (atomic): every runtime writer (arena count, skills, combat, nameplate, hardware) uses
+ *  this, so a file deleted while the bot runs is rebuilt from the defaults instead of being replaced by a one-key object. */
+function updateSettings(file, mutate) {
+  const data = readSettings(file);
+  mutate(data);
+  writeJsonAtomic(file, data);
+  return data;
+}
+
+module.exports = {
+  CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
+  mergeMissing, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+};
+
+// `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and
+// prints what it did.
+if (require.main === module) {
+  for (const line of describe(ensureConfig(process.argv[2] ? path.resolve(process.argv[2]) : CONFIG_DIR))) console.log(`[config] ${line}`);
+}

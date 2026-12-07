@@ -4,9 +4,8 @@
 // change while training. Validated here, written atomically (2-space JSON, every other key untouched) and applied
 // to the running Node process in place; Python reloads the file at the start of the next rollout.
 
-const fs = require('fs');
 const path = require('path');
-const { CONFIG_DIR, writeJsonAtomic } = require('./config');
+const { CONFIG_DIR, readSettings, updateSettings } = require('./config');
 const { PRESETS, presetName } = require('./kit');
 
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
@@ -41,12 +40,7 @@ function setPath(obj, key, value) {
 
 /** Current values of every tunable key (defaults from SPEC bounds are not invented: a missing key reads as null). */
 function readCombat(file = SETTINGS_FILE) {
-  let s = {};
-  try {
-    s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (_) {
-    /* unreadable file -> nulls */
-  }
+  const s = readSettings(file);
   return Object.fromEntries(Object.keys(SPEC).map((k) => [k, getPath(s, k) === undefined ? null : getPath(s, k)]));
 }
 
@@ -84,9 +78,9 @@ function validateCombat(update) {
 
 /** Merge into config/settings.json (temp file + rename; keys that are not tunable stay byte-for-byte equal in value). */
 function writeCombatAtomic(file, values) {
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  for (const [k, v] of Object.entries(values)) setPath(s, k, v);
-  writeJsonAtomic(file, s);
+  updateSettings(file, (s) => {
+    for (const [k, v] of Object.entries(values)) setPath(s, k, v);
+  });
   return readCombat(file);
 }
 

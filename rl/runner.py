@@ -3,7 +3,7 @@
 Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "team_size": 2, "stage": ...},
 {"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2, "host": ..., "port": ...},
 {"mode": "screen"}, {"mode": "idle"}, {"mode": "quit"}.
-In-game `!bot ...` chat, dashboard buttons and the welcome wizard arrive from the Node server as pushed
+In-game `!bot ...` chat, dashboard buttons and the mode switch arrive from the Node server as pushed
 events; terminal commands come from rl.terminal.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ PLAY_MODES = ("play", "screen")
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
     """Block until a mode request. Compute Hardware changes made while idle are applied right away."""
-    print("Idle. Pick 1. Start Learning Cycle / 2. Fight Bot / 3. Screen Control on the dashboard "
+    print("Idle. Pick Training / Fight Bot / Screen Control at the top of the dashboard "
           "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
         cmds, events = terminal.poll(bridge)
