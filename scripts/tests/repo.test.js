@@ -22,7 +22,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 });
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
-  const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.bat', 'update-repository.sh', 'README.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
+  const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.bat', 'update-repository.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
   const allowedDirs = new Set(['bot', 'rl', 'viewer', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
@@ -109,4 +109,9 @@ test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, un
   assert.notStrictEqual(run('--choice', '1', '--arenas', '61').status, 0);
   assert.match(run('--choice', '2', '--server', 'play.example.net:25565').stdout, /"mode":"play"/);
   assert.match(run('--choice', '99').stdout, /Dashboard only/);
+});
+
+test('shipped skills stay focused: sword_pvp, axe_pvp, shield_pvp and the _template', () => {
+  const dirs = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  assert.deepStrictEqual(dirs, ['_template', 'axe_pvp', 'shield_pvp', 'sword_pvp']);
 });
