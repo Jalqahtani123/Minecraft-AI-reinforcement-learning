@@ -30,7 +30,7 @@ from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.netinfo import dashboard_banner
-from rl.screen_control import ScreenError, make_screen_controller
+from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.terminal import HELP, Terminal
 
@@ -97,6 +97,11 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
         return {"mode": "idle"}
     if screen is not None and screen.active:
         screen.arm()
+    if screen is not None:
+        problem = screen.startup_check()
+        if problem:
+            print(f"\n{problem}")
+            _notice(bridge, problem)
     try:
         return _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen)
     finally:
@@ -140,6 +145,10 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     gpu = device_label(device)
     print(f"Loaded brain {ckpt} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
           f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
+    screen_warning = untrained_warning(meta) if screen is not None else None
+    if screen_warning:
+        print(f"\n{screen_warning}")
+        _notice(bridge, screen_warning)
     if screen is not None:
         km = screen.keymap
         print(f"SCREEN CONTROL for {request.get('player')}: keybinds from {km['path'] or 'defaults (options.txt not found)'}. "
@@ -154,9 +163,15 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                        "deterministic": deterministic, "paused": paused,
                        "screen": screen.status() if screen is not None else None,
                        "screen_active": screen.active if screen is not None else None,
+                       "screen_warning": (screen.warning or screen_warning) if screen is not None else None,
                        "screen_binds": screen.binds_info() if screen is not None else None, **hud_info(device)})
 
     while True:
+        if screen is not None:
+            warn = screen.take_warning()
+            if warn:
+                print(f"\n{warn}")
+                _notice(bridge, warn, "info")
         hot = screen.poll_hotkey() if screen is not None else None
         if hot == "stopped":
             print("\nF8 pressed: every key and mouse button released - you have manual control. Press F8 to start again.")
@@ -170,6 +185,11 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if ev.get("type") == "mode":
                 sys.stdout.write("\n")
                 return ev
+            if ev.get("type") == "screen_test" and screen is not None:
+                _notice(bridge, "Test Move: click into the Minecraft window now - the camera nudges in a moment.", "info")
+                ok, msg = screen.self_test()
+                print(f"\n{msg}")
+                _notice(bridge, msg, "info" if ok else "error")
             if ev.get("type") == "skill":
                 value = [sk.set_skill(ev.get("value", 10)) for sk in skills][0]
                 print(f"\nSkill set to {value}/10")
@@ -245,7 +265,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 skills[i].reset()
                 actions[i] = list(neutral)
         if screen is not None:
-            screen.apply(actions[0] if ready[0] and not paused else None)
+            screen.apply(actions[0] if ready[0] and not paused else None,
+                         "paused" if paused else None if ready[0] else "no opponent player in range - the brain needs a target to aim at")
             tick_no += 1
             if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard
                 bridge.notify({"type": "hud", "keys": screen.keys()})

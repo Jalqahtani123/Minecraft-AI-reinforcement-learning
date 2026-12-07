@@ -191,3 +191,13 @@ test('Screen Control panel: keybind map endpoint, one Start button, no host / po
     assert.strictEqual(typeof b.found, 'boolean');
   });
 });
+
+test('Screen Control panel has a Test Move button wired to /api/screen/test and shows brain / focus warnings', () => {
+  assert.match(PAGE, /id="btn-screen-test"[^>]*>Test Move</);
+  const app = read('bot', 'ui', 'app.js');
+  assert.match(app, /btn-screen-test'\)\.addEventListener/);
+  assert.match(app, /\/api\/screen\/test/);
+  assert.match(app, /screen_warning/);
+  assert.match(read('bot', 'viewer.js'), /case '\/api\/screen\/test'/);
+  assert.match(read('rl', 'screen_control.py'), /Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight/);
+});

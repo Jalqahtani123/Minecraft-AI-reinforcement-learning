@@ -1,0 +1,120 @@
+"""Windows SendInput payloads (relative mouse look), focus warnings, Test Move and the 0-step brain warning."""
+import unittest
+
+from rl.keybinds import EXT, build_keymap
+from rl.screen_control import (MOUSEEVENTF_MOVE, TEST_STEPS, UNTRAINED_WARNING, ScreenController, key_payload,
+                               mouse_move_payload, untrained_warning)
+from rl.tests.test_keybinds import Backend, settings
+
+
+class Payloads(unittest.TestCase):
+    def test_mouse_look_is_a_relative_move_never_absolute(self):
+        p = mouse_move_payload(-12, 7)
+        self.assertEqual((p["dx"], p["dy"]), (-12, 7))
+        self.assertEqual(p["dwFlags"], MOUSEEVENTF_MOVE)
+        self.assertEqual(p["dwFlags"] & 0x8000, 0, "MOUSEEVENTF_ABSOLUTE must not be set")
+        self.assertEqual(p["dwFlags"] & 0x4000, 0, "no virtual-desktop absolute mapping either")
+        self.assertEqual(mouse_move_payload(10 ** 12, -10 ** 12)["dx"], 2 ** 31 - 1)
+
+    def test_key_payload_uses_scan_codes_and_the_extended_flag(self):
+        down, up = key_payload(0x11, True), key_payload(0x11, False)
+        self.assertEqual((down["wVk"], down["wScan"], down["dwFlags"]), (0, 0x11, 0x0008))
+        self.assertEqual(up["dwFlags"], 0x0008 | 0x0002)
+        arrow = key_payload(EXT | 0x48, True)
+        self.assertEqual((arrow["wScan"], arrow["dwFlags"]), (0x48, 0x0008 | 0x0001))
+
+    def test_windows_backend_has_no_cursor_warping(self):
+        import inspect
+        import rl.screen_control as sc
+        code = "\n".join(l for l in inspect.getsource(sc).splitlines() if not l.lstrip().startswith(("#", '"""')))
+        for banned in ("SetCursorPos", "pyautogui", ".moveTo("):
+            self.assertNotIn(banned, code)
+
+
+class Untrained(unittest.TestCase):
+    def test_zero_step_brain_warns(self):
+        self.assertEqual(untrained_warning({"total_steps": 0}), UNTRAINED_WARNING)
+        self.assertEqual(untrained_warning({}), UNTRAINED_WARNING)
+        self.assertEqual(untrained_warning(None), UNTRAINED_WARNING)
+        self.assertIn("Option 1 Training", UNTRAINED_WARNING)
+        self.assertIn("0 training steps", UNTRAINED_WARNING)
+        self.assertIsNone(untrained_warning({"total_steps": 2500}))
+
+
+class Focus(unittest.TestCase):
+    def make(self, backend):
+        km = build_keymap()
+        km.update(found=False, path=None, player=None)
+        return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=0, keymap=km)
+
+    def test_unfocused_window_warns_once_and_presses_nothing(self):
+        b = Backend(title="Discord")
+        c = self.make(b)
+        c.apply([1, 0, 0, 0, 1, 0, 0, 0, 0])
+        self.assertEqual(b.events, [])
+        self.assertIn("not focused", c.status())
+        w = c.take_warning()
+        self.assertIn("Discord", w)
+        self.assertIsNone(c.take_warning(), "announced once")
+        b.title = "Minecraft 1.21.11"
+        c.apply([1, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertIsNone(c.warning)
+
+    def test_idle_reason_is_reported_instead_of_a_silent_in_control(self):
+        c = self.make(Backend())
+        c.apply(None, "no opponent player in range")
+        self.assertIn("no opponent", c.status())
+
+    def test_blocked_input_is_reported(self):
+        b = Backend()
+        b.failures = 0
+        c = self.make(b)
+        b.failures = 3
+        c.apply([0] * 9)
+        self.assertIn("SendInput failed", c.warning)
+
+
+class TestMove(unittest.TestCase):
+    def make(self, backend):
+        km = build_keymap()
+        km.update(found=False, path=None, player=None)
+        return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=False)
+
+    def test_nudges_the_camera_right_and_back_and_taps_jump(self):
+        b = Backend()
+        c = self.make(b)
+        ok, msg = c.self_test(sleep=lambda s: None)
+        self.assertTrue(ok, msg)
+        moves = [e for e in b.events if e[0] == "move"]
+        self.assertEqual(len(moves), TEST_STEPS * 2)
+        self.assertGreater(sum(m[1] for m in moves[:TEST_STEPS]), 0, "turns right first")
+        self.assertEqual(sum(m[1] for m in moves), 0, "and returns exactly to where it started")
+        self.assertTrue(all(m[2] == 0 for m in moves), "no vertical drift")
+        self.assertIn(("key", 0x39, True), b.events)
+        self.assertEqual(b.events[-1][:3], ("key", 0x39, False), "jump is always released")
+        self.assertFalse(c.active, "standby stays standby")
+
+    def test_refuses_when_minecraft_is_not_focused(self):
+        t = [0.0]
+        b = Backend(title="Chrome")
+        km = build_keymap()
+        km.update(found=False, path=None, player=None)
+        c = ScreenController(settings(), b, clock=lambda: t[0], countdown_s=0, keymap=km)
+        ok, msg = c.self_test(sleep=lambda s: t.__setitem__(0, t[0] + 1), wait_s=3)
+        self.assertFalse(ok)
+        self.assertIn("not focused", msg)
+        self.assertEqual(b.events, [])
+
+    def test_reports_windows_refusing_input(self):
+        class Blocked(Backend):
+            failures = 0
+
+            def move(self, dx, dy):
+                self.failures += 1
+        ok, msg = self.make(Blocked()).self_test(sleep=lambda s: None)
+        self.assertFalse(ok)
+        self.assertIn("privilege", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

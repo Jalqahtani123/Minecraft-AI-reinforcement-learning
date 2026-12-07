@@ -32,6 +32,31 @@ class ScreenError(RuntimeError):
     pass
 
 
+MOUSEEVENTF_MOVE = 0x0001  # relative motion only (the absolute flag is 0x8000)
+KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x0001, 0x0002, 0x0008
+_INT32 = 2 ** 31 - 1
+TEST_TURN_DEG = 30.0  # the Test Move camera nudge (turned right, then back)
+TEST_STEPS = 10  # 10 x 50 ms each way = about 1 second in total
+UNTRAINED_WARNING = "Brain has 0 training steps — run Option 1 Training first so it learns to aim and fight"
+
+
+def untrained_warning(meta: dict | None) -> str | None:
+    """A brain with 0 training steps still has its random starting weights: it cannot aim or fight yet."""
+    return UNTRAINED_WARNING if not int((meta or {}).get("total_steps") or 0) else None
+
+
+def mouse_move_payload(dx: int, dy: int) -> dict:
+    """MOUSEINPUT fields for a relative camera move (what Minecraft's raw mouse input reads)."""
+    clamp = lambda v: max(-_INT32, min(_INT32, int(v)))
+    return {"dx": clamp(dx), "dy": clamp(dy), "mouseData": 0, "dwFlags": MOUSEEVENTF_MOVE, "time": 0, "dwExtraInfo": 0}
+
+
+def key_payload(scan: int, down: bool) -> dict:
+    """KEYBDINPUT fields for a hardware scan-code key event (extended keys carry the E0 flag)."""
+    flags = KEYEVENTF_SCANCODE | (0 if down else KEYEVENTF_KEYUP) | (KEYEVENTF_EXTENDEDKEY if scan & EXT else 0)
+    return {"wVk": 0, "wScan": scan & 0xFF, "dwFlags": flags, "time": 0, "dwExtraInfo": 0}
+
+
 def counts_per_degree(sensitivity: float) -> float:
     """Mouse counts per degree of camera turn: vanilla turns f^3 * 1.2 degrees per count, f = s*0.6+0.2."""
     f = sensitivity * 0.6 + 0.2
@@ -65,6 +90,10 @@ class ScreenController:
         self.rest_x = self.rest_y = 0.0
         self.last_click = -1e9
         self.focused = False
+        self._fails = 0
+        self.reason = None  # why nothing is pressed right now ("no opponent", "paused")
+        self.warning = None  # focus / injection problem to show in the terminal and dashboard
+        self._announced = None
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
 
     def arm(self) -> None:
@@ -92,7 +121,55 @@ class ScreenController:
             return "standby - press F8 in Minecraft or click Start Screen Control"
         if self.countdown_left() > 0:
             return f"starting in {self.countdown_left():.0f}s - click into Minecraft"
-        return "in control" if self.focused else "paused: Minecraft window not focused"
+        if not self.focused:
+            return "paused: Minecraft window not focused - click into Minecraft"
+        return f"in control, idle: {self.reason}" if self.reason else "in control"
+
+    def take_warning(self) -> str | None:
+        """A new problem (window lost focus, input blocked) exactly once, for the terminal and the dashboard."""
+        if self.warning and self.warning != self._announced:
+            self._announced = self.warning
+            return self.warning
+        if not self.warning:
+            self._announced = None
+        return None
+
+    def startup_check(self) -> str | None:
+        """Can this process inject input at all? (False when Minecraft runs elevated and this does not.)"""
+        check = getattr(self.backend, "check", None)
+        if check is not None and not check():
+            return ("Windows blocked the input injection (SendInput failed). Run Minecraft and MC-RL-bot at the same privilege level "
+                    "(not 'Run as administrator' for only one of them).")
+        return None
+
+    def self_test(self, sleep=time.sleep, wait_s: float = 8.0) -> tuple[bool, str]:
+        """Test Move: a safe ~1 s camera nudge (right, then back) plus one jump tap, to prove injection works before any brain does."""
+        deadline = self.clock() + wait_s
+        while not self.in_minecraft():
+            if self.clock() >= deadline:
+                return False, f"Test Move: the Minecraft window was not focused within {wait_s:.0f}s (focused: '{self.backend.foreground_title()[:40]}'). Click into Minecraft after pressing Test Move."
+            sleep(0.1)
+        was_active = self.active
+        self.release()
+        fails = getattr(self.backend, "failures", 0)
+        total = TEST_TURN_DEG * self.cpd
+        sent_x = 0
+        try:
+            self._press("jump", True)
+            for i in range(TEST_STEPS * 2):
+                target = round(total * (i + 1) / TEST_STEPS) if i < TEST_STEPS else round(total * (2 * TEST_STEPS - i - 1) / TEST_STEPS)
+                self.backend.move(target - sent_x, 0)
+                sent_x = target
+                if i == 1:
+                    self._press("jump", False)
+                sleep(0.05)
+        finally:
+            self._press("jump", False)
+            self.active = was_active
+        if getattr(self.backend, "failures", 0) > fails:
+            return False, "Test Move failed: Windows refused the input (Minecraft is probably running as administrator). Run both at the same privilege level."
+        return True, (f"Test Move sent: the camera turned about {TEST_TURN_DEG:.0f}° right and back, and jump was tapped. "
+                      "If Minecraft did not react, make sure the game window (not a menu) was focused with your mouse grabbed.")
 
     def poll_hotkey(self) -> str | None:
         """F8 toggles control: 'started' (only while Minecraft is focused), 'stopped', or None."""
@@ -150,11 +227,21 @@ class ScreenController:
                 "sprint": "sprint" in h, "jump": "jump" in h,
                 "lmb": self.clock() - self.last_click < 0.15, "rmb": bool(self.right_down)}
 
-    def apply(self, action) -> None:
+    def apply(self, action, reason: str | None = None) -> None:
         """One policy action (MultiDiscrete list) -> input. None (no target / paused) releases everything."""
         if not self.active or self.countdown_left() > 0:
             return
+        was = self.focused
         self.focused = self.in_minecraft()
+        self.reason = reason if action is None else None
+        if not self.focused:
+            if was or self.warning is None:
+                self.warning = f"Screen Control is paused: the Minecraft window is not focused (current window: '{self.backend.foreground_title()[:40]}'). Click into Minecraft."
+        elif self.warning and "not focused" in self.warning:
+            self.warning = None
+        if getattr(self.backend, "failures", 0) > self._fails:
+            self._fails = getattr(self.backend, "failures", 0)
+            self.warning = "Windows blocked some input (SendInput failed): run Minecraft and MC-RL-bot at the same privilege level."
         if action is None or not self.focused:
             self.release()
             return
@@ -239,17 +326,23 @@ class WindowsInput:
         self.user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
         self.user32.GetAsyncKeyState(VK_F8)  # clear the "pressed since last call" bit
 
-    def _send(self, inp) -> None:
-        self.user32.SendInput(1, self.ct.byref(inp), self.ct.sizeof(inp))
+    failures = 0
+
+    def _send(self, inp) -> bool:
+        ok = self.user32.SendInput(1, self.ct.byref(inp), self.ct.sizeof(inp)) == 1  # 0 = blocked (UIPI / elevated game)
+        if not ok:
+            self.failures += 1
+        return ok
+
+    def check(self) -> bool:
+        """A no-op relative move: proves SendInput is accepted without touching the camera."""
+        return self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(**mouse_move_payload(0, 0))))
 
     def key(self, scan: int, down: bool) -> None:
-        flags = 0x0008 | (0 if down else 0x0002)  # KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
-        if scan & EXT:
-            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY (arrows, right ctrl / alt, ...)
-        self._send(self.INPUT(type=1, ki=self.KEYBDINPUT(0, scan & 0xFF, flags, 0, 0)))
+        self._send(self.INPUT(type=1, ki=self.KEYBDINPUT(**key_payload(scan, down))))
 
     def move(self, dx: int, dy: int) -> None:
-        self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(dx, dy, 0, 0x0001, 0, 0)))  # MOUSEEVENTF_MOVE (relative)
+        self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(**mouse_move_payload(dx, dy))))  # relative camera delta through real SendInput
 
     def button(self, which: str, down: bool) -> None:
         flags = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040), "x1": (0x0080, 0x0100), "x2": (0x0080, 0x0100)}
@@ -288,6 +381,11 @@ class _NullInput:
 
     def button(self, which, down):
         pass
+
+    failures = 0
+
+    def check(self):
+        return True
 
     def f8_pressed(self):
         return False

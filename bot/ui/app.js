@@ -594,7 +594,7 @@ function updateKeys(fr) {
 function updateHud(fr) {
   const i = fr.info || {};
   if (fr.mode === 'screen') {
-    if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}`;
+    if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
   }
   const badge = gpuText(i);
@@ -963,6 +963,15 @@ $('screen-form').addEventListener('submit', (e) => {
   const player = String(f.get('player') || '').trim();
   if (player) localStorage.setItem('mcrl-player', player);
   startMode({ mode: 'screen', player }, 'Starting Screen Control - focus Minecraft (F8 stops)');
+});
+$('btn-screen-test').addEventListener('click', async () => {
+  try {
+    const r = await post('/api/screen/test', {});
+    status('wizard-status', `${r.message} (switch to the Minecraft window now)`, 'ok');
+  } catch (e) {
+    status('wizard-status', e.message, 'err');
+    showError(e.message);
+  }
 });
 $('btn-screen-stop').addEventListener('click', async () => {
   try {

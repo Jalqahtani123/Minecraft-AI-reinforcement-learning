@@ -594,6 +594,11 @@ class Viewer {
         const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
         return { message: `${label}...` };
       }
+      case '/api/screen/test':
+        if (!this._isThisPc(req)) throw fail(403, 'Test Move moves the mouse of this PC, so it can only be started from this PC (http://localhost:3001).');
+        if (m.mode !== 'screen') throw fail(409, 'Start Screen Control first (it can stay on standby), then press Test Move and click into Minecraft.');
+        if (!m.push({ type: 'screen_test', source: 'dashboard' })) throw fail(409, NO_TRAINER);
+        return { message: 'Test Move: click into Minecraft - the camera nudges for 1 second' };
       case '/api/stop':
         if (!m.push({ type: 'mode', mode: 'idle', source: 'dashboard' })) await m.setMode('idle', undefined, 'dashboard');
         return { message: 'stopped - back to the menu' };

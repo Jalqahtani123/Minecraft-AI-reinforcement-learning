@@ -318,6 +318,7 @@ module.exports = String.raw`<!doctype html>
       <label>Your Minecraft name <input name="player" id="screen-player" placeholder="detected automatically" maxlength="16" spellcheck="false"></label>
       <p class="hint" id="screen-state">Screen Control: not running</p>
       <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
+      <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
       <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
       <p class="f8"><kbd class="f8k">F8</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
         the Minecraft window also pauses all input.</p>
