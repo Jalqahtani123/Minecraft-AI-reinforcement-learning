@@ -65,7 +65,7 @@ module.exports = String.raw`<!doctype html>
       <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains &amp; Skills.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
       <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
       <label class="slider">Kit
-        <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option></select>
+        <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option><option value="uhc">UHC / Diamond</option><option value="smp">SMP / Utility</option><option value="mace">Mace &amp; Wind</option></select>
       </label>
       <span id="quick-status" class="status" role="status"></span>
     </div>
@@ -189,6 +189,9 @@ module.exports = String.raw`<!doctype html>
               <label class="chip"><input type="radio" name="kit" value="sword"><span>Sword</span></label>
               <label class="chip"><input type="radio" name="kit" value="axe"><span>Axe + Shield</span></label>
               <label class="chip"><input type="radio" name="kit" value="utility" checked><span>Full Utility</span></label>
+              <label class="chip"><input type="radio" name="kit" value="uhc"><span>UHC</span></label>
+              <label class="chip"><input type="radio" name="kit" value="smp"><span>SMP</span></label>
+              <label class="chip"><input type="radio" name="kit" value="mace"><span>Mace</span></label>
             </fieldset>
           </div>
         </div>
@@ -261,11 +264,13 @@ module.exports = String.raw`<!doctype html>
           <div id="best-opt" class="best-opt" data-state="active">
             <div class="best-copy">
               <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
-              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut and all 26 rewards balanced-aggressive.</p>
+              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 34 rewards balanced-aggressive.</p>
               <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
           </div>
+          <div class="tune-row"><span class="tune-label">Pro Kit &amp; Balance</span><div class="buttons" id="pro-presets"></div></div>
+          <p class="hint" id="pro-about">One click sets a format's kit, reward balance and combat values together and saves them (your brain is never touched).</p>
           <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
           <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Hover a slider for what it does.</p>
           <div class="tune-row"><span class="tune-label">Aim</span><div class="buttons" id="aim-presets"></div></div>
@@ -308,6 +313,11 @@ module.exports = String.raw`<!doctype html>
               <tr data-rb="damage_dealt"><td>damage_dealt</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="missed_swing"><td>missed_swing</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="early_swing_penalty"><td>early_swing_penalty</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="combo"><td>combo (x2 / x3 / x4+)</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="falling_crit"><td>falling_crit</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="forward_pressure"><td>forward_pressure</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="empty_jump"><td>empty_jump</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="passive_stall"><td>passive_stall</td><td class="ep">--</td><td class="lv">--</td></tr>
             </tbody>
           </table>
           <h3>Per-worker health <small>one worker = one arena</small></h3>
@@ -390,6 +400,9 @@ module.exports = String.raw`<!doctype html>
           <option value="sword">Sword</option>
           <option value="axe">Axe+Shield</option>
           <option value="utility">Full Utility</option>
+          <option value="uhc">UHC / Diamond</option>
+          <option value="smp">SMP / Utility</option>
+          <option value="mace">Mace &amp; Wind</option>
         </select>
       </label>
       <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and

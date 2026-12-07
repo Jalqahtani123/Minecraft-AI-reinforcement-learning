@@ -74,7 +74,12 @@
     "bow_min_range": 4.5,
     "heal_threshold_hp": 12.0,
     "wasted_heal_hp": 18.0,
-    "safe_heal_dist": 6.0
+    "safe_heal_dist": 6.0,
+    "mace_cooldown_ticks": 33.33,
+    "sprint_reset": "wtap",
+    "sprint_reset_ticks": 1,
+    "crit_assist": true,
+    "cooldown_sync": true
   },
   "aim": {
     "sensitivity": 0.65,
@@ -91,7 +96,12 @@
     "counter_ms": 600,
     "strafe_min_hold_ms": 150,
     "strafe_reward_cooldown_ms": 500,
-    "strafe_near_blocks": 4.5
+    "strafe_near_blocks": 4.5,
+    "combo_chain_ms": 1250,
+    "pressure_window_ms": 600,
+    "retreat_ticks": 3,
+    "crit_jump_window_ms": 650,
+    "engage_blocks": 4.5
   },
   "kit": {
     "preset": "utility"
@@ -150,7 +160,8 @@
     "options_path": "",
     "countdown_s": 0,
     "require_nameplate": false,
-    "window_title": "Minecraft"
+    "window_title": "Minecraft",
+    "profile": "tournament"
   },
   "curriculum": {
     "enabled": true,
@@ -182,6 +193,48 @@
     "arena_fraction": 0.2,
     "update_steps": 51200
   },
+  "league": {
+    "enabled": true,
+    "self_play_share": 0.35,
+    "archetype_share": 0.35,
+    "snapshot_every_steps": 204800,
+    "max_snapshots": 6,
+    "snapshot_elos": [
+      2000,
+      2500,
+      2800,
+      3100
+    ],
+    "prior_games": 5
+  },
+  "pacer": {
+    "adaptive": true,
+    "min_tps": 20,
+    "max_tps": 200,
+    "target_ack_pct": 99,
+    "max_lag_ms": 60,
+    "arena_stall_s": 3
+  },
+  "auto_optimize": {
+    "enabled": false,
+    "min_arenas": 2,
+    "max_arenas": 16,
+    "window_s": 15
+  },
+  "gauntlet": {
+    "matches_per_archetype": 10,
+    "archetypes": [
+      "Pro_WTap_Rusher",
+      "Pro_HitSelect_Baiter",
+      "Pro_Crit_JumpReset",
+      "Pro_Strafe_Mixup",
+      "Pro_Shield_Axe_Breaker"
+    ]
+  },
+  "replay": {
+    "keep": 15,
+    "max_frames": 2400
+  },
   "controllers": [],
   "training": {
     "n_steps": 512,
@@ -199,7 +252,25 @@
     "seed": 0,
     "dashboard_interval_s": 1.0,
     "frozen_kl_coef": 1.0,
-    "frozen_kl_steps": 16
+    "frozen_kl_steps": 16,
+    "ent_schedule": [
+      [
+        0,
+        0.02
+      ],
+      [
+        1500,
+        0.015
+      ],
+      [
+        2500,
+        0.006
+      ],
+      [
+        3000,
+        0.004
+      ]
+    ]
   },
   "storage": {
     "model_dir": "models",

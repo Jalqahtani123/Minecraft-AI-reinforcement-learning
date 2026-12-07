@@ -36,6 +36,9 @@ DEFAULTS = load_defaults()
 EVENT_REWARD = {
     "hit": "hit_landed",
     "sprint_crit": "sprint_crit_bonus",
+    "falling_crit": "falling_crit_bonus",
+    "forward_pressure": "forward_pressure_bonus",
+    "empty_jump": "empty_jump_penalty",
     "w_tap_combo": "w_tap_combo_bonus",
     "jump_reset": "jump_reset_bonus",
     "hit_select": "hit_select_bonus",
@@ -59,11 +62,19 @@ EVENT_REWARD = {
 
 VALUE_LIMIT = 100.0  # a hand-edited config/rewards.json can never put a bigger weight than this into the loss
 # Per-tick shaping must never cost more than dying: otherwise ending the round early (dying / ringing out) is the
-# "best" move for a policy that mostly faces away. The facing-away penalty is capped per round at this share of |death_loss|.
+# "best" move for a policy that mostly faces away. The facing-away and passive-stall penalties TOGETHER are capped per round
+# at this share of |death_loss|.
 FACING_AWAY_BUDGET = 0.4
 # Spacing is only paid while the fight is live: after this many engaged ticks (20 per second) in which this bot neither landed
 # nor took a hit, optimal_spacing_per_tick stops until the next hit, so two bots cannot farm it by standing 2.5-3 blocks apart.
 SPACING_STALL_TICKS = 200
+# Combo multipliers: the n-th hit of a chain (hits within 1.25 s without taking damage) pays combo_<n>_bonus (4 = 4th and later).
+COMBO_KEYS = {2: "combo_2_bonus", 3: "combo_3_bonus", 4: "combo_4_bonus"}
+# Passive stalling: after stall_grace_s seconds in which this bot neither dealt nor took damage, every tick it is neither inside
+# STALL_RANGE blocks nor closing the gap (>= STALL_CLOSING blocks per tick) costs passive_stall_per_s x TICK_S.
+STALL_RANGE = 3.1
+STALL_CLOSING = 0.04
+TICK_S = 0.05
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
     "optimal_spacing_per_tick": "optimal_spacing_per_tick",
@@ -71,6 +82,11 @@ BREAKDOWN = {
     "damage_dealt": "hit_landed",
     "missed_swing": "missed_swing",
     "early_swing_penalty": "early_swing_penalty",
+    "combo": "combo_bonus",
+    "falling_crit": "falling_crit_bonus",
+    "forward_pressure": "forward_pressure_bonus",
+    "empty_jump": "empty_jump_penalty",
+    "passive_stall": "passive_stall_per_s",
 }
 BREAKDOWN_EPISODES = 50  # rolling window of finished rounds
 
@@ -83,6 +99,7 @@ class RewardCalculator:
         self._mtime: float | None = None
         self._away: dict = {}  # slot -> facing-away penalty paid so far this round
         self._calm: dict = {}  # slot -> engaged ticks since this bot last landed or took a hit (spacing stall window)
+        self._prev_dist: dict = {}  # slot -> distance to the enemy last tick (closing the gap is not stalling)
         self._round: dict = {}  # slot -> {term: reward paid so far this round} (for the Telemetry breakdown)
         self._done = {k: deque(maxlen=BREAKDOWN_EPISODES) for k in BREAKDOWN}  # finished rounds, per term
         self.reload(force=True)
@@ -113,6 +130,7 @@ class RewardCalculator:
         """A round ended / started for this bot: its per-round shaping budget is refilled."""
         self._away.pop(slot, None)
         self._calm.pop(slot, None)
+        self._prev_dist.pop(slot, None)
         paid = self._round.pop(slot, None)
         if paid:  # fold the finished round into the rolling window
             for k in BREAKDOWN:
@@ -143,6 +161,12 @@ class RewardCalculator:
                 for term, weight_key in BREAKDOWN.items():
                     if weight_key == key:
                         self._note(slot, term, v[key])
+        n = int(ev.get("combo") or 0) if ev.get("hit") else 0
+        if n >= 2:
+            key = COMBO_KEYS[min(n, 4)]
+            if ok(key):
+                r += v[key]
+                self._note(slot, "combo", v[key])
         if ev.get("damage_taken", 0) > 0:
             r += v["damage_taken"]
         angle = ev.get("angle_deg")
@@ -152,6 +176,19 @@ class RewardCalculator:
                 self._calm[slot] = 0  # real fighting: the stall clock restarts
             elif angle is not None and dist:
                 self._calm[slot] = self._calm.get(slot, 0) + 1
+            if angle is not None and dist:
+                prev = self._prev_dist.get(slot)
+                self._prev_dist[slot] = dist
+                closing = prev is not None and prev - dist >= STALL_CLOSING
+                stalled = self._calm.get(slot, 0) * TICK_S > v["stall_grace_s"]
+                if stalled and dist > STALL_RANGE and not closing and ok("passive_stall_per_s"):
+                    pay = v["passive_stall_per_s"] * TICK_S
+                    if pay < 0:  # shares the facing-away round budget: all per-tick penalties together stay below dying
+                        room = FACING_AWAY_BUDGET * abs(v["death_loss"]) + self._away.get(slot, 0.0)
+                        pay = max(pay, -max(room, 0.0))
+                        self._away[slot] = self._away.get(slot, 0.0) + pay
+                    r += pay
+                    self._note(slot, "passive_stall", pay)
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 if ok("facing_away_per_tick"):

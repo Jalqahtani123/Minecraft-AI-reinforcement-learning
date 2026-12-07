@@ -181,11 +181,21 @@ class Models {
     if (!dstName) for (let n = 2; fs.existsSync(path.join(this.dir, target)); n += 1) target = `${srcName}-copy${n}`;
     const dest = this.folder(target);
     if (fs.existsSync(dest)) throw fail(409, `a brain called "${target}" already exists`);
-    fs.cpSync(src, dest, { recursive: true });
-    const metaFile = path.join(dest, META);
-    const meta = readJson(metaFile, {}) || {};
-    Object.assign(meta, { model_name: target, display_name: target, created_at: now(), last_updated: now() });
-    writeJsonAtomic(metaFile, meta);
+    // Copied into a hidden temp folder first, then renamed: a crash mid-copy never leaves a half brain in the list, and the
+    // source brain is only ever read.
+    const tmp = path.join(this.dir, `.${target}.cloning-${process.pid}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.cpSync(src, tmp, { recursive: true, filter: (p) => !/\.tmp$/.test(p) });
+      const metaFile = path.join(tmp, META);
+      const meta = readJson(metaFile, {}) || {};
+      Object.assign(meta, { model_name: target, display_name: target, created_at: now(), last_updated: now(), cloned_from: srcName });
+      writeJsonAtomic(metaFile, meta);
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw err;
+    }
     this.backup();
     return target;
   }

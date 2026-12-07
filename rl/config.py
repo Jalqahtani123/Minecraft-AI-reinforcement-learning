@@ -36,6 +36,8 @@ def write_json_atomic(path: Path, data) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2)
             fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())  # on disk before the rename (a crash leaves the old file or the new one)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

@@ -608,7 +608,7 @@ def main(argv=None) -> None:
     p.add_argument("--mode", choices=["train", "mannequin", "selfplay"], default="train")
     p.add_argument("--variant", choices=["stand", "strafe", "jump"], default="stand")
     p.add_argument("--stage", choices=list(STAGE_NODE), default=None, help="curriculum stage to start from")
-    p.add_argument("--kit", choices=["sword", "axe", "utility"], default=None, help="kit preset")
+    p.add_argument("--kit", choices=["sword", "axe", "utility", "uhc", "smp", "mace"], default=None, help="kit preset")
     p.add_argument("--no-curriculum", action="store_true", help="stay on the chosen stage")
     p.add_argument("--no-resume", action="store_true", help="ignore the saved brain and start fresh")
     args = p.parse_args(argv)

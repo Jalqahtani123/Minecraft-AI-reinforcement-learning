@@ -16,7 +16,7 @@
 // restore() copies back what is MISSING in the repository and never overwrites a file of yours; autoRestore() does that on
 // start when models/ has no brain at all (the folder was moved, re-cloned or wiped) while the vault holds brains.
 //
-//   node bot/vault.js status | sync [--models <dir>] [--forget <brain>]... | restore | auto-restore
+//   node bot/vault.js status | where | sync [--models <dir>] [--forget <brain>]... | restore | auto-restore
 
 const fs = require('fs');
 const os = require('os');
@@ -287,7 +287,8 @@ if (require.main === module) {
     else if (cmd === 'restore') say(describeRestore(restore(opts)).concat(vaultDir() ? [] : ['external backup vault is off']));
     else if (cmd === 'auto-restore') say(describeRestore(autoRestore(opts)));
     else if (cmd === 'status') console.log(JSON.stringify(status(opts), null, 2));
-    else throw new Error(`unknown command ${cmd} (status | sync | restore | auto-restore)`);
+    else if (cmd === 'where') console.log(vaultDir() || ''); // the vault folder (empty when off): used by `python -m rl.brains inspect`
+    else throw new Error(`unknown command ${cmd} (status | where | sync | restore | auto-restore)`);
   } catch (err) {
     console.error(`[vault] ${err.message}`);
     process.exit(1);

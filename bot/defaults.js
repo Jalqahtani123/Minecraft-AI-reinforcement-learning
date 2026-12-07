@@ -92,7 +92,12 @@ const CANONICAL_SETTINGS = deepFreeze({
     "bow_min_range": 4.5,
     "heal_threshold_hp": 12.0,
     "wasted_heal_hp": 18.0,
-    "safe_heal_dist": 6.0
+    "safe_heal_dist": 6.0,
+    "mace_cooldown_ticks": 33.33,
+    "sprint_reset": "wtap",
+    "sprint_reset_ticks": 1,
+    "crit_assist": true,
+    "cooldown_sync": true
   },
   "aim": {
     "sensitivity": 0.65,
@@ -109,7 +114,12 @@ const CANONICAL_SETTINGS = deepFreeze({
     "counter_ms": 600,
     "strafe_min_hold_ms": 150,
     "strafe_reward_cooldown_ms": 500,
-    "strafe_near_blocks": 4.5
+    "strafe_near_blocks": 4.5,
+    "combo_chain_ms": 1250,
+    "pressure_window_ms": 600,
+    "retreat_ticks": 3,
+    "crit_jump_window_ms": 650,
+    "engage_blocks": 4.5
   },
   "kit": {
     "preset": "utility"
@@ -168,7 +178,8 @@ const CANONICAL_SETTINGS = deepFreeze({
     "options_path": "",
     "countdown_s": 0,
     "require_nameplate": false,
-    "window_title": "Minecraft"
+    "window_title": "Minecraft",
+    "profile": "tournament"
   },
   "curriculum": {
     "enabled": true,
@@ -200,6 +211,48 @@ const CANONICAL_SETTINGS = deepFreeze({
     "arena_fraction": 0.2,
     "update_steps": 51200
   },
+  "league": {
+    "enabled": true,
+    "self_play_share": 0.35,
+    "archetype_share": 0.35,
+    "snapshot_every_steps": 204800,
+    "max_snapshots": 6,
+    "snapshot_elos": [
+      2000,
+      2500,
+      2800,
+      3100
+    ],
+    "prior_games": 5
+  },
+  "pacer": {
+    "adaptive": true,
+    "min_tps": 20,
+    "max_tps": 200,
+    "target_ack_pct": 99,
+    "max_lag_ms": 60,
+    "arena_stall_s": 3
+  },
+  "auto_optimize": {
+    "enabled": false,
+    "min_arenas": 2,
+    "max_arenas": 16,
+    "window_s": 15
+  },
+  "gauntlet": {
+    "matches_per_archetype": 10,
+    "archetypes": [
+      "Pro_WTap_Rusher",
+      "Pro_HitSelect_Baiter",
+      "Pro_Crit_JumpReset",
+      "Pro_Strafe_Mixup",
+      "Pro_Shield_Axe_Breaker"
+    ]
+  },
+  "replay": {
+    "keep": 15,
+    "max_frames": 2400
+  },
   "controllers": [],
   "training": {
     "n_steps": 512,
@@ -217,7 +270,25 @@ const CANONICAL_SETTINGS = deepFreeze({
     "seed": 0,
     "dashboard_interval_s": 1.0,
     "frozen_kl_coef": 1.0,
-    "frozen_kl_steps": 16
+    "frozen_kl_steps": 16,
+    "ent_schedule": [
+      [
+        0,
+        0.02
+      ],
+      [
+        1500,
+        0.015
+      ],
+      [
+        2500,
+        0.006
+      ],
+      [
+        3000,
+        0.004
+      ]
+    ]
   },
   "storage": {
     "model_dir": "models",
@@ -228,14 +299,19 @@ const CANONICAL_SETTINGS = deepFreeze({
 const CANONICAL_REWARDS = deepFreeze({
   "hit_landed": 1.3,
   "sprint_crit_bonus": 2,
+  "falling_crit_bonus": 1.8,
   "w_tap_combo_bonus": 1.1,
-  "jump_reset_bonus": 0.6,
+  "combo_2_bonus": 0.6,
+  "combo_3_bonus": 1.0,
+  "combo_4_bonus": 1.4,
+  "forward_pressure_bonus": 0.35,
+  "jump_reset_bonus": 0.5,
   "hit_select_bonus": 0.5,
   "strafe_switch_bonus": 0.05,
-  "shield_disable_bonus": 2,
+  "shield_disable_bonus": 1.8,
   "shield_block_bonus": 0.3,
-  "wind_charge_play_bonus": 0.8,
-  "pearl_play_bonus": 1.2,
+  "wind_charge_play_bonus": 0.5,
+  "pearl_play_bonus": 1.3,
   "cobweb_trap_bonus": 0.6,
   "bow_hit_bonus": 1,
   "smart_heal_bonus": 0.8,
@@ -244,14 +320,17 @@ const CANONICAL_REWARDS = deepFreeze({
   "kill_win": 15,
   "death_loss": -10,
   "damage_taken": -0.8,
-  "ring_out_penalty": -12,
+  "ring_out_penalty": -22,
   "missed_swing": -0.05,
-  "early_swing_penalty": -0.15,
+  "early_swing_penalty": -0.28,
+  "empty_jump_penalty": -0.1,
+  "passive_stall_per_s": -0.15,
   "optimal_spacing_per_tick": 0.03,
   "facing_away_per_tick": -0.05,
-  "spacing_min": 2.5,
-  "spacing_max": 3,
-  "facing_away_angle_deg": 45
+  "spacing_min": 2.75,
+  "spacing_max": 3.15,
+  "facing_away_angle_deg": 45,
+  "stall_grace_s": 2.5
 });
 
 const CANONICAL = { settings: CANONICAL_SETTINGS, rewards: CANONICAL_REWARDS };
@@ -275,12 +354,23 @@ function mergeMissing(local, defaults) {
   return added;
 }
 
-/** 2-space JSON, written to a temp file and renamed so a crash never leaves a half-written file. */
+/** 2-space JSON, written to a temp file, flushed to disk (fsync) and renamed so a crash never leaves a half-written file. */
 function writeJsonAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
-  fs.renameSync(tmp, file);
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeSync(fd, `${JSON.stringify(data, null, 2)}\n`);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /** Parsed JSON object or null (missing, unreadable or not an object). */

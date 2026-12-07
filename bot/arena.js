@@ -18,6 +18,13 @@ const blankEvents = () => ({
   hit: false,
   crit: false,
   sprint_crit: false,
+  falling_crit: false, // a crit that is not a sprint crit (jump, fall, wind charge launch)
+  combo: 0, // this hit is the n-th of a chain (within 1.25 s, no damage taken in between); 0 = no hit
+  forward_pressure: false, // W again right after landing a hit
+  retreat: false, // S held right after landing a hit (not paid; Combat Coach)
+  empty_jump: false,
+  sprint_hit: false, // the hit carried sprint knockback
+  charge: null, // attack charge of this tick's swing (cooldown accuracy)
   w_tap_combo: false,
   jump_reset: false,
   hit_select: false,
@@ -358,6 +365,13 @@ class Arena {
         ev.hit = hit;
         ev.crit = hit && e.crit;
         ev.sprint_crit = hit && e.mech.sprint_crit;
+        ev.falling_crit = hit && e.crit && !e.mech.sprint_crit;
+        ev.combo = hit ? Math.max(1, e.mech.combo || 1) : 0;
+        ev.forward_pressure = !!e.forward_pressure;
+        ev.retreat = !!e.retreat;
+        ev.empty_jump = !!e.empty_jump;
+        ev.sprint_hit = hit && !!e.sprint_hit;
+        ev.charge = e.swing ? Math.round(e.charge * 1000) / 1000 : null;
         ev.w_tap_combo = hit && e.mech.w_tap_combo;
         ev.hit_select = hit && e.mech.hit_select;
         ev.miss = e.swing && !e.landed; // air swing

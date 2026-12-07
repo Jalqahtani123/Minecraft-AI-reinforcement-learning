@@ -95,7 +95,7 @@ class GatingTests(unittest.TestCase):
 
 class DefaultsTests(unittest.TestCase):
     def test_anti_pacifist_defaults_agree_everywhere(self):
-        expected = {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing": -0.05, "early_swing_penalty": -0.15}
+        expected = {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing": -0.05, "early_swing_penalty": -0.28}
         shipped = json.loads((Path(__file__).resolve().parents[2] / "config" / "rewards.default.json").read_text())
         for key, value in expected.items():
             self.assertEqual(shipped[key], value)
@@ -126,20 +126,20 @@ class RewardTests(unittest.TestCase):
 
         shipped = json.loads((CONFIG_DIR / "rewards.default.json").read_text())
         self.assertEqual(DEFAULTS, shipped)
-        for k, v in {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing": -0.05, "early_swing_penalty": -0.15}.items():
+        for k, v in {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing": -0.05, "early_swing_penalty": -0.28}.items():
             self.assertEqual(DEFAULTS[k], v)
 
     def test_each_tick_rule_is_applied(self):
         c = self.calc()
-        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.7}), 0.03)
-        self.assertAlmostEqual(c.compute({"angle_deg": 90, "dist": 2.7}), -0.05)
+        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.9}), 0.03)
+        self.assertAlmostEqual(c.compute({"angle_deg": 90, "dist": 2.9}), -0.05)
         self.assertAlmostEqual(c.compute({"miss": True}), -0.05)
-        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.15)
+        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.28)
 
     def test_anti_spam_penalty_cannot_be_switched_off_with_a_weapon_skill(self):
         c = self.calc()
         c.skills = skills.SkillSet(modes={s: "off" for s in skills.discover()})
-        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.15)
+        self.assertAlmostEqual(c.compute({"early_swing": True}), -0.28)
         self.assertAlmostEqual(c.compute({"miss": True}), -0.05)
 
     def test_non_finite_values_in_the_file_are_ignored(self):

@@ -32,7 +32,12 @@ const DEFAULT_REWARDS = loadDefaultRewards();
 const SPEC = {
   hit_landed: [0, 5, 0.05, 'HIT', 'Melee'],
   sprint_crit_bonus: [0, 5, 0.05, 'SPRINT CRIT', 'Sword'],
+  falling_crit_bonus: [0, 5, 0.05, 'FALLING CRIT', 'Sword'],
   w_tap_combo_bonus: [0, 3, 0.05, 'W-TAP COMBO', 'Sword'],
+  combo_2_bonus: [0, 3, 0.05, 'COMBO x2', 'Melee'],
+  combo_3_bonus: [0, 3, 0.05, 'COMBO x3', 'Melee'],
+  combo_4_bonus: [0, 4, 0.05, 'COMBO x4+', 'Melee'],
+  forward_pressure_bonus: [0, 2, 0.05, 'PRESSURE', 'Melee'],
   jump_reset_bonus: [0, 3, 0.05, 'JUMP RESET', 'Movement'],
   hit_select_bonus: [0, 3, 0.05, 'HIT SELECT', 'Sword'],
   strafe_switch_bonus: [0, 0.5, 0.01, null, 'Movement'],
@@ -51,33 +56,41 @@ const SPEC = {
   ring_out_penalty: [-30, 0, 0.5, 'RING OUT', 'Outcome'],
   missed_swing: [-2, 0, 0.01, 'MISS', 'Melee'],
   early_swing_penalty: [-2, 0, 0.01, 'EARLY SWING', 'Melee'],
+  empty_jump_penalty: [-1, 0, 0.01, 'EMPTY JUMP', 'Movement'],
+  passive_stall_per_s: [-1, 0, 0.01, null, 'Spacing & Aim'],
   optimal_spacing_per_tick: [0, 0.2, 0.001, null, 'Spacing & Aim'],
   facing_away_per_tick: [-0.2, 0, 0.005, null, 'Spacing & Aim'],
-  spacing_min: [0, 6, 0.1, null, 'Spacing & Aim'],
-  spacing_max: [0, 6, 0.1, null, 'Spacing & Aim'],
+  spacing_min: [0, 6, 0.05, null, 'Spacing & Aim'],
+  spacing_max: [0, 6, 0.05, null, 'Spacing & Aim'],
   facing_away_angle_deg: [0, 180, 1, null, 'Spacing & Aim'],
+  stall_grace_s: [0.5, 10, 0.1, null, 'Spacing & Aim'],
 };
 
 /** The reward profiles in Tuning-tab order. `skill`: the skills/ folder(s) whose Train mode pays the group (the rest is always paid). */
 const REWARD_GROUPS = [
   { id: 'Outcome', about: 'Winning, dying, taking damage and falling out of the arena.' },
-  { id: 'Melee', about: 'Every sword or axe swing: landed, missed or spam-clicked.' },
-  { id: 'Sword', skill: 'sword_pvp', about: 'Sprint-jump crits, W-tap combos and hit-selecting.' },
+  { id: 'Melee', about: 'Every sword or axe swing: landed, missed or spam-clicked, combo chains and pressing forward after a hit.' },
+  { id: 'Sword', skill: 'sword_pvp', about: 'Sprint-jump and falling crits, W-tap combos and hit-selecting.' },
   { id: 'Axe & Shield', skill: 'axe_pvp, shield_pvp', about: 'Breaking shields with the axe and blocking with your own.' },
   { id: 'Bow & Crossbow', about: 'Ranged hits from more than 4.5 blocks.' },
   { id: 'Pearls & Wind Charges', about: 'Gap closes, escapes and launches.' },
   { id: 'Cobwebs', about: 'Trapping the enemy in a web.' },
   { id: 'Potions & Golden Apples', about: 'Healing at the right time, never at full health.' },
-  { id: 'Movement', about: 'Jump-resets and A/D strafing near the enemy.' },
+  { id: 'Movement', about: 'Jump-resets, A/D strafing near the enemy and no jumping for nothing.' },
   { id: 'Team', about: 'Team rounds (2v2 and up).' },
-  { id: 'Spacing & Aim', about: 'Per-tick shaping: the ideal distance band and facing the enemy.' },
+  { id: 'Spacing & Aim', about: 'Per-tick shaping: the ideal distance band, facing the enemy and no passive stalling.' },
 ];
 
 // Plain-English slider labels for the Tuning tab.
 const LABELS = {
   hit_landed: 'Landing a melee hit',
   sprint_crit_bonus: 'Sprint-jump critical hit (falling, vy < -0.08)',
+  falling_crit_bonus: 'Falling critical hit (not sprinting: vy < -0.08, off the ground, charge >= 0.90)',
   w_tap_combo_bonus: 'W-tap / S-tap combo (sprint reset between hits)',
+  combo_2_bonus: 'Combo: 2nd hit in a row (within 1.25 s, no hit taken)',
+  combo_3_bonus: 'Combo: 3rd hit in a row',
+  combo_4_bonus: 'Combo: 4th hit in a row and every one after',
+  forward_pressure_bonus: 'Forward pressure: W again after landing a hit (instead of S)',
   jump_reset_bonus: 'Jump-reset when taking a hit (less knockback)',
   hit_select_bonus: 'Hit-selecting (let them swing and miss, then hit)',
   strafe_switch_bonus: 'A/D strafe switch near the enemy',
@@ -96,6 +109,9 @@ const LABELS = {
   ring_out_penalty: 'Falling out of the arena (worse than dying)',
   missed_swing: 'Air swing (swinging at nothing)',
   early_swing_penalty: 'Spam-clicking (swing below the Min swing charge)',
+  empty_jump_penalty: 'Empty jump (no jump-reset, no falling crit within 0.65 s, no gap close)',
+  passive_stall_per_s: 'Passive stalling, per second (out of range and not closing in)',
+  stall_grace_s: 'Stalling starts after this many seconds without damage',
   optimal_spacing_per_tick: 'Staying at the ideal distance (every tick)',
   facing_away_per_tick: 'Looking away from the enemy (every tick)',
   spacing_min: 'Ideal distance: closest (blocks)',
@@ -119,8 +135,9 @@ const PRESET_OVERRIDES = {
     label: 'Aggressive Combo',
     about: 'All-in pressure: bigger rewards for hits, crits, W-tap combos and finishing, less fear of trading hits.',
     values: {
-      hit_landed: 1.6, sprint_crit_bonus: 2.6, w_tap_combo_bonus: 1.5, kill_win: 18, death_loss: -8, damage_taken: -0.55,
-      missed_swing: -0.03, early_swing_penalty: -0.1, outnumbered_retreat_bonus: 0.05,
+      hit_landed: 1.6, sprint_crit_bonus: 2.6, falling_crit_bonus: 2.0, w_tap_combo_bonus: 1.5, combo_3_bonus: 1.2, combo_4_bonus: 1.7,
+      forward_pressure_bonus: 0.5, kill_win: 18, death_loss: -8, damage_taken: -0.55, missed_swing: -0.03, early_swing_penalty: -0.22,
+      passive_stall_per_s: -0.25, outnumbered_retreat_bonus: 0.05,
     },
   },
   smart_tactical: {
@@ -129,7 +146,7 @@ const PRESET_OVERRIDES = {
     values: {
       hit_select_bonus: 0.9, jump_reset_bonus: 0.9, shield_block_bonus: 0.6, shield_disable_bonus: 2.4, cobweb_trap_bonus: 0.9,
       bow_hit_bonus: 1.3, pearl_play_bonus: 1.6, smart_heal_bonus: 1.5, wasted_heal_penalty: -1.0, outnumbered_retreat_bonus: 0.8,
-      damage_taken: -1.2, ring_out_penalty: -14, missed_swing: -0.2, early_swing_penalty: -0.5,
+      damage_taken: -1.2, ring_out_penalty: -24, missed_swing: -0.2, early_swing_penalty: -0.5, forward_pressure_bonus: 0.2,
     },
   },
 };
@@ -141,6 +158,9 @@ const REWARD_PRESETS = Object.fromEntries(
 const EVENT_REWARD = {
   hit: 'hit_landed',
   sprint_crit: 'sprint_crit_bonus',
+  falling_crit: 'falling_crit_bonus',
+  forward_pressure: 'forward_pressure_bonus',
+  empty_jump: 'empty_jump_penalty',
   w_tap_combo: 'w_tap_combo_bonus',
   jump_reset: 'jump_reset_bonus',
   hit_select: 'hit_select_bonus',
@@ -161,6 +181,9 @@ const EVENT_REWARD = {
   early_swing: 'early_swing_penalty',
 };
 
+// the n-th hit of a chain -> its combo bonus (4 = the 4th hit and every one after)
+const COMBO_KEYS = { 2: 'combo_2_bonus', 3: 'combo_3_bonus', 4: 'combo_4_bonus' };
+
 /** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. `blocked` = reward keys switched off by skills. */
 function rewardFlashes(ev, r, blocked) {
   const rw = { ...DEFAULT_REWARDS, ...(r || {}) };
@@ -169,6 +192,10 @@ function rewardFlashes(ev, r, blocked) {
   for (const [event, key] of Object.entries(EVENT_REWARD)) {
     const label = REWARD_META[key].flash;
     if (ev[event] && label && !(blocked && blocked.has(key))) out.push({ label, delta: rw[key] });
+  }
+  if (ev.hit && ev.combo >= 2) {
+    const key = COMBO_KEYS[Math.min(ev.combo, 4)];
+    if (!(blocked && blocked.has(key))) out.push({ label: REWARD_META[key].flash, delta: rw[key] });
   }
   if (ev.damage_taken > 0) out.push({ label: 'HURT', delta: rw.damage_taken });
   return out;
@@ -205,4 +232,4 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };

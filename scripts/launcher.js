@@ -34,6 +34,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { ROOT, load } = require('../bot/config');
+const { writeJsonAtomic } = require('../bot/defaults');
 const { Models, validName } = require('../bot/models');
 const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts');
 const { SkillStore } = require('../bot/skills');
@@ -286,7 +287,7 @@ function chooseBrain(choice, opts, models) {
     if (models.has(pick.create)) throw new Error(`brain "${pick.create}" already exists - pick it instead of creating it`);
     if (opts.dryRun) return pick; // a dry run never touches models/
     // Pending brain: the trainer starts it from scratch (random weights) and saves models/<name>/ on the first checkpoint.
-    fs.writeFileSync(path.join(models.dir, '.active.json'), `${JSON.stringify({ active: pick.create, opponent: null, new: true }, null, 2)}\n`);
+    writeJsonAtomic(path.join(models.dir, '.active.json'), { active: pick.create, opponent: null, new: true });
   } else {
     if (opts.dryRun) return pick;
     if (!models.has(pick.name)) throw new Error(`brain "${pick.name}" not found in models/ (create it with --new-brain, or train once first)`);

@@ -625,7 +625,7 @@ function updateHud(fr) {
   $('btn-duel').textContent = i.deterministic ? 'Train Mode' : 'Duel Mode';
   $('btn-duel').dataset.cmd = i.deterministic ? 'train' : 'duel';
   if (document.activeElement !== $('team-select')) $('team-select').value = String(fr.team_size);
-  if (document.activeElement !== $('kit-select') && fr.kit) $('kit-select').value = ['sword', 'axe_shield', 'utility'].includes(fr.kit) ? fr.kit : 'sword';
+  if (document.activeElement !== $('kit-select') && fr.kit) $('kit-select').value = Object.keys(KITS).includes(fr.kit) ? fr.kit : 'sword';
   updateHero(fr);
   updateTelemetry(fr);
   updateKeys(fr);
@@ -1024,7 +1024,7 @@ function fillMatchForm(d) {
     if (saved.port) f.elements.port.value = saved.port;
     f.elements.team_size.value = String(Math.min(2, Math.max(1, Number(saved.team_size) || 1)));
     const kit = $('kit-select').value;
-    f.elements.kit.value = kit === 'axe_shield' ? 'axe' : ['sword', 'utility'].includes(kit) ? kit : 'utility';
+    f.elements.kit.value = kit === 'axe_shield' ? 'axe' : Object.keys(KITS).includes(kit) ? kit : 'utility';
     showMatchTarget();
   }
 }
@@ -1332,7 +1332,7 @@ function renderCombat(values, meta, presets) {
         row.innerHTML = '<span></span><select></select>';
         row.querySelector('span').textContent = m.label;
         const sel = row.querySelector('select');
-        for (const o of m.options) sel.add(new Option(KITS[o] || o, o));
+        for (const o of m.options) sel.add(new Option(KITS[o] || ENUM_LABELS[o] || o, o));
         sel.value = values[key];
         sel.addEventListener('change', () => edit('combat', key, sel.value));
         inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
@@ -1461,6 +1461,32 @@ async function applyBest(where) {
   status('rewards-status', r.message, 'ok');
   if (where !== 'rewards-status') status(where, 'Best Optimization applied and saved - used from the next round', 'ok');
 }
+/** Pro Kit & Balance Presets: kit + rewards + combat of one format in one save (POST /api/tuning/pro). */
+function renderPro(list) {
+  const bar = $('pro-presets');
+  bar.replaceChildren();
+  for (const p of list || []) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = p.id;
+    b.textContent = p.label;
+    b.title = p.about;
+    b.addEventListener('click', async () => {
+      const n = Object.keys(dirty.rewards).length + Object.keys(dirty.combat).length;
+      const msg = `${p.about}${n ? ` Your ${n} unsaved edit${n === 1 ? '' : 's'} in Tuning will be replaced.` : ''} Kit: ${KITS[p.kit] || p.kit}. Rewards and combat values are saved; the brain is not changed.`;
+      if (!(await confirmDialog(msg, `Apply ${p.label}`, `Apply ${p.label}?`))) return;
+      try {
+        const r = await post('/api/tuning/pro', { id: p.id });
+        await loadTuning();
+        status('rewards-status', r.message, 'ok');
+        $('pro-about').textContent = `${p.label}: ${p.about}`;
+      } catch (e) {
+        status('rewards-status', e.message, 'err');
+      }
+    });
+    bar.appendChild(b);
+  }
+}
 async function loadTuning() {
   const [rw, cb] = await Promise.all([fetch('/api/rewards').then((r) => r.json()), fetch('/api/combat').then((r) => r.json())]);
   for (const k of ['rewards', 'combat']) {
@@ -1471,6 +1497,7 @@ async function loadTuning() {
   bestCombatValues = cb.best || {};
   renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);
+  renderPro(cb.pro);
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
   fillPresetSelect();
   refreshTuningState();
@@ -1532,7 +1559,8 @@ $('btn-best').addEventListener('click', async () => {
 
 // ---- Brains folder manager: self-contained folders in models/ + recoverable trash --------------------------------
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility' };
+const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility', uhc: 'UHC / Diamond', smp: 'SMP / Utility', mace: 'Mace & Wind' };
+const ENUM_LABELS = { wtap: 'W-tap (release W 1 tick)', stap: 'S-tap (tap S 1 tick)', off: 'Off (brain only)' };
 const cancelled = (message) => Object.assign(new Error(message), { cancelled: true }); // a dismissed prompt is not an error
 function brainButton(label, title, run) {
   const b = document.createElement('button');

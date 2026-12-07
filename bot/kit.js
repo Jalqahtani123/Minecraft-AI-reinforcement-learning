@@ -45,6 +45,43 @@ const PRESETS = {
     offhand: 'minecraft:shield',
     inventory: {},
   },
+  uhc: {
+    label: 'UHC / Diamond',
+    armor: 'diamond',
+    hotbar: {
+      sword: ['minecraft:diamond_sword', 1],
+      axe: ['minecraft:diamond_axe', 1],
+      bow: ['minecraft:bow', 1],
+      golden_apple: ['minecraft:golden_apple', 6],
+    },
+    offhand: 'minecraft:shield',
+    inventory: { 'inventory.0': ['minecraft:arrow', 32] },
+  },
+  smp: {
+    label: 'SMP / Utility',
+    armor: 'diamond',
+    hotbar: {
+      sword: ['minecraft:diamond_sword', 1],
+      axe: ['minecraft:diamond_axe', 1],
+      wind_charge: ['minecraft:wind_charge', 16],
+      ender_pearl: ['minecraft:ender_pearl', 8],
+      golden_apple: ['minecraft:golden_apple', 8],
+    },
+    offhand: 'minecraft:shield',
+    inventory: {},
+  },
+  mace: {
+    label: 'Mace & Wind',
+    armor: 'diamond',
+    hotbar: {
+      sword: ['minecraft:diamond_sword', 1],
+      axe: ['minecraft:mace', 1], // the mace rides the axe slot / item action: slower swing, fall-damage smash, no shield stun
+      wind_charge: ['minecraft:wind_charge', 32],
+      golden_apple: ['minecraft:golden_apple', 4],
+    },
+    offhand: 'minecraft:shield',
+    inventory: {},
+  },
   utility: {
     label: 'Full Utility',
     hotbar: {
@@ -64,15 +101,18 @@ const PRESETS = {
 };
 
 /** Aliases accepted from the terminal, chat and dashboard. */
-const PRESET_ALIASES = { sword: 'sword', axe: 'axe_shield', axe_shield: 'axe_shield', shield: 'axe_shield', utility: 'utility', full: 'utility', uhc: 'utility' };
+const PRESET_ALIASES = {
+  sword: 'sword', axe: 'axe_shield', axe_shield: 'axe_shield', shield: 'axe_shield', utility: 'utility', full: 'utility',
+  uhc: 'uhc', diamond: 'uhc', smp: 'smp', mace: 'mace', wind: 'mace',
+};
 
 function presetName(name) {
   const key = PRESET_ALIASES[String(name || '').toLowerCase()];
-  if (!key) throw new Error(`kit must be one of: sword, axe, utility`);
+  if (!key) throw new Error(`kit must be one of: sword, axe, utility, uhc, smp, mace`);
   return key;
 }
 
-const ARMOR = ['head:iron_helmet', 'chest:iron_chestplate', 'legs:iron_leggings', 'feet:iron_boots'];
+const ARMOR_SLOTS = ['head:helmet', 'chest:chestplate', 'legs:leggings', 'feet:boots'];
 
 /**
  * Commands that give the full preset to every player matched by `selector`
@@ -91,9 +131,9 @@ function kitCommands(selector, preset = 'utility', buff = 'strength') {
   }
   for (const [slot, [item, count]] of Object.entries(p.inventory)) put(slot, item, count);
   if (p.offhand) put('weapon.offhand', p.offhand, 1);
-  for (const a of ARMOR) {
-    const [slot, item] = a.split(':');
-    put(`armor.${slot}`, `minecraft:${item}`, 1);
+  for (const a of ARMOR_SLOTS) {
+    const [slot, piece] = a.split(':');
+    put(`armor.${slot}`, `minecraft:${p.armor || 'iron'}_${piece}`, 1);
   }
   return out;
 }
@@ -101,7 +141,7 @@ function kitCommands(selector, preset = 'utility', buff = 'strength') {
 /** Item-name patterns used to find kit items in an unknown hotbar (LAN / multiplayer). */
 const EXTERNAL_KINDS = [
   ['sword', /_sword$/],
-  ['axe', /_axe$/],
+  ['axe', /(_axe|^mace)$/],
   ['bow', /^(bow|crossbow)$/],
   ['wind_charge', /^wind_charge$/],
   ['ender_pearl', /^ender_pearl$/],

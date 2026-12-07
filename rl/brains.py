@@ -13,7 +13,13 @@
   (see rl/frozen.py). They survive switching the skill off and are only removed by `reset_skill`.
 * Deleting is a soft delete into models/trash_backups/<name>_<timestamp>/ and can be restored.
 * metadata.json: model_name, display_name, elo, total_steps, episodes, device (backend of the last save), skills
-  (ids that act: active + frozen), skill_modes ({id: active|frozen|off}), kit_preset, stage, created_at, last_updated, shape_signature.
+  (ids that act: active + frozen), skill_modes ({id: active|frozen|off}), kit_preset, stage, created_at, last_updated, shape_signature,
+  plus history the dashboard keeps: training_history (Elo / Win % / Hit % / Early-Swing % / Avg Combo points, at most 500) and
+  gauntlet_history (50-Match Pro Gauntlet scorecards, at most 20). A save only ever adds or refreshes keys: every key it does not
+  own (gauntlet_history, a custom note, ...) is carried over unchanged.
+* The network contract never changes: obs_dim 43 x frame_stack 4 = 172 inputs, MultiDiscrete [3,3,2,2,2,9,7,2,10] (40 logits),
+  pi / vf [256, 256]. `python -m rl.brains inspect <name>` checks a brain against it (zero missing / unexpected keys, zero
+  size mismatches) without changing a byte.
 
 `models/.active.json` remembers the active brain and the optional sparring opponent brain.
 """
@@ -67,6 +73,57 @@ def signature_of(model) -> dict:
         "net_arch": getattr(model, "policy_kwargs", {}).get("net_arch"),
         "param_shapes": {k: list(v.shape) for k, v in model.policy.state_dict().items()},
     }
+
+
+HISTORY_MAX = 500  # training_history points kept in metadata.json
+GAUNTLET_MAX = 20  # gauntlet_history scorecards kept in metadata.json
+
+
+def append_history(history, point: dict, limit: int = HISTORY_MAX) -> list:
+    """A copy of `history` (a list, anything else counts as empty) with `point` added; only the newest `limit` entries are kept."""
+    out = [h for h in history if isinstance(h, dict)] if isinstance(history, list) else []
+    out.append(dict(point))
+    return out[-limit:]
+
+
+def contract_of(settings: dict) -> dict:
+    """The network contract the current settings build: observation size, action heads and hidden layers."""
+    env, t = settings["env"], settings["training"]
+    net = [int(x) for x in t["net_arch"]]
+    return {"obs_shape": [int(env["obs_dim"]) * int(env["frame_stack"])], "action_dims": [int(x) for x in env["action_dims"]],
+            "net_arch": {"pi": net, "vf": net}}
+
+
+def compat_report(weights: dict, meta: dict, expected_shapes: dict, contract: dict) -> dict:
+    """Compare a brain's saved policy tensors with the shapes the current build creates (pure, no torch needed).
+
+    Returns {"ok", "missing", "unexpected", "mismatched", "signature"}: `missing` / `unexpected` are state_dict keys,
+    `mismatched` maps key -> [saved shape, expected shape], `signature` lists metadata fields that differ from the contract."""
+    sd = weights.get("policy_state_dict") or {}
+    saved = {k: [int(x) for x in getattr(v, "shape", ())] for k, v in sd.items()}
+    missing = sorted(k for k in expected_shapes if k not in saved)
+    unexpected = sorted(k for k in saved if k not in expected_shapes)
+    mismatched = {k: [saved[k], list(v)] for k, v in expected_shapes.items() if k in saved and saved[k] != list(v)}
+    sig = (meta or {}).get("shape_signature") or {}
+    signature = [f for f in ("obs_shape", "action_dims") if sig.get(f) is not None and list(sig[f]) != list(contract[f])]
+    return {"ok": not (missing or unexpected or mismatched or signature), "missing": missing, "unexpected": unexpected,
+            "mismatched": mismatched, "signature": signature}
+
+
+def fsync_dir(folder) -> None:
+    """Flush a folder entry (the rename) to disk where the OS allows it (POSIX); a no-op on Windows."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _cpu(obj):
@@ -187,8 +244,12 @@ class BrainStore:
         return sel
 
     # ---- save / load -----------------------------------------------------------------------------
-    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None, skill_modes=None) -> Path:
-        """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain."""
+    def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None, skill_modes=None,
+             history=None) -> Path:
+        """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain.
+
+        Every metadata key this method does not own (gauntlet_history, training_history, notes...) is kept as it was.
+        `history`: one training_history point ({steps, elo, win_pct, hit_pct, early_pct, avg_combo}) appended (at most 500 kept)."""
         name = name or self.selection()["active"]
         folder = self.path(name)
         _require_finite(model)  # never overwrite good saved weights with NaN / inf ones
@@ -196,6 +257,7 @@ class BrainStore:
         old = read_json(folder / META, {}) or {}
         now = now_iso()
         meta = {
+            **old,  # never drop a key: gauntlet_history, training_history and anything written by a newer / older build
             "model_name": name,
             "display_name": old.get("display_name") or name,
             "elo": round(float(elo), 1) if elo is not None else old.get("elo"),
@@ -210,6 +272,8 @@ class BrainStore:
             "last_updated": now,
             "shape_signature": signature_of(model),
         }
+        if history:
+            meta["training_history"] = append_history(old.get("training_history"), {"t": now, "steps": int(model.num_timesteps), **history})
         self._write_weights(model, folder / WEIGHTS)
         if rewards is not None:
             write_json_atomic(folder / REWARDS, rewards)
@@ -391,11 +455,18 @@ class BrainStore:
                 raise ValueError(f"a brain called '{target}' already exists")
             n += 1
             target = f"{base}{n}"
-        shutil.copytree(src, self.dir / target)
-        meta = read_json(self.dir / target / META, {}) or {}
-        now = now_iso()
-        meta.update({"model_name": target, "display_name": target, "created_at": now, "last_updated": now})
-        write_json_atomic(self.dir / target / META, meta)
+        tmp = self.dir / f".{target}.cloning-{os.getpid()}"  # hidden temp folder, renamed when complete (never a half brain)
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            shutil.copytree(src, tmp, ignore=shutil.ignore_patterns("*.tmp"))
+            meta = read_json(tmp / META, {}) or {}
+            now = now_iso()
+            meta.update({"model_name": target, "display_name": target, "created_at": now, "last_updated": now, "cloned_from": src_name})
+            write_json_atomic(tmp / META, meta)
+            os.replace(tmp, self.dir / target)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         backup_to_vault(self.dir)
         return target
 
@@ -412,11 +483,14 @@ class BrainStore:
         import torch
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        os.close(fd)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)  # e.g. .weights.pt.k2j3.tmp
         try:
-            torch.save(payload, tmp)  # torch's zip container is stored uncompressed
+            with os.fdopen(fd, "wb") as fh:
+                torch.save(payload, fh)  # torch's container is stored uncompressed
+                fh.flush()
+                os.fsync(fh.fileno())  # on disk before the rename: a power cut leaves the old file or the new one, never half of one
             os.replace(tmp, path)
+            fsync_dir(path.parent)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
@@ -460,6 +534,21 @@ class BrainStore:
 
             venv.obs_rms.mean, venv.obs_rms.var, venv.obs_rms.count = np.array(rms["mean"]), np.array(rms["var"]), rms["count"]
         return data
+
+    def add_meta_entry(self, name, key: str, entry: dict, limit: int) -> dict:
+        """Append `entry` to the list metadata.json[key] of an existing brain (atomic; weights.pt and every other key untouched)."""
+        if not self.exists(name):
+            raise ValueError(f"brain '{name}' does not exist")
+        meta = self.read_meta(name)
+        meta[key] = append_history(meta.get(key), entry, limit)
+        write_json_atomic(self.path(name) / META, meta)
+        return meta
+
+    def record_gauntlet(self, name, card: dict) -> dict:
+        """A finished 50-Match Pro Gauntlet scorecard goes into metadata.json gauntlet_history (newest last, at most 20)."""
+        meta = self.add_meta_entry(name, "gauntlet_history", card, GAUNTLET_MAX)
+        backup_to_vault(self.dir)
+        return meta
 
     # ---- soft delete / restore -------------------------------------------------------------------
     def soft_delete(self, name) -> str:
@@ -621,6 +710,62 @@ def ensure_brains(settings: dict | None = None, root=None) -> BrainStore:
     return store
 
 
+def inspect_report(store: BrainStore, name: str, settings: dict, out=print) -> dict:
+    """Read-only check of one brain against the current network contract (`python -m rl.brains inspect <name>`).
+
+    Loads weights.pt on the CPU, builds a fresh model with the current settings and compares every policy tensor: the brain is
+    compatible when nothing is missing, unexpected or a different size. Then loads it into that fresh model with strict=True to
+    prove it (the brain's files are never written). Also reports steps / Elo / stage and whether the external vault has a copy."""
+    import hashlib
+
+    folder = store.path(name)
+    if not (folder / WEIGHTS).is_file():
+        raise ValueError(f"brain '{name}' does not exist")
+    before = hashlib.sha256((folder / WEIGHTS).read_bytes()).hexdigest()
+    data, meta = store.read_weights(name), store.read_meta(name)
+    contract = contract_of(settings)
+    model = fresh_model(settings, device="cpu", seed=0)
+    expected = {k: list(v.shape) for k, v in model.policy.state_dict().items()}
+    rep = compat_report(data, meta, expected, contract)
+    loaded = False
+    if rep["ok"]:
+        try:
+            model.policy.load_state_dict(data["policy_state_dict"], strict=True)
+            loaded = True
+        except RuntimeError as exc:
+            rep["ok"], rep["load_error"] = False, str(exc).splitlines()[0]
+    after = hashlib.sha256((folder / WEIGHTS).read_bytes()).hexdigest()
+    vault = None
+    try:
+        r = subprocess.run([shutil.which("node") or "node", str(ROOT / "bot" / "vault.js"), "where"], capture_output=True, text=True, timeout=30, check=False)
+        root = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
+        if root is not None:
+            copy = root / "models" / name / WEIGHTS
+            vault = {"dir": str(root), "has_copy": copy.is_file(), "same_size": copy.is_file() and copy.stat().st_size == (folder / WEIGHTS).stat().st_size}
+    except (OSError, subprocess.SubprocessError):
+        vault = None
+    rep.update({"name": name, "total_steps": meta.get("total_steps"), "elo": meta.get("elo"), "stage": meta.get("stage"),
+                "obs_shape": contract["obs_shape"], "action_dims": contract["action_dims"], "net_arch": contract["net_arch"],
+                "tensors": len(expected), "strict_load": loaded, "unchanged": before == after, "sha256": before, "vault": vault})
+    out(f"brain          {name}  (steps {meta.get('total_steps', 0)}, Elo {meta.get('elo', '--')}, stage {meta.get('stage') or '--'})")
+    out(f"contract       inputs {contract['obs_shape'][0]} | action heads {contract['action_dims']} | hidden pi/vf {contract['net_arch']['pi']}")
+    out(f"tensors        {len(expected)} expected | missing {len(rep['missing'])} | unexpected {len(rep['unexpected'])} | size mismatch {len(rep['mismatched'])}")
+    for k in rep["missing"]:
+        out(f"  missing      {k}")
+    for k in rep["unexpected"]:
+        out(f"  unexpected   {k}")
+    for k, (a, b) in rep["mismatched"].items():
+        out(f"  mismatch     {k}: saved {a}, this build {b}")
+    for f in rep["signature"]:
+        out(f"  metadata     shape_signature.{f} differs from this build")
+    out(f"strict load    {'ok (zero missing keys, zero size mismatches)' if loaded else 'FAILED ' + rep.get('load_error', '')}")
+    out(f"weights.pt     {'unchanged' if rep['unchanged'] else 'CHANGED during the check'} (sha256 {before[:16]}...)")
+    if vault:
+        out(f"vault          {vault['dir']}: {'copy present' if vault['has_copy'] else 'NO copy yet'}{' (same size)' if vault.get('same_size') else ''}")
+    out("RESULT         " + ("COMPATIBLE: loads and keeps training from its saved state" if rep["ok"] and loaded else "NOT COMPATIBLE with this build"))
+    return rep
+
+
 def verify_report(store: BrainStore, settings_file=None) -> int:
     """Prints one line per brain and returns the number of FAILures. Checked per brain: weights.pt loads on CPU and matches the
     shape signature, metadata.json and rewards_snapshot.json are valid JSON, every frozen_skills/<id>/ snapshot is usable.
@@ -661,14 +806,14 @@ def verify_report(store: BrainStore, settings_file=None) -> int:
 
 
 def main(argv=None) -> None:
-    """`python -m rl.brains list|migrate|verify|create|rename|duplicate|delete|restore|purge` (launcher, updater, dashboard)."""
+    """`python -m rl.brains list|migrate|verify|inspect|create|rename|duplicate|delete|restore|purge` (launcher, updater, dashboard)."""
     import argparse
 
     from rl.config import CONFIG_DIR, load_settings
 
     p = argparse.ArgumentParser(description="Brain folder tools")
-    p.add_argument("cmd", choices=["list", "migrate", "verify", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
-    p.add_argument("args", nargs="*", help="create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
+    p.add_argument("cmd", choices=["list", "migrate", "verify", "inspect", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
+    p.add_argument("args", nargs="*", help="inspect [brain] | create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
     args = p.parse_args(argv)
     settings = load_settings()
     store = ensure_brains(settings)
@@ -713,6 +858,10 @@ def main(argv=None) -> None:
         elif args.cmd == "purge":
             store.purge_trash(args.args[0])
             print("removed from trash")
+        elif args.cmd == "inspect":  # read-only: shape contract + strict load + vault copy
+            names = args.args or store.names()
+            failed = [n for n in names if not inspect_report(store, n, settings)["ok"]]
+            raise SystemExit(1 if failed else 0)
     except (ValueError, IndexError) as exc:
         raise SystemExit(f"error: {exc}")
     if args.cmd == "verify":  # used by the repository updater: every brain must still load and be complete

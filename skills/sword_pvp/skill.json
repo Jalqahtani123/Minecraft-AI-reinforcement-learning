@@ -1,12 +1,13 @@
 {
   "id": "sword_pvp",
   "name": "Sword PvP",
-  "description": "Sprint-crits, W-tap combos, hit-selecting and 1.9+ cooldown discipline (no spam-clicking).",
+  "description": "Sprint-crits, falling crits, W-tap combos, hit-selecting and 1.9+ cooldown discipline (no spam-clicking).",
   "category": "combat",
   "enabled_by_default": true,
   "version": "1.0.0",
   "rewards": [
     "sprint_crit_bonus",
+    "falling_crit_bonus",
     "w_tap_combo_bonus",
     "hit_select_bonus"
   ],
@@ -23,6 +24,10 @@
   "reward_hooks": [
     {
       "name": "sprint_crit_bonus",
+      "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
+    },
+    {
+      "name": "falling_crit_bonus",
       "description": "Paid only while this skill is in Train mode (see config/rewards.json)."
     },
     {

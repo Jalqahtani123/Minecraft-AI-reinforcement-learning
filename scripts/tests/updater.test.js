@@ -67,6 +67,12 @@ test('updating keeps every models/<name>/ folder (weights, metadata, rewards sna
   const backups = path.join(clone, 'models', 'trash_backups', 'update_backups');
   for (const b of fs.readdirSync(backups)) assert.ok(!fs.existsSync(path.join(backups, b, 'models')), `${b} must not keep brain copies`);
   assert.deepStrictEqual(fs.readdirSync(path.join(clone, 'models')).filter((n) => /\.zip$/.test(n) && fs.statSync(path.join(clone, 'models', n)).isDirectory()), []);
+  // the update never creates a .zip inside models/: the legacy zip's safety copy went to the OS temp folder, and is gone again
+  const zips = [];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : /\.zip$/i.test(e.name) && zips.push(path.relative(clone, path.join(d, e.name)).split(path.sep).join('/'))));
+  walk(path.join(clone, 'models'));
+  assert.deepStrictEqual(zips, ['models/checkpoint_latest.zip'], 'only the user\'s own zip, untouched');
+  assert.match(r.stdout, /legacy \.zip copies: /);
 });
 
 test('if files of a brain vanish during the update, they are restored from the pre-update backup and the backup is kept', () => {

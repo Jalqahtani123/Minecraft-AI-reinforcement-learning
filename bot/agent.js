@@ -6,7 +6,8 @@ const { Vec3 } = require('vec3');
 const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
-const { Mechanics, isCrit, isEarlySwing, MIN_SWING_CHARGE } = require('./mechanics');
+const { ServerClock } = require('./clock');
+const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, MIN_SWING_CHARGE } = require('./mechanics');
 const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
@@ -22,10 +23,15 @@ const blankPending = () => ({
   crit: false,
   weapon: null,
   targetBlocking: false,
-  mech: { w_tap_combo: false, sprint_crit: false, hit_select: false },
+  mech: { w_tap_combo: false, sprint_crit: false, hit_select: false, combo: 0 },
   early_swing: false, // swung below combat.min_attack_cooldown (0.90: the vanilla crit / sprint-knockback threshold)
+  charge: 0, // attack charge at the last swing (Combat Coach: cooldown accuracy)
   jump_reset: false,
   strafe_switch: false,
+  forward_pressure: false, // W again right after landing a hit
+  retreat: false, // S held right after landing a hit (Combat Coach)
+  empty_jump: false, // a jump that was neither a jump-reset nor a crit set-up / gap close
+  sprint_hit: false, // the landed hit carried sprint knockback
   shield_disable: false,
   damage: 0,
   died: false,
@@ -118,6 +124,8 @@ class Agent extends EventEmitter {
     this.webEval = null;
     this.airTopY = 0;
     this.fallDist = 0;
+    this.critHold = null; // crit timing assist: {until} while a swing waits for the falling part of a jump
+    this.sprintResetUntil = 0; // sprint-reset engine: W (or sprint) released until this time after a sprint hit
     this.eliminated = false;
     this.aim.reset();
     this.mech.reset();
@@ -151,6 +159,7 @@ class Agent extends EventEmitter {
       }
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
+      this.clock = new ServerClock().attach(bot); // Cooldown Sync Guard: attack charge in server ticks
       // A first Microsoft sign-in waits for the user to type the code in a browser: give it 5 minutes.
       const joinMs = opts.auth === 'microsoft' ? 300000 : 45000;
       const timer = setTimeout(() => reject(new Error(`${this.username}: join timed out`)), joinMs);
@@ -318,12 +327,28 @@ class Agent extends EventEmitter {
   // ---- combat state (also read for other bots through the registry) ------------------
   cooldownTicks() {
     const c = this.cfg.combat;
-    return this.weapon === 'axe' ? c.axe_cooldown_ticks : c.sword_cooldown_ticks;
+    if (this.weapon !== 'axe') return c.sword_cooldown_ticks;
+    return this.isMace() ? c.mace_cooldown_ticks || 33.33 : c.axe_cooldown_ticks;
   }
 
+  /** The Mace & Wind Charge kit puts a mace in the axe slot (no shield-disable, slower swing, fall-damage smash). */
+  isMace() {
+    const it = this.slotItem('axe');
+    return !!(it && it.name === 'mace');
+  }
+
+  /** A real axe (any material) is in the axe slot: only an axe disables shields. */
+  hasRealAxe() {
+    const it = this.slotItem('axe');
+    return !!(it && /_axe$/.test(it.name));
+  }
+
+  /** Attack charge 0..1 (vanilla getAttackStrengthScale). With combat.cooldown_sync the server's own tick clock is used. */
   cooldownProgress() {
     const since = Math.max(this.lastAttackAt, this.lastSwapAt);
-    return Math.min(1, (Date.now() - since) / 50 / this.cooldownTicks());
+    const clock = this.cfg.combat.cooldown_sync !== false && this.clock ? this.clock : null;
+    const ticks = clock ? clock.ticksSince(since) : (Date.now() - since) / 50;
+    return Math.min(1, ticks / this.cooldownTicks());
   }
 
   busy() {
@@ -563,16 +588,27 @@ class Agent extends EventEmitter {
       if (consumed) this.restoreWeapon = true;
       this._setBlock(!!d.block && !d.attack);
 
-      // movement (sprint only while moving forward, like a keyboard)
-      bot.setControlState('forward', !!d.forward);
-      bot.setControlState('back', !!d.back);
-      bot.setControlState('left', !!d.left);
-      bot.setControlState('right', !!d.right);
-      bot.setControlState('jump', !!d.jump);
-      bot.setControlState('sprint', !!(d.sprint && d.forward));
-      const m = this.mech.onControls(now, d, { onGround: !!me.onGround, dist: geo ? geo.dist : Infinity });
-      if (m.jump_reset) this.pending.jump_reset = true;
-      if (m.strafe_switch) this.pending.strafe_switch = true;
+      // movement (sprint only while moving forward, like a keyboard). The sprint-reset engine (combat.sprint_reset) lets go of
+      // W ("wtap") or taps S ("stap") for sprint_reset_ticks right after a sprint hit, so the next press re-sends start_sprinting
+      // and the next hit carries sprint knockback again (mineflayer only sends it when the sprint state changes).
+      const c = this.cfg.combat;
+      const mode = c.sprint_reset || 'off';
+      const resetting = mode !== 'off' && now < this.sprintResetUntil;
+      const moves = { ...d };
+      if (resetting) {
+        moves.sprint = false;
+        if (mode === 'wtap' || mode === 'stap') moves.forward = false;
+        if (mode === 'stap') moves.back = true;
+      }
+      bot.setControlState('forward', !!moves.forward);
+      bot.setControlState('back', !!moves.back);
+      bot.setControlState('left', !!moves.left);
+      bot.setControlState('right', !!moves.right);
+      bot.setControlState('jump', !!moves.jump);
+      bot.setControlState('sprint', !!(moves.sprint && moves.forward));
+      const latencyMs = (Number(this.cfg.reaction_delay_ticks ?? 1) || 0) * 50;
+      const m = this.mech.onControls(now, moves, { onGround: !!me.onGround, dist: geo ? geo.dist : Infinity, latencyMs });
+      for (const k of ['jump_reset', 'strafe_switch', 'forward_pressure', 'retreat', 'empty_jump']) if (m[k]) this.pending[k] = true;
 
       // humanised mouse
       const want = this.intent ? this._tickIntent(now, me) || d : d;
@@ -583,7 +619,20 @@ class Agent extends EventEmitter {
       me.yaw = yaw; // look(force) applies immediately; keep the local copy in sync for the ray test
       me.pitch = pitch;
 
-      if (d.attack && !this.busy()) this._attack(target, now);
+      // crit timing assist (combat.crit_assist): a swing asked for while airborne and still rising waits (at most 6 ticks) for
+      // the falling part of the jump, so jump + click becomes a real falling crit instead of a wasted non-crit hit
+      const wantSwing = (d.attack || (this.critHold && now <= this.critHold.until)) && !this.busy();
+      if (wantSwing) {
+        const vy = me.velocity ? me.velocity.y : 0;
+        const inWater = !!(me.isInWater || me.isInLava);
+        const hold = c.crit_assist !== false && shouldHoldForCrit({ onGround: me.onGround, vy, inWater, charge: this.cooldownProgress() }, c.crit_fall_vy ?? -0.08, c.min_attack_cooldown ?? MIN_SWING_CHARGE);
+        if (hold && geo && geo.dist3d <= (c.reach ?? 3) + MELEE_SWING_SLACK) {
+          if (!this.critHold) this.critHold = { until: now + 300 };
+        } else {
+          this.critHold = null;
+          this._attack(target, now);
+        }
+      } else if (this.critHold) this.critHold = null;
     } catch (err) {
       log.warn(`${this.username} act failed: ${err.message}`);
     }
@@ -598,9 +647,11 @@ class Agent extends EventEmitter {
     const dist = target && target.position && me ? me.position.distanceTo(target.position) : Infinity;
     if (this.paused || dist > (c.reach ?? 3) + MELEE_SWING_SLACK) return;
     if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
+    const charge = this.cooldownProgress();
+    this.pending.charge = charge;
     if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? MIN_SWING_CHARGE)) this.pending.early_swing = true;
     const blocked = target ? this.targetBlocking(target) : false;
-    if (blocked && c.auto_axe && this.weapon !== 'axe' && this.has('axe')) {
+    if (blocked && c.auto_axe && this.weapon !== 'axe' && this.hasRealAxe()) {
       this._select('axe'); // shield stun: axe for this hit, sword again next tick
       this.restoreWeapon = true;
     }
@@ -611,9 +662,14 @@ class Agent extends EventEmitter {
     this.lastRayHit = hit !== null;
     if (hit !== null) {
       const vy = me.velocity ? me.velocity.y : 0;
-      const crit = isCrit({ onGround: me.onGround, vy, fallDist: this.fallDist }, c.crit_fall_vy ?? -0.08);
+      const inWater = !!(me.isInWater || me.isInLava);
+      const crit = isCrit({ onGround: me.onGround, vy, fallDist: this.fallDist, inWater, charge }, c.crit_fall_vy ?? -0.08, c.min_attack_cooldown ?? MIN_SWING_CHARGE);
       const sprinting = this.bot.getControlState('sprint');
       if (crit && sprinting) this.bot.setControlState('sprint', false); // vanilla crits need sprint off
+      if (sprinting && !crit) {
+        this.pending.sprint_hit = true;
+        if ((c.sprint_reset || 'off') !== 'off') this.sprintResetUntil = now + Math.max(1, Number(c.sprint_reset_ticks) || 1) * 50;
+      }
       const held = this.heldKind() === 'axe' ? 'axe' : 'sword';
       this.pending.landed = true;
       this.pending.hitName = target.username || null;
@@ -622,7 +678,7 @@ class Agent extends EventEmitter {
       this.pending.targetBlocking = blocked;
       const m = this.mech.onHit(now, { sprinting, crit });
       for (const k of Object.keys(m)) this.pending.mech[k] = this.pending.mech[k] || m[k];
-      if (held === 'axe' && blocked) {
+      if (held === 'axe' && blocked && this.hasRealAxe()) {
         const other = registry.get(target.username);
         if (other) other._forceUnblock();
         else this.theirShield.set(target.username, now + c.shield_disable_ms);

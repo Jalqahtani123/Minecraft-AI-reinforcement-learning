@@ -28,6 +28,7 @@ const { Access } = require('./access');
 const { ROOT, persistRequireNameplate, updateSettings } = require('./config');
 const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
+const { proPresetList, resolvePro } = require('./pro_presets');
 const { runPython } = require('./python');
 const { Share } = require('./share');
 const { Models } = require('./models');
@@ -457,7 +458,7 @@ class Viewer {
   /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel (`best` = the
    *  Best Optimization values the panel compares against). */
   combatState() {
-    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)) };
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList() };
   }
 
   /** "Best Optimization (Recommended)": the shipped, tuned config/rewards.default.json + combat / aim / round values of
@@ -590,6 +591,14 @@ class Viewer {
         const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards({}, best.rewards));
         const state = this.applyCombat(clean);
         return { rewards, ...state, message: 'Best Optimization applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
+      }
+      case '/api/tuning/pro': {
+        // "Pro Kit & Balance Presets": kit + reward balance + combat values of one format, validated, then saved atomically.
+        const pro = resolvePro(body.id, this.bestTuning());
+        const clean = combat.validateCombat(pro.combat);
+        const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards({}, pro.rewards));
+        const state = this.applyCombat(clean);
+        return { rewards, ...state, preset: String(body.id), message: `${pro.label} applied: kit, rewards and combat saved to config/rewards.json and config/settings.json - used from the next round` };
       }
       case '/api/skills': {
         const list = this.skills.set(body);

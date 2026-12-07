@@ -9,8 +9,9 @@
 // 0. refuses to run while the bot server / trainer is running (it autosaves brains and would race the file checks); --force skips that check
 // 0b. puts brain folders that an older updater left inside models/trash_backups/update_backups/ back into models/
 // 1. fingerprints and backs up models/<brain>/ folders (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/),
-//    legacy models/*.zip checkpoints, models/.active.json, config/*.json and the whole skills/ folder into
-//    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean)
+//    models/.active.json, config/*.json and the whole skills/ folder into
+//    models/trash_backups/update_backups/pre_update_<timestamp>/ (inside models/, so the repository root stays clean);
+//    legacy models/*.zip checkpoints are copied to the OS temp folder instead (no .zip is ever created inside models/)
 // 2. git pull --ff-only (a failed pull changes nothing). NOTE: git deletes files that the new version no longer tracks,
 //    e.g. the old tracked models/checkpoint_starter.zip - that is why step 3 exists.
 // 3. puts back anything of yours that went missing in models/ (brain folders, their files, legacy zips, .active.json),
@@ -23,6 +24,7 @@
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { ROOT, CONFIG_DIR } = require('../bot/config');
 const { ensureConfig, describe } = require('../bot/defaults');
@@ -73,19 +75,23 @@ function fingerprint(target, out = {}) {
 const modelItems = () => backupItems().filter((r) => r.startsWith('models') && path.basename(r) !== '.migrated.json');
 const brainDirs = () => modelItems().filter((r) => fs.statSync(path.join(ROOT, r)).isDirectory());
 
+const isZip = (rel) => /\.zip$/i.test(rel);
+
 function backup() {
   const items = backupItems();
-  const dest = path.join(BACKUP_ROOT, `pre_update_${stamp()}`);
-  say(`backing up ${items.length} item(s) to ${path.relative(ROOT, dest)}/`);
-  if (opts.dryRun) return { dest, items };
+  const id = `pre_update_${stamp()}`;
+  const dest = path.join(BACKUP_ROOT, id);
+  const zipDest = path.join(os.tmpdir(), `mc-rl-bot-update-${id}`); // legacy .zip copies live OUTSIDE models/ (never a new zip in models/)
+  say(`backing up ${items.length} item(s) to ${path.relative(ROOT, dest)}/${items.some(isZip) ? ` (legacy .zip copies: ${zipDest})` : ''}`);
+  if (opts.dryRun) return { dest, zipDest, items };
   fs.mkdirSync(dest, { recursive: true });
   for (const rel of items) {
-    const target = path.join(dest, rel);
+    const target = path.join(isZip(rel) ? zipDest : dest, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.cpSync(path.join(ROOT, rel), target, { recursive: true });
     if (sizeOf(path.join(ROOT, rel)) !== sizeOf(target)) throw new Error(`backup of ${rel} is incomplete - nothing was changed`);
   }
-  return { dest, items };
+  return { dest, zipDest, items };
 }
 
 /** Old versions tracked config/settings.json / rewards.json: put the committed copy back so the pull cannot conflict (your copy is in the backup). */
@@ -111,8 +117,9 @@ function restoreMissingConfig(backupDir) {
 
 /** Copies back anything the update removed or hid: whole brain folders, single files inside them, legacy zips, .active.json.
  *  Existing files are never overwritten. Returns what was restored. */
-function restoreModels(backupDir) {
+function restoreModels(...dirs) {
   const restored = [];
+  let backupDir = dirs[0];
   const walk = (rel) => {
     const src = path.join(backupDir, rel);
     const dst = path.join(ROOT, rel);
@@ -120,13 +127,18 @@ function restoreModels(backupDir) {
       for (const n of fs.readdirSync(src)) walk(path.join(rel, n));
     } else if (!fs.existsSync(dst)) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
+      const tmp = `${dst}.${process.pid}.restore.tmp`; // atomic: a crash never leaves half a weights.pt in place
+      fs.copyFileSync(src, tmp);
+      fs.renameSync(tmp, dst);
       restored.push(rel);
     }
   };
-  const root = path.join(backupDir, 'models');
-  if (!fs.existsSync(root)) return restored;
-  for (const n of fs.readdirSync(root)) if (n !== '.migrated.json' && n !== SHIPPED_ZIP) walk(path.join('models', n));
+  for (const dir of dirs) {
+    const root = path.join(dir, 'models');
+    if (!fs.existsSync(root)) continue;
+    backupDir = dir;
+    for (const n of fs.readdirSync(root)) if (n !== '.migrated.json' && n !== SHIPPED_ZIP) walk(path.join('models', n));
+  }
   return restored;
 }
 
@@ -247,7 +259,7 @@ function main() {
   if (!opts.dryRun) for (const l of vault.describeSync(vault.quietSync({}, say))) say(l); // cheap when the launcher just did it
   const before = {};
   for (const rel of modelItems()) fingerprint(path.join(ROOT, rel), before);
-  const { dest } = backup();
+  const { dest, zipDest } = backup();
   if (!opts.dryRun) releaseTrackedConfig();
   let pulled = { changed: [], head: null };
   let pullError = null;
@@ -257,16 +269,17 @@ function main() {
     pullError = err; // still verify / restore below: a failed pull must never cost a brain either
   }
   if (!opts.dryRun) {
-    const restored = restoreModels(dest);
+    const restored = restoreModels(dest, zipDest);
     for (const rel of restored) say(`restored ${rel.split(path.sep).join('/')} (the update had removed it)`);
     migrateLegacy();
     const bad = checkIntact(before);
     if (bad.length) {
-      say(`WARNING: ${bad.length} file(s) could not be verified in models/: ${bad.slice(0, 5).join(', ')}. The full backup is kept in ${path.relative(ROOT, dest)}/ - copy it back by hand.`);
+      say(`WARNING: ${bad.length} file(s) could not be verified in models/: ${bad.slice(0, 5).join(', ')}. The full backup is kept in ${path.relative(ROOT, dest)}/${fs.existsSync(zipDest) ? ` and ${zipDest}` : ''} - copy it back by hand.`);
     } else {
       const names = brainDirs().map((r) => path.basename(r));
       say(`verified: ${names.length} brain folder(s) are intact in models/ (${names.join(', ') || 'none'})`);
       fs.rmSync(path.join(dest, 'models'), { recursive: true, force: true }); // proven in place (or in legacy_zips/): no stray copies
+      fs.rmSync(zipDest, { recursive: true, force: true }); // (the temp copies of legacy zips, outside the repository)
     }
     restoreMissingConfig(dest);
     if (pullError) throw pullError;

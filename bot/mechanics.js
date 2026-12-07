@@ -8,6 +8,12 @@
 //   Jump-reset      jump on the ground within jump_reset window after taking damage
 //   Hit-select      no swing for bait_ms before the enemy whiffs, then a hit within counter_ms
 //   Strafe switch   A <-> D direction change near an enemy after holding a side >= min_hold
+//   Combo chain     hits landed within combo_chain_ms (1.25 s) of each other without taking damage: 2nd, 3rd, 4th+ hit
+//   Forward press.  after landing a hit: W again (no S held for retreat_ticks) within pressure_window_ms = pressure,
+//                   S held for retreat_ticks instead = retreat (analytics for the Combat Coach)
+//   Empty jump      a jump from the ground that is neither a jump-reset nor followed by a falling crit within
+//                   crit_jump_window_ms (0.65 s) while engaged (<= engage_blocks), or any jump out of range that is not a
+//                   sprint-jump that closes the gap
 
 const DEFAULTS = {
   tap_window_ms: 300,
@@ -19,6 +25,11 @@ const DEFAULTS = {
   strafe_min_hold_ms: 150,
   strafe_reward_cooldown_ms: 500,
   strafe_near_blocks: 4.5,
+  combo_chain_ms: 1250,
+  pressure_window_ms: 600,
+  retreat_ticks: 3,
+  crit_jump_window_ms: 650,
+  engage_blocks: 4.5,
 };
 
 class Mechanics {
@@ -40,22 +51,60 @@ class Mechanics {
     this.strafeDir = 0;
     this.strafeSince = 0;
     this.lastStrafeRewardAt = -Infinity;
+    this.combo = 0; // hits in the current chain
+    this.pressure = null; // {at, back} open after a landed hit
+    this.jumpEval = null; // {at}: an engaged jump waiting for its falling crit
+    this.prevDist = Infinity;
+    this.lastJumpAt = -Infinity;
   }
 
-  /** Per tick, with the decoded controls. Returns {jump_reset, strafe_switch}. */
+  /** Per tick, with the decoded controls. ctx: {onGround, dist, latencyMs}.
+   *  Returns {jump_reset, strafe_switch, forward_pressure, retreat, empty_jump}. */
   onControls(now, d, ctx = {}) {
     const c = this.c;
-    const ev = { jump_reset: false, strafe_switch: false };
+    const ev = { jump_reset: false, strafe_switch: false, forward_pressure: false, retreat: false, empty_jump: false };
+    const dist = ctx.dist ?? Infinity;
+    // the policy reacts through its simulated ping (reaction_delay_ticks): the jump-reset window grows by that latency
+    const resetMs = c.jump_reset_ms + Math.max(0, ctx.latencyMs || 0);
     if (d.sprint && d.forward) this.lastSprintAt = now;
     if (this.lastHitSprinting && !this.tapped && now - this.lastHitAt <= c.tap_window_ms && (!d.forward || d.back)) {
       this.tapped = true; // W released or S tapped right after a sprint hit
     }
     if (this.jumpResetOpen && d.jump && ctx.onGround) {
-      if (now - this.lastDamageAt <= c.jump_reset_ms) ev.jump_reset = true;
+      if (now - this.lastDamageAt <= resetMs) ev.jump_reset = true;
       this.jumpResetOpen = false;
-    } else if (this.jumpResetOpen && now - this.lastDamageAt > c.jump_reset_ms) {
+    } else if (this.jumpResetOpen && now - this.lastDamageAt > resetMs) {
       this.jumpResetOpen = false;
     }
+    // forward pressure vs retreat after our own hit (once per hit)
+    const p = this.pressure;
+    if (p) {
+      if (now - p.at > c.pressure_window_ms) this.pressure = null;
+      else if (d.back && !d.forward) {
+        p.back += 1;
+        if (p.back >= c.retreat_ticks) {
+          ev.retreat = true;
+          this.pressure = null;
+        }
+      } else if (d.forward && !d.back && now > p.at) {
+        ev.forward_pressure = true;
+        this.pressure = null;
+      }
+    }
+    // empty jumps: every jump from the ground must be a jump-reset, a crit set-up in range, or a sprint-jump closing the gap
+    const closing = Number.isFinite(dist) && Number.isFinite(this.prevDist) && this.prevDist - dist >= 0.04;
+    if (this.jumpEval && now - this.jumpEval.at > c.crit_jump_window_ms) {
+      ev.empty_jump = true; // jumped in range but no falling crit followed
+      this.jumpEval = null;
+    }
+    if (d.jump && ctx.onGround && now - this.lastJumpAt >= 200) {
+      this.lastJumpAt = now;
+      if (!ev.jump_reset) {
+        if (dist <= c.engage_blocks) this.jumpEval = { at: now };
+        else if (!(d.sprint && d.forward && closing)) ev.empty_jump = true;
+      }
+    }
+    this.prevDist = dist;
     const dir = d.left ? -1 : d.right ? 1 : 0;
     if (dir !== this.strafeDir) {
       const near = (ctx.dist ?? Infinity) <= c.strafe_near_blocks;
@@ -80,16 +129,20 @@ class Mechanics {
     this.lastSwingAt = now;
   }
 
-  /** A melee hit landed. ctx: {sprinting, crit}. Returns {w_tap_combo, sprint_crit, hit_select}. */
+  /** A melee hit landed. ctx: {sprinting, crit}. Returns {w_tap_combo, sprint_crit, hit_select, combo}. */
   onHit(now, ctx = {}) {
     const c = this.c;
+    this.combo = now - this.lastHitAt <= c.combo_chain_ms && this.lastHitAt > this.lastDamageAt ? this.combo + 1 : 1;
     const ev = {
       w_tap_combo: !!(this.tapped && ctx.sprinting && now - this.lastHitAt <= c.combo_window_ms),
       sprint_crit: !!(ctx.crit && now - this.lastSprintAt <= c.sprint_memory_ms),
       hit_select:
         now - this.lastEnemyMissAt <= c.counter_ms && this.prevSwingAt <= this.lastEnemyMissAt - c.bait_ms,
+      combo: this.combo,
     };
     if (ev.hit_select) this.lastEnemyMissAt = -Infinity; // one counter per bait
+    if (ctx.crit) this.jumpEval = null; // the jump paid off
+    this.pressure = { at: now, back: 0 };
     this.lastHitAt = now;
     this.lastHitSprinting = !!ctx.sprinting;
     this.tapped = false;
@@ -99,6 +152,7 @@ class Mechanics {
   onDamage(now) {
     this.lastDamageAt = now;
     this.jumpResetOpen = true;
+    this.combo = 0; // taking a hit breaks the chain
   }
 
   /** The nearest enemy swung and missed while `dist` blocks away. */
@@ -108,11 +162,19 @@ class Mechanics {
 }
 
 /**
- * Vanilla critical hit: falling (vy below crit_fall_vy, default -0.08 blocks/tick), off the ground,
- * with some fall distance. Vanilla also needs sprint off at the moment of the hit (agent.js handles it).
+ * Vanilla critical hit: falling (vy strictly below crit_fall_vy, default -0.08 blocks/tick: never while rising), off the
+ * ground, out of water, with some fall distance and an attack charge of at least `minCharge` (0.90). Vanilla also needs
+ * sprint off at the moment of the hit (agent.js handles it). `state.charge` / `state.inWater` default to a full, dry swing.
  */
-function isCrit(state, critFallVy = -0.08) {
-  return !state.onGround && state.vy < critFallVy && state.fallDist > 0;
+function isCrit(state, critFallVy = -0.08, minCharge = 0.9) {
+  const charge = state.charge === undefined ? 1 : state.charge;
+  return !state.onGround && !state.inWater && state.vy < critFallVy && state.fallDist > 0 && charge >= minCharge;
+}
+
+/** Crit timing assist: the brain asked to swing while airborne but still rising (or at the apex): hold the swing until falling. */
+function shouldHoldForCrit(state, critFallVy = -0.08, minCharge = 0.9) {
+  const charge = state.charge === undefined ? 1 : state.charge;
+  return !state.onGround && !state.inWater && state.vy >= critFallVy && charge >= minCharge;
 }
 
 /** Default of combat.min_attack_cooldown: vanilla 1.9+ crits, sprint knockback and sweeps need an attack charge above 0.9. */
@@ -123,4 +185,4 @@ function isEarlySwing(cooldownProgress, minCooldown = MIN_SWING_CHARGE) {
   return cooldownProgress < minCooldown;
 }
 
-module.exports = { Mechanics, isCrit, isEarlySwing, MIN_SWING_CHARGE };
+module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, MIN_SWING_CHARGE };
