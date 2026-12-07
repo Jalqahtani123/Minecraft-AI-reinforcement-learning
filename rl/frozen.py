@@ -9,6 +9,7 @@ New rewards for other skills can therefore still move the policy, but not away f
 """
 from __future__ import annotations
 
+import torch
 from stable_baselines3 import PPO
 
 
@@ -104,6 +105,30 @@ class GuardedPPO(PPO):
     """PPO whose every update is followed by the frozen-skill preservation steps (guard is attached by the trainer)."""
 
     guard: FrozenGuard | None = None
+
+    def collect_rollouts(self, env, callback, rollout_buffer, n_rollout_steps) -> bool:
+        """Batched step inference. SB3 evaluates every arena's observation in ONE forward pass per step: the stacked
+        observations of all n_envs bots are one contiguous [n_envs, 172] float32 array, moved to the policy's device
+        (xpu / cuda / cpu) as a single tensor. Here that forward pass also runs under torch.inference_mode() (no autograd
+        bookkeeping, no version counters: faster than SB3's no_grad). Only the forward call is wrapped: the callbacks (brain
+        swaps, league snapshots, autosaves) run in normal mode, so no module or snapshot ever holds inference-only tensors,
+        and the PPO update afterwards is untouched."""
+        policy = self.policy
+        forward = policy.forward
+        own = policy.__dict__.get("forward")  # an instance-level forward set by someone else is put back afterwards
+
+        def fast_forward(*args, **kwargs):
+            with torch.inference_mode():
+                return forward(*args, **kwargs)
+
+        policy.forward = fast_forward
+        try:
+            return super().collect_rollouts(env, callback, rollout_buffer, n_rollout_steps)
+        finally:
+            if own is not None:
+                policy.forward = own
+            else:
+                policy.__dict__.pop("forward", None)
 
     def train(self) -> None:
         super().train()

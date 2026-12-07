@@ -20,15 +20,23 @@
 * The network contract never changes: obs_dim 43 x frame_stack 4 = 172 inputs, MultiDiscrete [3,3,2,2,2,9,7,2,10] (40 logits),
   pi / vf [256, 256]. `python -m rl.brains inspect <name>` checks a brain against it (zero missing / unexpected keys, zero
   size mismatches) without changing a byte.
+* models/<name>/best_peak/{weights.pt, metadata.json}: the Peak-Elo & Best-Gauntlet Snapshot Guard. A save that sets a new
+  highest Elo (at 50,000+ steps) or a 50-Match Pro Gauntlet with a higher win % than ever copies that weights.pt there
+  (atomic, then read-only), so self-play variance can never lose the best weights. The first save of a brain that has no
+  snapshot yet keeps the weights it is about to replace (its saved Elo) first. metadata.json `best_peak` holds the records;
+  `python -m rl.brains peak <brain>` copies the snapshot into a NEW brain folder (nothing is overwritten).
 
 `models/.active.json` remembers the active brain and the optional sparring opponent brain.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -43,6 +51,8 @@ DEFAULT_BRAIN = "default_brain"
 LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"  # the starter zip was shipped, never user progress
 RESERVED = {TRASH, BACKUP, "backups"}
 FROZEN_DIR, SNAPSHOT_META, SNAPSHOT_POLICY = "frozen_skills", "skill_snapshot.json", "policy.pt"
+BEST_PEAK = "best_peak"  # models/<name>/best_peak/: the best weights so far (Peak-Elo & Best-Gauntlet Snapshot Guard)
+PEAK_MIN_STEPS = 50_000  # an Elo peak counts from this many training steps on (early Elo swings are noise)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 WINDOWS_DEVICE_RE = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)  # cannot be folders on Windows
 
@@ -124,6 +134,75 @@ def fsync_dir(folder) -> None:
         pass
     finally:
         os.close(fd)
+
+
+def _writable(path: Path) -> None:
+    """Clear the read-only flag (Windows refuses to replace or delete a read-only file)."""
+    try:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def _read_only(path: Path) -> None:
+    try:
+        os.chmod(path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
+    except OSError:
+        pass
+
+
+def _replace_read_only(tmp: Path, dst: Path) -> None:
+    """Atomically put tmp at dst and make it read-only (an older read-only dst is made writable first)."""
+    if dst.exists():
+        _writable(dst)
+    os.replace(tmp, dst)
+    _read_only(dst)
+    fsync_dir(dst.parent)
+
+
+def copy_file_atomic(src: Path, dst: Path, read_only: bool = False) -> None:
+    """Copy src to dst through a temp file + fsync + rename (a crash leaves the old dst or the new one)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        if read_only:
+            _replace_read_only(Path(tmp), dst)
+        else:
+            os.replace(tmp, dst)
+            fsync_dir(dst.parent)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def write_json_read_only(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        _replace_read_only(Path(tmp), path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def rmtree_force(path) -> None:
+    """shutil.rmtree that also removes read-only files (best_peak/ snapshots) on Windows."""
+    def fix(func, p, _exc):
+        _writable(Path(p))
+        func(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=fix)
+    else:
+        shutil.rmtree(path, onerror=fix)
 
 
 def _cpu(obj):
@@ -255,6 +334,7 @@ class BrainStore:
         _require_finite(model)  # never overwrite good saved weights with NaN / inf ones
         folder.mkdir(parents=True, exist_ok=True)
         old = read_json(folder / META, {}) or {}
+        peak = self._seed_best_peak(folder, old)  # a brain without a snapshot keeps the weights this save replaces
         now = now_iso()
         meta = {
             **old,  # never drop a key: gauntlet_history, training_history and anything written by a newer / older build
@@ -274,10 +354,13 @@ class BrainStore:
         }
         if history:
             meta["training_history"] = append_history(old.get("training_history"), {"t": now, "steps": int(model.num_timesteps), **history})
+        if peak:
+            meta["best_peak"] = peak
         self._write_weights(model, folder / WEIGHTS)
         if rewards is not None:
             write_json_atomic(folder / REWARDS, rewards)
         write_json_atomic(folder / META, meta)
+        self._check_elo_peak(folder, meta)
         raw = read_json(self.dir / ACTIVE_FILE, {}) or {}  # (selection() hides `new` once the folder exists, so read the file itself)
         if raw.get("new") and raw.get("active") == name:  # the pending brain now exists: drop the flag, or deleting it later would re-create it
             write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": self.selection()["opponent"]})
@@ -373,7 +456,7 @@ class BrainStore:
         folder = self.frozen_path(name, skill_id)
         if not folder.is_dir():
             return False
-        shutil.rmtree(folder)
+        rmtree_force(folder)
         return True
 
     def set_skill_mode(self, name, skill_id, mode, manifests: dict, settings_file=None) -> dict:
@@ -545,10 +628,104 @@ class BrainStore:
         return meta
 
     def record_gauntlet(self, name, card: dict) -> dict:
-        """A finished 50-Match Pro Gauntlet scorecard goes into metadata.json gauntlet_history (newest last, at most 20)."""
+        """A finished 50-Match Pro Gauntlet scorecard goes into metadata.json gauntlet_history (newest last, at most 20). A win %
+        higher than every earlier gauntlet of this brain snapshots the weights it was played with into best_peak/."""
+        before = self.read_meta(name) if self.exists(name) else {}
         meta = self.add_meta_entry(name, "gauntlet_history", card, GAUNTLET_MAX)
+        try:
+            meta = self._check_gauntlet_peak(self.path(name), before, meta, card)
+        except OSError as exc:  # a snapshot problem never loses the scorecard
+            print(f"[best_peak] gauntlet snapshot skipped: {exc}")
         backup_to_vault(self.dir)
         return meta
+
+    # ---- Peak-Elo & Best-Gauntlet Snapshot Guard (models/<name>/best_peak/) ------------------------------------------
+    def best_peak_path(self, name) -> Path:
+        return self.path(name) / BEST_PEAK
+
+    def _snapshot_peak(self, folder: Path, meta: dict, record: dict) -> dict:
+        """Copy folder/weights.pt + its metadata into folder/best_peak/ (atomic, read-only). Returns the snapshot record."""
+        dst = folder / BEST_PEAK
+        snap = {"at": now_iso(), "elo": meta.get("elo"), "total_steps": meta.get("total_steps"), **record}
+        copy_file_atomic(folder / WEIGHTS, dst / WEIGHTS, read_only=True)
+        body = {k: v for k, v in meta.items() if k not in ("training_history", "best_peak")}
+        write_json_read_only(dst / META, {**body, "best_peak_snapshot": snap})
+        fsync_dir(folder)
+        return snap
+
+    def _seed_best_peak(self, folder: Path, old: dict) -> dict:
+        """Before the first save that would overwrite a trained brain with no snapshot yet: keep its saved weights (and Elo)."""
+        peak = dict(old.get("best_peak") or {})
+        if (folder / BEST_PEAK / WEIGHTS).is_file() or not (folder / WEIGHTS).is_file():
+            return peak
+        elo, steps = old.get("elo"), int(old.get("total_steps") or 0)
+        if elo is None or steps < PEAK_MIN_STEPS:
+            return peak
+        try:
+            snap = self._snapshot_peak(folder, old, {"reason": "baseline"})
+        except OSError as exc:
+            print(f"[best_peak] could not keep the current weights: {exc}")
+            return peak
+        print(f"\n[best_peak] kept {folder.name}'s saved weights (Elo {elo}, {steps:,} steps) in {BEST_PEAK}/ before training changes them")
+        peak.update({"elo": float(elo), "elo_steps": steps, "snapshot": snap})
+        return peak
+
+    def _check_elo_peak(self, folder: Path, meta: dict) -> None:
+        """A new highest Elo at 50,000+ steps: snapshot the weights.pt just written."""
+        elo, steps = meta.get("elo"), int(meta.get("total_steps") or 0)
+        peak = dict(meta.get("best_peak") or {})
+        if elo is None or steps < PEAK_MIN_STEPS:
+            return
+        if peak.get("elo") is not None and float(elo) <= float(peak["elo"]) and (folder / BEST_PEAK / WEIGHTS).is_file():
+            return
+        try:
+            snap = self._snapshot_peak(folder, meta, {"reason": "elo"})
+        except OSError as exc:
+            print(f"[best_peak] Elo snapshot skipped: {exc}")
+            return
+        peak.update({"elo": float(elo), "elo_steps": steps, "snapshot": snap})
+        write_json_atomic(folder / META, {**meta, "best_peak": peak})
+
+    def _check_gauntlet_peak(self, folder: Path, before: dict, meta: dict, card: dict) -> dict:
+        score = card.get("win_pct")
+        if score is None or not (folder / WEIGHTS).is_file():
+            return meta
+        peak = dict(meta.get("best_peak") or {})
+        earlier = [c.get("win_pct") for c in (before.get("gauntlet_history") or []) if isinstance(c, dict) and c.get("win_pct") is not None]
+        best = max([float(x) for x in earlier] + ([float(peak["gauntlet_win_pct"])] if peak.get("gauntlet_win_pct") is not None else []), default=None)
+        if best is not None and float(score) <= best:
+            return meta
+        snap = self._snapshot_peak(folder, meta, {"reason": "gauntlet", "gauntlet_win_pct": float(score), "tier": card.get("tier")})
+        peak.update({"gauntlet_win_pct": float(score), "gauntlet_tier": card.get("tier"), "snapshot": snap})
+        meta = {**meta, "best_peak": peak}
+        write_json_atomic(folder / META, meta)
+        print(f"\n[best_peak] new best Pro Gauntlet ({score}% win, tier {card.get('tier')}): weights kept in {folder.name}/{BEST_PEAK}/")
+        return meta
+
+    def restore_peak(self, name, new_name=None) -> str:
+        """Copy models/<name>/best_peak/ into a NEW brain folder (<name>-peak, ...): nothing existing is overwritten."""
+        src = self.best_peak_path(name)
+        if not (src / WEIGHTS).is_file():
+            raise ValueError(f"brain '{name}' has no {BEST_PEAK}/ snapshot yet")
+        target = self.unique_name(new_name or f"{name}-peak")
+        tmp = self.dir / f".{target}.peak-tmp"
+        if tmp.exists():
+            rmtree_force(tmp)
+        tmp.mkdir(parents=True)
+        try:
+            copy_file_atomic(src / WEIGHTS, tmp / WEIGHTS)
+            meta = read_json(src / META, {}) or {}
+            meta.pop("best_peak_snapshot", None)
+            write_json_atomic(tmp / META, {**meta, "model_name": target, "display_name": target, "restored_from_peak": name, "last_updated": now_iso()})
+            if (self.path(name) / REWARDS).is_file():
+                copy_file_atomic(self.path(name) / REWARDS, tmp / REWARDS)
+            os.replace(tmp, self.dir / target)
+        except BaseException:
+            if tmp.exists():
+                rmtree_force(tmp)
+            raise
+        backup_to_vault(self.dir)
+        return target
 
     # ---- soft delete / restore -------------------------------------------------------------------
     def soft_delete(self, name) -> str:
@@ -576,7 +753,7 @@ class BrainStore:
         src = self.dir / TRASH / trash_id
         if not src.is_dir():
             raise ValueError(f"'{trash_id}' is not in {TRASH}/")
-        shutil.rmtree(src)
+        rmtree_force(src)
 
     def restore(self, trash_id) -> str:
         if not re.match(r"^[A-Za-z0-9_.-]+$", str(trash_id or "")) or trash_id in (LEGACY_ZIPS, UPDATE_BACKUPS):
@@ -812,8 +989,8 @@ def main(argv=None) -> None:
     from rl.config import CONFIG_DIR, load_settings
 
     p = argparse.ArgumentParser(description="Brain folder tools")
-    p.add_argument("cmd", choices=["list", "migrate", "verify", "inspect", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset"])
-    p.add_argument("args", nargs="*", help="inspect [brain] | create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
+    p.add_argument("cmd", choices=["list", "migrate", "verify", "inspect", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset", "peak"])
+    p.add_argument("args", nargs="*", help="inspect [brain] | peak <brain> [new name] | create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
     args = p.parse_args(argv)
     settings = load_settings()
     store = ensure_brains(settings)
@@ -841,6 +1018,8 @@ def main(argv=None) -> None:
             print(f"moved to {TRASH}/{store.soft_delete(args.args[0])}")
         elif args.cmd == "restore":
             print(f"restored as {store.restore(args.args[0])}")
+        elif args.cmd == "peak":  # best_peak/ snapshot -> a new brain folder (never overwrites)
+            print(f"best_peak of {args.args[0]} copied to the new brain {store.restore_peak(args.args[0], args.args[1] if len(args.args) > 1 else None)}")
         elif args.cmd == "skills":
             from rl.skills import discover
 

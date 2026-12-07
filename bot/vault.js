@@ -77,7 +77,9 @@ function copyFile(src, dst, counter) {
   const tmp = `${dst}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
     fs.copyFileSync(src, tmp);
+    fs.chmodSync(tmp, 0o644); // a read-only source (models/<brain>/best_peak/) must stay replaceable in the vault (Windows)
     fs.utimesSync(tmp, st.atime, st.mtime);
+    if (fs.existsSync(dst)) fs.chmodSync(dst, 0o644);
     fs.renameSync(tmp, dst);
     counter.files += 1;
   } catch (err) {

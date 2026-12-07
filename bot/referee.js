@@ -96,12 +96,13 @@ class Referee {
     }
   }
 
-  /** Game rules (1.21.11 snake_case names, verified on Paper 1.21.11) + Team A / Team B. */
+  /** Game rules (1.21.11 snake_case names, verified against the Paper 1.21.11 GameRules class) + Team A / Team B. */
   async setupWorld() {
     for (const rule of WORLD_RULES) this.run(`gamerule ${rule}`);
     this.run('time set day');
     this.run('weather clear');
     this.run('difficulty normal');
+    this.run('save-off'); // headless arenas: no world autosave while training (nothing in the arenas needs saving)
     for (const [team, color] of [['TeamA', 'red'], ['TeamB', 'blue']]) {
       this.run(`team add ${team}`);
       this.run(`team modify ${team} color ${color}`);
@@ -166,7 +167,20 @@ const WORLD_RULES = [
   'advance_time false',
   'advance_weather false',
   'spawn_mobs false',
+  'spawn_monsters false',
   'spawn_phantoms false',
+  'spawn_patrols false',
+  'spawn_wandering_traders false',
+  'spawn_wardens false',
+  'random_tick_speed 0', // no crop / leaf / fire random ticks: the arenas are stone bricks and air
+  'spread_vines false',
+  'mob_griefing false',
+  'max_entity_cramming 0', // no cramming checks between players standing in each other
+  'locator_bar false', // no waypoint packets for every player
+  'global_sound_events false',
+  // Lockstep 20x: the bots step their physics on the server's own tick clock, but a burst after a Node / GC hiccup must
+  // not be rubber-banded back ("moved too quickly"); every player on this local server is one of our bots.
+  'player_movement_check false',
   'show_advancement_messages false',
   'show_death_messages false',
   'send_command_feedback false',

@@ -53,14 +53,14 @@ module.exports = String.raw`<!doctype html>
     <div class="kpis">
       <div class="kpi"><label>Elo</label><b id="kpi-elo">--</b><small id="kpi-elo-sub">&nbsp;</small></div>
       <div class="kpi"><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub">last 60 s</small></div>
-      <div class="kpi"><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 steps/s per learner bot)">--</small></div>
+      <div class="kpi"><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 env steps/s per learner bot = 1x) and the local server's target / current tick rate">--</small></div>
       <div class="kpi"><label>Active Arenas</label><b id="kpi-arenas">--</b><small>running / total</small></div>
     </div>
     <div class="quick" data-control>
       <button id="btn-run" class="primary" disabled>Start</button>
       <button id="btn-save" data-cmd="save">Save Brain</button>
       <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Local server tick rate. 1x = 20 TPS, 5x = 100 TPS, Max = adaptive Step-Ack pacing (20-200 TPS: climbs while 99 %+ of the arenas keep up, backs off on lag). Bot physics stays at 20 Hz, so more arenas, not more TPS, is what adds steps per second.">
-        <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="max">Max</button>
+        <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20" title="Lockstep turbo: the local server toward 400 TPS (2.5 ms ticks), the bots' physics and every combat timer in step with it; throttles itself when the PC cannot keep up">20x</button><button type="button" data-speed="max">Max</button>
       </div>
       <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="20"><output id="arena-out">--</output>
         <button type="button" id="btn-auto-arenas" class="mini" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-16) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart.">Auto</button></label>
@@ -346,7 +346,7 @@ module.exports = String.raw`<!doctype html>
             <dt>System RAM</dt><dd id="t-ram">--</dd>
             <dt>Bot server (Node)</dt><dd id="t-node">--</dd>
             <dt>PaperMC TPS</dt><dd id="t-tps">--</dd>
-            <dt>Tick pacer</dt><dd id="t-pacer" title="Speed preset, server tick rate, arenas that answered every step (Step-Ack), mean step time">--</dd>
+            <dt>Tick pacer</dt><dd id="t-pacer" title="Speed preset, server tick rate (current / target), arenas that answered every step (Step-Ack), mean step time, measured multiple of real time and server ticks per decision (1.0 = perfect lockstep)">--</dd>
             <dt>Arena optimizer</dt><dd id="t-optimizer" title="Auto Arena Optimizer: active arenas, EQT = learner steps/s x valid-swing share, best so far">--</dd>
           </dl>
           <h3>Reward breakdown <small>per round, reward paid by each term (rolling <span id="rb-n">0</span> rounds)</small></h3>

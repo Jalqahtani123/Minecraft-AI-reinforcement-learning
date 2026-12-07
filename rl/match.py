@@ -111,7 +111,8 @@ class Team:
     def reset(self) -> None:
         self.was_ready[:] = False
 
-    def step(self, bots: list, paused: bool) -> None:
+    def prepare(self, bots: list, paused: bool):
+        """Push this step's observations; returns (stacked [k, obs * n_stack], ready mask, wants an action)."""
         obs = np.zeros((self.k, self.policy.obs_dim), dtype=np.float32)
         ready = np.zeros(self.k, dtype=bool)
         for i, b in enumerate(bots[: self.k]):
@@ -124,9 +125,39 @@ class Team:
             self.stacker.reset_rows(fresh)
         stacked = self.stacker.push(self.delay.push(obs))
         self.was_ready = ready
-        acts = self.policy.act(stacked) if ready.any() and not paused else None
+        return stacked, ready, bool(ready.any() and not paused)
+
+    def apply(self, acts, ready) -> None:
         for i in range(self.k):
             self.actions[i] = [int(x) for x in acts[i]] if acts is not None and ready[i] else list(self.policy.neutral)
+
+    def step(self, bots: list, paused: bool) -> None:
+        stacked, ready, want = self.prepare(bots, paused)
+        self.apply(self.policy.act(stacked) if want else None, ready)
+
+
+def step_teams(teams: list, bots: list, paused: list) -> int:
+    """Batched step inference for several teams (the Pro Gauntlet's arenas): the stacked observations of every team that
+    shares a policy go through ONE forward pass as a single contiguous float32 batch on the brain's device, instead of one
+    call per arena. Returns the number of forward passes made."""
+    prepared = [t.prepare(b, p) for t, b, p in zip(teams, bots, paused)]
+    groups: dict = {}
+    for i, (t, (_stacked, _ready, want)) in enumerate(zip(teams, prepared)):
+        if want:
+            groups.setdefault(id(t.policy), []).append(i)
+    acts: dict = {}
+    for rows in groups.values():
+        policy = teams[rows[0]].policy
+        batch = np.ascontiguousarray(np.concatenate([prepared[i][0] for i in rows]), dtype=np.float32)
+        out = np.asarray(policy.act(batch))
+        at = 0
+        for i in rows:
+            k = teams[i].k
+            acts[i] = out[at:at + k]
+            at += k
+    for i, (t, (_stacked, ready, _want)) in enumerate(zip(teams, prepared)):
+        t.apply(acts.get(i), ready)
+    return len(groups)
 
 
 def hud_match(teams: dict, score: dict, target: str, where: str, size: int) -> dict:

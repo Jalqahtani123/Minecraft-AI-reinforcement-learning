@@ -3,6 +3,11 @@
 // Sets up the self-contained local training server in local_server/:
 //   - downloads the latest PaperMC build for the configured Minecraft version -> paper.jar
 //   - writes eula.txt, server.properties, bukkit.yml and ops.json (Referee pre-opped at level 4)
+//   - headless arena tuning (tuneServerFiles, also applied by scripts/supervisor.js before every start): view / simulation
+//     distance 2, no world autosave, no mob / animal / ambient spawn limits, small entity activation ranges and few entity
+//     collisions. Only those keys are patched; every other line of the Paper / Spigot / Bukkit files stays as it is.
+//   - the JVM command line (javaArgs): -Xms<min_ram> -Xmx<max_ram> (local_server.max_ram 4G / 6G / 8G / 12G, default 8G)
+//     plus low-pause G1GC flags.
 // Used by scripts/setup.ps1 and scripts/setup.sh.  Usage: node scripts/setup_local_server.js [--no-download] [--force]
 
 const crypto = require('crypto');
@@ -31,7 +36,7 @@ function serverProperties(settings) {
     'max-players=250',
     'level-type=minecraft:flat',
     'view-distance=2',
-    'simulation-distance=4',
+    'simulation-distance=2',
     'spawn-protection=0',
     'generate-structures=false',
     'enforce-secure-profile=false',
@@ -49,11 +54,143 @@ function serverProperties(settings) {
   ].join('\n');
 }
 
-function bukkitYml(existing) {
-  if (existing && /connection-throttle:\s*-?\d+/.test(existing)) {
-    return existing.replace(/connection-throttle:\s*-?\d+/, 'connection-throttle: -1');
+// ---- PaperMC heap + GC ------------------------------------------------------------------------------------------
+const RAM_CHOICES = ['4G', '6G', '8G', '12G'];
+const DEFAULT_RAM = '8G';
+const MIN_RAM = '2G';
+// Low-pause G1GC (Aikar-style, tuned for a 20-400 TPS arena server): short young-gen pauses keep every tick on time.
+const GC_FLAGS = [
+  '-XX:+UseG1GC',
+  '-XX:+ParallelRefProcEnabled',
+  '-XX:MaxGCPauseMillis=35',
+  '-XX:+UnlockExperimentalVMOptions',
+  '-XX:+DisableExplicitGC',
+  '-XX:G1NewSizePercent=30',
+  '-XX:G1MaxNewSizePercent=40',
+  '-XX:G1HeapRegionSize=8M',
+];
+const HEAP_FLAG = /^-Xm[sx]\d+[kKmMgG]?$/;
+
+/** '8g' / '8 GB' / 8 -> '8G' when it is one of RAM_CHOICES, else null. */
+function normalizeRam(value) {
+  const m = /^\s*(\d+)\s*(g|gb)?\s*$/i.exec(String(value === undefined || value === null ? '' : value));
+  const v = m ? `${parseInt(m[1], 10)}G` : null;
+  return RAM_CHOICES.includes(v) ? v : null;
+}
+
+/**
+ * The JVM arguments for paper.jar: -Xms<min_ram> -Xmx<max_ram>, then local_server.java_args without any heap flag (an old
+ * config/settings.json still lists -Xms2G -Xmx3G: local_server.max_ram decides the heap now), then every G1 flag that is
+ * missing (none when java_args picks another collector). `override` = --server-ram / MCRL_SERVER_RAM.
+ */
+function javaArgs(ls = {}, override = null) {
+  const max = normalizeRam(override) || normalizeRam(ls.max_ram) || DEFAULT_RAM;
+  const min = normalizeRam(ls.min_ram) || MIN_RAM;
+  const minG = Math.min(parseInt(min, 10), parseInt(max, 10));
+  const extra = (Array.isArray(ls.java_args) ? ls.java_args : []).map(String).filter((a) => a && !HEAP_FLAG.test(a));
+  const otherGc = extra.some((a) => /^-XX:\+Use\w*GC$/.test(a) && a !== '-XX:+UseG1GC');
+  const gc = otherGc ? [] : GC_FLAGS.filter((f) => !extra.some((a) => a.split('=')[0] === f.split('=')[0]));
+  return { max, args: [`-Xms${minG}G`, `-Xmx${max}`, ...extra, ...gc] };
+}
+
+// ---- headless arena tuning: patch single keys of the server's own files -------------------------------------------
+/** key=value lines of server.properties: replaced in place, appended when missing. */
+function patchProperties(text, values) {
+  const lines = String(text || '').split(/\r?\n/);
+  const seen = new Set();
+  const out = lines.map((line) => {
+    const m = /^([^#=\s][^=]*)=/.exec(line);
+    if (!m || !(m[1].trim() in values)) return line;
+    seen.add(m[1].trim());
+    return `${m[1].trim()}=${values[m[1].trim()]}`;
+  });
+  while (out.length && out[out.length - 1] === '') out.pop();
+  for (const [k, v] of Object.entries(values)) if (!seen.has(k)) out.push(`${k}=${v}`);
+  return out.join('\n') + '\n';
+}
+
+/**
+ * Sets one nested YAML key (path = ['world-settings', 'default', 'entity-activation-range', 'animals']) in a 2-space
+ * indented block-style file such as Paper writes. Replaces the value in place; adds the missing part of the path under the
+ * deepest existing parent (or at the end). Comments and every other line are kept.
+ */
+function setYaml(text, keyPath, value) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  let start = 0;
+  let end = lines.length;
+  let depth = 0;
+  for (; depth < keyPath.length; depth++) {
+    const indent = ' '.repeat(2 * depth);
+    const re = new RegExp(`^${indent}${keyPath[depth].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(\\s|$)`);
+    let found = -1;
+    for (let i = start; i < end; i++) {
+      if (re.test(lines[i])) {
+        found = i;
+        break;
+      }
+    }
+    if (found < 0) break;
+    if (depth === keyPath.length - 1) {
+      const comment = /\s#.*$/.exec(lines[found].slice(indent.length + keyPath[depth].length + 1));
+      lines[found] = `${indent}${keyPath[depth]}: ${value}${comment ? comment[0] : ''}`;
+      return lines.join('\n') + '\n';
+    }
+    // the block of this key: following lines indented deeper (or blank / comments)
+    let j = found + 1;
+    while (j < end && (lines[j].trim() === '' || lines[j].trim().startsWith('#') || lines[j].startsWith(' '.repeat(2 * (depth + 1))))) j++;
+    start = found + 1;
+    end = j;
   }
-  return 'settings:\n  connection-throttle: -1\n';
+  const add = keyPath.slice(depth).map((k, n) => `${' '.repeat(2 * (depth + n))}${k}:${n === keyPath.length - depth - 1 ? ` ${value}` : ''}`);
+  let at = end;
+  while (at > start && lines[at - 1].trim() === '') at--; // keep a trailing blank line after the block
+  lines.splice(at, 0, ...add);
+  return lines.join('\n') + '\n';
+}
+
+const setYamlAll = (text, entries) => entries.reduce((t, [p, v]) => setYaml(t, p, v), text);
+
+/** Training-arena server settings (key path -> value) per file. */
+const PROPERTIES_TUNING = { 'view-distance': 2, 'simulation-distance': 2, 'spawn-monsters': false, 'spawn-animals': false, 'spawn-npcs': false, 'sync-chunk-writes': false, 'max-tick-time': -1 };
+const BUKKIT_TUNING = [
+  [['settings', 'connection-throttle'], -1],
+  [['ticks-per', 'autosave'], 0], // no world autosave while arenas run (nothing in the arenas needs saving)
+  ...['monsters', 'animals', 'water-animals', 'water-ambient', 'water-underground-creature', 'axolotls', 'ambient'].map((k) => [['spawn-limits', k], 0]),
+];
+const SPIGOT_TUNING = [
+  // entities outside the fighters' few blocks tick less (there are no mobs; items / XP orbs only)
+  ...['animals', 'monsters', 'raiders', 'misc', 'water', 'villagers', 'flying-monsters'].map((k) => [['world-settings', 'default', 'entity-activation-range', k], 8]),
+];
+const PAPER_WORLD_TUNING = [[['collisions', 'max-entity-collisions'], 2]]; // autosave: bukkit.yml ticks-per.autosave 0 + /save-off
+
+function bukkitYml(existing) {
+  return setYamlAll(existing || '', BUKKIT_TUNING);
+}
+
+/**
+ * Applies the headless training tuning to an existing local_server/ (before every start, and by setup): patches only the
+ * keys above, writes each file atomically, and leaves files Paper has not generated yet (first start) to Paper.
+ * Returns the names of the files that changed.
+ */
+function tuneServerFiles(dir) {
+  const changed = [];
+  const patch = (name, fn, create = false) => {
+    const file = path.join(dir, name);
+    const before = readIf(file);
+    if (before === null && !create) return;
+    const after = fn(before || '');
+    if (after === before) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file + '.tmp', after);
+    fs.renameSync(file + '.tmp', file);
+    changed.push(name);
+  };
+  patch('server.properties', (t) => patchProperties(t, PROPERTIES_TUNING));
+  patch('bukkit.yml', (t) => setYamlAll(t, BUKKIT_TUNING), true);
+  patch('spigot.yml', (t) => setYamlAll(t, SPIGOT_TUNING));
+  patch(path.join('config', 'paper-world-defaults.yml'), (t) => setYamlAll(t, PAPER_WORLD_TUNING));
+  return changed;
 }
 
 function opsJson(name, existing) {
@@ -82,10 +219,9 @@ function writeServerFiles(dir, settings) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'eula.txt'), 'eula=true\n');
   fs.writeFileSync(path.join(dir, 'server.properties'), serverProperties(settings));
-  const bukkit = path.join(dir, 'bukkit.yml');
-  fs.writeFileSync(bukkit, bukkitYml(readIf(bukkit)));
   const ops = path.join(dir, 'ops.json');
   fs.writeFileSync(ops, opsJson(settings.server.referee_name, readIf(ops)));
+  tuneServerFiles(dir);
 }
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -133,4 +269,19 @@ if (require.main === module) {
   });
 }
 
-module.exports = { offlineUuid, serverProperties, bukkitYml, opsJson, writeServerFiles, downloadPaper };
+module.exports = {
+  offlineUuid,
+  serverProperties,
+  bukkitYml,
+  opsJson,
+  writeServerFiles,
+  downloadPaper,
+  javaArgs,
+  normalizeRam,
+  patchProperties,
+  setYaml,
+  tuneServerFiles,
+  RAM_CHOICES,
+  DEFAULT_RAM,
+  GC_FLAGS,
+};

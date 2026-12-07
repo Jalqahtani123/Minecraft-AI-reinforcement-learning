@@ -22,7 +22,7 @@ import numpy as np
 from rl.bridge import BridgeError
 from rl.brains import ensure_brains, now_iso
 from rl.config import DEFAULT_REACTION_DELAY_TICKS
-from rl.match import Team, TeamPolicy, _fail
+from rl.match import Team, TeamPolicy, _fail, step_teams
 
 DEFAULT_ARCHETYPES = ["Pro_WTap_Rusher", "Pro_HitSelect_Baiter", "Pro_Crit_JumpReset", "Pro_Strafe_Mixup", "Pro_Shield_Axe_Breaker"]
 TIERS = [(92.0, "S+"), (80.0, "S"), (65.0, "A"), (50.0, "B"), (35.0, "C"), (20.0, "D"), (0.0, "F")]
@@ -215,10 +215,12 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
             msg = {"type": "step_all", "red": [t.actions for t in teams], "blue": [[list(policy.neutral)] for _ in teams],
                    "blue_ctrl": archetypes}
             res = bridge.request(msg, timeout=60)["results"]
-            for i, r in enumerate(res[:n]):
+            res = list(res[:n]) + [{}] * max(0, n - len(res))
+            # every arena's observation in one batched forward pass (5 arenas, one brain)
+            step_teams(teams, [r.get("red") or [] for r in res], [paused or t.finished for t in tallies])
+            for i, r in enumerate(res):
                 rb = (r.get("red") or [{}])[0]
                 bb = (r.get("blue") or [{}])[0]
-                teams[i].step(r.get("red") or [], paused or tallies[i].finished)
                 if r.get("ready") and rb.get("ready") and not tallies[i].finished:
                     tallies[i].tick(rb, bb)
                 if r.get("done") and r.get("reason") != "parked":

@@ -29,7 +29,8 @@ test('pacer presets: 1x = 20 TPS, 5x = 100 TPS, fixed rates never move', () => {
   p.update(0);
   for (let t = 2000; t <= 20000; t += 2000) windowOf(p, t, { ackPct: 50, ms: 400 });
   assert.strictEqual(p.rate, 100, 'fixed preset: no pacing');
-  assert.throws(() => p.setPreset(20), /1, 5 or max/);
+  assert.throws(() => p.setPreset(10), /1, 5, 20 or max/);
+  assert.throws(() => p.setPreset('fast'), /1, 5, 20 or max/);
 });
 
 test('pacer Max: climbs +20 TPS after two healthy windows, cuts x0.7 on lost acks, lag or a server that falls behind', () => {
@@ -53,7 +54,7 @@ test('pacer Max: climbs +20 TPS after two healthy windows, cuts x0.7 on lost ack
   assert.strictEqual(p.rate, 20, 'never below pacer.min_tps');
   assert.ok(sent.every((r) => r >= 20 && r <= 200));
   const st = p.state();
-  assert.deepStrictEqual(Object.keys(st).sort(), ['ack_ms', 'ack_pct', 'action', 'lag_ms', 'mode', 'server_tps', 'tps']);
+  assert.deepStrictEqual(Object.keys(st).sort(), ['ack_ms', 'ack_pct', 'action', 'lag_ms', 'lockstep', 'mode', 'preset', 'server_tps', 'speed_x', 'target_tps', 'ticks_per_step', 'tps']);
 });
 
 test('step-gap guard: keys are released once a gap passes 250 ms and the round clocks skip it', () => {
@@ -161,9 +162,9 @@ test('dashboard: /api/speed accepts 1, 5 and max; /api/arenas/auto saves auto_op
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('the Speed control offers 1x / 5x / Max and an Auto toggle sits next to the Arenas slider', () => {
+test('the Speed control offers 1x / 5x / 20x / Max and an Auto toggle sits next to the Arenas slider', () => {
   const html = require('../../bot/ui/page');
-  assert.match(html, /data-speed="1">1x<\/button><button type="button" data-speed="5">5x<\/button><button type="button" data-speed="max">Max<\/button>/);
+  assert.match(html, /data-speed="1">1x<\/button><button type="button" data-speed="5">5x<\/button><button type="button" data-speed="20"[^>]*>20x<\/button><button type="button" data-speed="max">Max<\/button>/);
   assert.match(html, /id="arena-range"[\s\S]{0,120}id="btn-auto-arenas"/);
   assert.match(html, /id="t-pacer"/);
   assert.match(html, /id="t-optimizer"/);

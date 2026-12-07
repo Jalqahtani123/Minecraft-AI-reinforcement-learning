@@ -92,9 +92,10 @@ class OpponentPool:
     def assignment(self, n_arenas: int) -> list[str]:
         return pool_assignment(n_arenas, len(self.history), self.fraction)
 
-    @torch.no_grad()
+    @torch.inference_mode()
     def act(self, obs: np.ndarray, groups: list[str], action_dims) -> np.ndarray:
-        """obs: [n_bots, stacked_dim]; groups[i]: opponent for bot i. Returns [n_bots, n_heads]."""
+        """obs: [n_bots, stacked_dim]; groups[i]: opponent for bot i. Returns [n_bots, n_heads]. One batched forward pass
+        per opponent network (every arena that plays the same opponent in one contiguous tensor), under inference_mode."""
         out = np.zeros((len(obs), len(action_dims)), dtype=np.int64)
         if self.latest_sd is None:
             for h, d in enumerate(action_dims):
@@ -106,7 +107,7 @@ class OpponentPool:
                 continue  # a scripted pro archetype plays these bots on the Node side
             rows = np.nonzero(groups == key)[0]
             net = self.nets.get(str(key)) or self.nets["latest"]
-            x = torch.as_tensor(obs[rows], dtype=torch.float32, device=self.device)
+            x = torch.as_tensor(np.ascontiguousarray(obs[rows], dtype=np.float32), device=self.device)
             acts = net.get_distribution(x).get_actions(deterministic=False)
             out[rows] = acts.cpu().numpy().reshape(len(rows), -1)
         return out

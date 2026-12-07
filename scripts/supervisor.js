@@ -3,7 +3,8 @@
 // Runs a command with its helpers' lifetimes tied to it:
 //   node scripts/supervisor.js [--local-server] [--bot "<bot/index.js args>"] [--bot-early] [--bot-log <file|none>] -- <cmd> [args...]
 //
-//   --local-server  start local_server/paper.jar (java -Xms2G -Xmx3G -jar paper.jar --nogui), wait until
+//   --local-server  start local_server/paper.jar (java -Xms2G -Xmx8G <G1GC flags> -jar paper.jar --nogui; the heap is
+//                   local_server.max_ram 4G / 6G / 8G / 12G, or --server-ram / MCRL_SERVER_RAM), wait until
 //                   127.0.0.1:<port> is ready, and send `stop` to it when the command exits
 //   --bot           start the Node bot server (bot/index.js) after the server is ready; stopped on exit
 //   --bot-early     START.bat: start the bot server (and the Python command) right away with --wait-server,
@@ -22,7 +23,8 @@ const net = require('net');
 const path = require('path');
 
 const { ROOT } = require('../bot/config'); // honours VEXBOT_ROOT, repairs config/ on load
-const settings = require('../bot/config').load();
+const { javaArgs, tuneServerFiles } = require('./setup_local_server');
+let settings = require('../bot/config').load();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const state = { aborting: false };
 // Helpers never see the console's Ctrl+C: we stop them ourselves, in order.
@@ -91,6 +93,11 @@ function findJava() {
 }
 
 async function startLocalServer(quiet = false, onSpawn = () => {}) {
+  try {
+    settings = require('../bot/config').load(); // a lazy start picks up a RAM choice saved on the dashboard since launch
+  } catch (_) {
+    /* keep the settings read at launch */
+  }
   const ls = settings.local_server;
   const dir = path.join(ROOT, ls.dir);
   const jar = path.join(dir, ls.jar);
@@ -102,8 +109,15 @@ async function startLocalServer(quiet = false, onSpawn = () => {}) {
   }
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
   const out = fs.createWriteStream(path.join(ROOT, 'logs', 'local_server.log'));
-  const args = [...ls.java_args, '-jar', ls.jar, '--nogui'];
-  log(`starting local server: java ${args.join(' ')}`);
+  try {
+    const tuned = tuneServerFiles(dir); // headless arena tuning (view / simulation distance 2, no autosave, no spawns, ...)
+    if (tuned.length) log(`tuned ${tuned.join(', ')} for headless training arenas`);
+  } catch (e) {
+    log(`could not tune the server files (${e.message}); starting with them as they are`);
+  }
+  const heap = javaArgs(ls, process.env.MCRL_SERVER_RAM || null);
+  const args = [...heap.args, '-jar', ls.jar, '--nogui'];
+  log(`starting local server (max RAM ${heap.max}): java ${args.join(' ')}`);
   const child = spawn(findJava(), args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], ...HELPER });
   onSpawn(child);
   child.stdin.on('error', () => {});

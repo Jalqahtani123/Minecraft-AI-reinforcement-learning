@@ -6,7 +6,7 @@ const { Vec3 } = require('vec3');
 const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
-const { ServerClock } = require('./clock');
+const { ServerClock, GameClock, gameClockFor, lockstepOn, lockstepPhysics, serverKey, WALL_CLOCK } = require('./clock');
 const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, MIN_SWING_CHARGE } = require('./mechanics');
 const log = require('./log');
 
@@ -81,8 +81,19 @@ class Agent extends EventEmitter {
     this.mech = new Mechanics(cfg.mechanics || {});
     this.hurtSeen = new Map(); // entity id -> last hurt animation (works for humans too)
     this.swingSeen = new Map(); // entity id -> last swing animation
+    // Lockstep (pacer.lockstep, default on): every combat timer counts SERVER time through the server's shared GameClock, and
+    // the bot's physics steps once per server tick. Off (or combat.cooldown_sync false): wall time and 20 Hz physics.
+    this.lockstep = lockstepOn(cfg);
+    this.game = GameClock.for(serverKey(cfg)); // physics + rate sources (always this server's)
+    this.timeClock = gameClockFor(cfg); // the timers: this.game, or the wall clock with combat.cooldown_sync off
+    this.timeSync = this.timeClock !== WALL_CLOCK;
     registry.set(username, this);
     this.resetEpisode();
+  }
+
+  /** Game time in ms: server ticks x 50 (lockstep), else the wall clock. Every combat / observation timer uses it. */
+  now() {
+    return this.timeClock.now();
   }
 
   static lookup(name) {
@@ -99,7 +110,7 @@ class Agent extends EventEmitter {
 
   /** Clear per-episode state (after teleporting to a fresh spawn). */
   resetEpisode() {
-    const now = Date.now();
+    const now = this.now();
     this.lastHealth = this.bot && this.bot.health ? this.bot.health : 20;
     this.pending = blankPending();
     this.track = new Map(); // target id -> {pos, at, yaw, pitch} for velocity / angular velocity
@@ -157,9 +168,12 @@ class Agent extends EventEmitter {
           this.emit('problem', text, 'info'); // shown in the dashboard banner
         };
       }
+      // lockstep: mineflayer's own physics plugin, stepped once per server tick on the shared game clock (bot/clock.js)
+      if (this.lockstep) opts.plugins = { physics: lockstepPhysics(() => this.game) };
       const bot = mineflayer.createBot(opts);
       this.bot = bot;
       this.clock = new ServerClock().attach(bot); // Cooldown Sync Guard: attack charge in server ticks
+      this.game.addSource(this.clock); // its ticking_state / update_time packets set the game clock's rate
       // A first Microsoft sign-in waits for the user to type the code in a browser: give it 5 minutes.
       const joinMs = opts.auth === 'microsoft' ? 300000 : 45000;
       const timer = setTimeout(() => reject(new Error(`${this.username}: join timed out`)), joinMs);
@@ -179,7 +193,7 @@ class Agent extends EventEmitter {
       bot.on('health', () => {
         const hp = bot.health;
         if (hp < this.lastHealth - 1e-3) {
-          const now = Date.now();
+          const now = this.now();
           this.pending.damage += this.lastHealth - hp;
           this.lastHurtAt = now;
           this.mech.onDamage(now);
@@ -194,8 +208,8 @@ class Agent extends EventEmitter {
         this.pending.died = true;
         bot.clearControlStates();
       });
-      bot.on('entityHurt', (e) => e && this.hurtSeen.set(e.id, Date.now()));
-      bot.on('entitySwingArm', (e) => e && this.swingSeen.set(e.id, Date.now()));
+      bot.on('entityHurt', (e) => e && this.hurtSeen.set(e.id, this.now()));
+      bot.on('entitySwingArm', (e) => e && this.swingSeen.set(e.id, this.now()));
       bot.on('kicked', (reason) => {
         const text = reasonText(reason).slice(0, 300);
         log.warn(`${this.username} kicked:`, text);
@@ -306,7 +320,7 @@ class Agent extends EventEmitter {
     if (s === null || s === undefined || !this.slotItem(kind)) return false;
     if (this.bot.quickBarSlot !== s) {
       this.bot.setQuickBarSlot(s);
-      this.lastSwapAt = Date.now(); // vanilla resets the attack cooldown on item switch
+      this.lastSwapAt = this.now(); // vanilla resets the attack cooldown on item switch
     }
     return true;
   }
@@ -346,8 +360,12 @@ class Agent extends EventEmitter {
   /** Attack charge 0..1 (vanilla getAttackStrengthScale). With combat.cooldown_sync the server's own tick clock is used. */
   cooldownProgress() {
     const since = Math.max(this.lastAttackAt, this.lastSwapAt);
-    const clock = this.cfg.combat.cooldown_sync !== false && this.clock ? this.clock : null;
-    const ticks = clock ? clock.ticksSince(since) : (Date.now() - since) / 50;
+    let ticks;
+    if (this.timeSync) ticks = (this.now() - since) / 50; // game time: exact across 1x / 5x / 20x and rate changes
+    else {
+      const clock = this.cfg.combat.cooldown_sync !== false && this.clock ? this.clock : null;
+      ticks = clock ? clock.ticksSince(since) : (Date.now() - since) / 50;
+    }
     return Math.min(1, ticks / this.cooldownTicks());
   }
 
@@ -356,11 +374,11 @@ class Agent extends EventEmitter {
   }
 
   isBlocking() {
-    return this.blocking && Date.now() >= this.shieldDisabledUntil;
+    return this.blocking && this.now() >= this.shieldDisabledUntil;
   }
 
   shieldCd() {
-    return Math.max(0, this.shieldDisabledUntil - Date.now()) / this.cfg.combat.shield_disable_ms;
+    return Math.max(0, this.shieldDisabledUntil - this.now()) / this.cfg.combat.shield_disable_ms;
   }
 
   targetBlocking(target) {
@@ -376,7 +394,7 @@ class Agent extends EventEmitter {
     const other = registry.get(target.username);
     if (other) return other.shieldCd();
     const until = this.theirShield.get(target.username) || 0;
-    return Math.max(0, until - Date.now()) / this.cfg.combat.shield_disable_ms;
+    return Math.max(0, until - this.now()) / this.cfg.combat.shield_disable_ms;
   }
 
   targetHp(target) {
@@ -396,7 +414,7 @@ class Agent extends EventEmitter {
   }
 
   /** The target's attack charge 0..1: exact for bots; for humans, time since their last seen swing (sword timing). */
-  targetCharge(target, now = Date.now()) {
+  targetCharge(target, now = this.now()) {
     if (!target) return 1;
     const other = registry.get(target.username);
     if (other) return other.cooldownProgress();
@@ -426,7 +444,7 @@ class Agent extends EventEmitter {
 
   // ---- shield -----------------------------------------------------------------------
   _setBlock(want) {
-    const can = want && !this.busy() && Date.now() >= this.shieldDisabledUntil && this.hasShield();
+    const can = want && !this.busy() && this.now() >= this.shieldDisabledUntil && this.hasShield();
     if (can && !this.blocking) {
       this.bot.activateItem(true); // offhand shield
       this.blocking = true;
@@ -437,7 +455,7 @@ class Agent extends EventEmitter {
   }
 
   _forceUnblock() {
-    this.shieldDisabledUntil = Date.now() + this.cfg.combat.shield_disable_ms;
+    this.shieldDisabledUntil = this.now() + this.cfg.combat.shield_disable_ms;
     if (this.blocking && this.bot) {
       try {
         this.bot.deactivateItem();
@@ -577,7 +595,7 @@ class Agent extends EventEmitter {
     const bot = this.bot;
     const me = this.entity();
     if (!bot || !me || !this.alive || this.eliminated || this.paused) return;
-    const now = Date.now();
+    const now = this.now();
     try {
       this._updateFall(me);
       const geo = target && target.position ? O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position) : null;
@@ -710,7 +728,7 @@ class Agent extends EventEmitter {
   observe(target, ctx = {}) {
     const me = this.entity();
     if (!me || !target || !target.position) return null;
-    const now = Date.now();
+    const now = this.now();
     this._updateFall(me);
     const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
     const chest = { x: target.position.x, y: target.position.y + O.CHEST_HEIGHT, z: target.position.z };
@@ -828,7 +846,7 @@ class Agent extends EventEmitter {
   telemetry() {
     const me = this.entity();
     if (!me) return null;
-    const now = Date.now();
+    const now = this.now();
     const dir = O.lookDir(me.yaw, me.pitch);
     const v = me.velocity || { x: 0, y: 0, z: 0 };
     return {
@@ -855,7 +873,7 @@ class Agent extends EventEmitter {
   }
 
   /** Virtual keystrokes for the dashboard: W A S D SPRINT JUMP LMB RMB. */
-  keyState(now = Date.now()) {
+  keyState(now = this.now()) {
     const c = (this.bot && this.bot.controlState) || {};
     return {
       w: !!c.forward, a: !!c.left, s: !!c.back, d: !!c.right, sprint: !!c.sprint, jump: !!c.jump,

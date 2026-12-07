@@ -37,9 +37,17 @@ const CANONICAL_SETTINGS = deepFreeze({
     "dir": "local_server",
     "jar": "paper.jar",
     "minecraft_version": "1.21.11",
+    "max_ram": "8G",
+    "min_ram": "2G",
     "java_args": [
-      "-Xms2G",
-      "-Xmx3G"
+      "-XX:+UseG1GC",
+      "-XX:+ParallelRefProcEnabled",
+      "-XX:MaxGCPauseMillis=35",
+      "-XX:+UnlockExperimentalVMOptions",
+      "-XX:+DisableExplicitGC",
+      "-XX:G1NewSizePercent=30",
+      "-XX:G1MaxNewSizePercent=40",
+      "-XX:G1HeapRegionSize=8M"
     ],
     "ready_timeout_s": 240
   },
@@ -235,6 +243,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "adaptive": true,
     "min_tps": 20,
     "max_tps": 200,
+    "turbo_tps": 400,
+    "lockstep": true,
+    "lockstep_tolerance": 1.25,
     "target_ack_pct": 99,
     "max_lag_ms": 60,
     "arena_stall_s": 3,

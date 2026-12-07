@@ -81,6 +81,7 @@ class Models {
           gauntlet_last: lastGauntlet(m), // latest 50-Match Pro Gauntlet (rl/gauntlet.py): tier, win %, when
           gauntlet_runs: Array.isArray(m.gauntlet_history) ? m.gauntlet_history.length : 0,
           last_history: lastPoint(m), // newest training_history point: Win %, Hit %, Early-Swing %, Avg Combo (Compare Brains)
+          best_peak: bestPeak(m, path.join(this.dir, name)), // best_peak/ snapshot (Peak-Elo & Best-Gauntlet Snapshot Guard, rl/brains.py)
         };
       })
       .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || a.name.localeCompare(b.name));
@@ -250,6 +251,14 @@ class Models {
 }
 
 /** Summary of the newest Pro Gauntlet card in a metadata.json, or null. */
+/** metadata.json best_peak + whether models/<name>/best_peak/weights.pt exists: {elo, gauntlet_win_pct, reason, at} or null. */
+function bestPeak(meta, folder) {
+  const p = meta && meta.best_peak;
+  if (!p || typeof p !== 'object' || !fs.existsSync(path.join(folder, 'best_peak', WEIGHTS))) return null;
+  const snap = p.snapshot || {};
+  return { elo: p.elo ?? null, gauntlet_win_pct: p.gauntlet_win_pct ?? null, reason: snap.reason || null, at: snap.at || null, snapshot_elo: snap.elo ?? null };
+}
+
 function lastGauntlet(meta) {
   const h = Array.isArray(meta.gauntlet_history) ? meta.gauntlet_history : [];
   const c = h.length ? h[h.length - 1] : null;
@@ -266,4 +275,4 @@ function lastPoint(meta) {
   return { win_pct: num(p.win_pct), hit_pct: num(p.hit_pct), early_pct: num(p.early_pct), avg_combo: num(p.avg_combo), steps: num(p.steps), t: p.t || null };
 }
 
-module.exports = { Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN };
+module.exports = { bestPeak, Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN };

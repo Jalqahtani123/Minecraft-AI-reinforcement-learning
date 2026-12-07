@@ -7,7 +7,9 @@ const { Viewer } = require('./viewer');
 const { VARIANTS, ARENA_VARIANTS } = require('./opponents');
 const { presetName, PRESETS } = require('./kit');
 const { persistArenaCount, validateCount, validateTeamSize } = require('./counts');
-const { Pacer, StepGapGuard, arenaVerdict } = require('./pacer');
+const { Pacer, StepGapGuard, arenaVerdict, parsePreset } = require('./pacer');
+const { stepClockFor, sleepUntil, WALL_CLOCK } = require('./clock');
+const { performance } = require('perf_hooks');
 const { ArenaOptimizer } = require('./optimizer');
 const { Coach } = require('./coach');
 const { ReplayRecorder } = require('./replays');
@@ -45,7 +47,11 @@ class Manager {
     this.mode = 'idle';
     this.variant = 'stand';
     this.paused = false;
-    this.speed = 1; // dashboard speed preset: 1 (20 TPS), 5 (100 TPS) or 'max' (adaptive 20-200 TPS, bot/pacer.js)
+    this.speed = 1; // dashboard speed preset: 1 (20 TPS), 5 (100 TPS), 20 (lockstep turbo to 400 TPS) or 'max' (adaptive 20-200)
+    this.stepClock = stepClockFor(cfg); // lockstep: the local server's game clock (bot/clock.js), else the wall clock
+    this._lastObs = null; // {w, g}: wall / game ms of the last batched observation (lockstep cycle telemetry)
+    this._deferred = []; // dashboard / Coach / Replay bookkeeping, run after the step's results went back to the trainer
+    this._deferTimer = null;
     this.pacer = new Pacer(cfg.pacer || {}, (tps) => this.referee.run(`tick rate ${tps}`));
     this.gapGuard = new StepGapGuard((cfg.pacer && cfg.pacer.gap_ms) || 250);
     this.optimizer = new ArenaOptimizer(cfg.auto_optimize || {});
@@ -385,15 +391,16 @@ class Manager {
     this.viewer.setInfo({ paused: this.paused });
   }
 
-  /** Speed preset: 1x (20 TPS), 5x (100 TPS) or 'max' (adaptive Step-Ack pacing, 20-200 TPS). Legacy 20 means 'max'.
-   *  Needs the op'd referee; a no-op on external servers. Bot physics stays at 20 Hz, so arenas are the throughput lever. */
+  /** Speed preset: 1x (20 TPS), 5x (100 TPS), 20x (lockstep turbo toward pacer.turbo_tps 400 with backpressure) or 'max'
+   *  (adaptive Step-Ack pacing, 20-200 TPS). Needs the op'd referee; a no-op on external servers. In lockstep (pacer.lockstep)
+   *  the bots' physics and the step loop follow the server clock, so the server's tick rate multiplies env steps per second. */
   setSpeed(preset) {
-    const p = preset === 'max' || preset === 20 || preset === '20' ? 'max' : parseInt(preset, 10);
-    if (p !== 'max' && ![1, 5].includes(p)) throw new Error('speed must be 1, 5 or max');
+    const p = parsePreset(preset);
+    if (p === null) throw new Error('speed must be 1, 5, 20 or max');
     this.speed = p;
     const tps = this.pacer.setPreset(p);
     this.viewer.setInfo({ speed_preset: p, pacer: this.pacer.state() });
-    return { preset: p, tps };
+    return { preset: p, tps, target: this.pacer.target, lockstep: this.stepClock !== WALL_CLOCK };
   }
 
   // ---- flow control: step-gap guard, adaptive pacer, Auto Arena Optimizer, 3 s arena watchdog (250 ms timer) ----------
@@ -536,23 +543,69 @@ class Manager {
     this.arenas.forEach((a, i) => {
       if (live[i]) a.applyActions(red && red[i], blue && blue[i]);
     });
-    await sleep(stepMs);
+    const lock = this.stepClock !== WALL_CLOCK;
+    const wallStep = lock ? this.stepClock.wallFor(stepMs) : stepMs;
+    if (lock) {
+      // Lockstep: hold the decision for one step of SERVER time, counted from the observation it was made on (Python's
+      // round trip is part of it), but at least half a step after the keys went down. 50 ms at 1x, 2.5 ms at 20x.
+      const applied = performance.now();
+      const from = this._lastObs && applied - this._lastObs.w < 1000 ? this._lastObs.w : applied;
+      await sleepUntil(Math.max(applied + 0.5 * wallStep, from + wallStep));
+    } else await sleep(stepMs);
     const results = this.arenas.map((a) => {
       if (a.parked) return a.parkedResult();
       const r = a.collect();
       a.kickReset();
       return r;
     });
-    this._flowSample(live, results, Date.now() - t0, stepMs);
-    this.viewer.recordStats(this.arenas, results); // dashboard: hit %, per-arena health (all arenas)
-    this._record(results);
+    const obs = { w: performance.now(), g: this.stepClock.now() };
+    const cycle = this._lastObs ? { cycleMs: obs.w - this._lastObs.w, cycleGameMs: obs.g - this._lastObs.g, stepGameMs: stepMs } : {};
+    this._lastObs = obs;
+    this._flowSample(live, results, Date.now() - t0, wallStep, lock ? cycle : {});
+    // dashboard stats, the watched arena's frame, the Coach and the Replay Studio run after this step's results are on their
+    // way back to the trainer: the 20x step-ack loop never waits for them (replay frames are captured now, recorded later)
     const w = this.currentArena();
-    if (w) this.viewer.onStep(w, results[w.index - 1]);
+    const frames = this._replayFrames(results);
+    this._defer(() => {
+      this.viewer.recordStats(this.arenas, results); // dashboard: hit %, per-arena health (all arenas)
+      this._record(results, frames);
+      if (w) this.viewer.onStep(w, results[w.index - 1]);
+    });
     return results;
   }
 
-  /** Combat Coach (training arenas) and Replay Studio (1v1 Match / Fight Bot) bookkeeping for one step; never breaks a step. */
-  _record(results) {
+  /** Queue bookkeeping after the current step (one setImmediate flush; a backlog past 32 steps drops the oldest stats). */
+  _defer(fn) {
+    this._deferred.push(fn);
+    if (this._deferred.length > 32) this._deferred.splice(0, this._deferred.length - 32);
+    if (this._deferTimer) return;
+    this._deferTimer = setImmediate(() => {
+      this._deferTimer = null;
+      const jobs = this._deferred.splice(0);
+      for (const job of jobs) {
+        try {
+          job();
+        } catch (e) {
+          log.warn(`step bookkeeping: ${e.message}`);
+        }
+      }
+    });
+  }
+
+  /** Replay Studio input captured at step time (positions, HP, keys and reward tags of the local 1v1 Match arena). */
+  _replayFrames(results) {
+    if (this.mode !== 'match' || this.play || !this.arenas[0] || !results[0] || !results[0].ready) return null;
+    try {
+      const a = this.arenas[0];
+      return { fighters: a.telemetry(), tags: this.viewer.stepTags ? this.viewer.stepTags(a, results[0]) : null };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** Combat Coach (training arenas) and Replay Studio (1v1 Match / Fight Bot) bookkeeping for one step; never breaks a step.
+   *  `frames`: the local match arena's replay input captured at step time (else it is read now). */
+  _record(results, frames = null) {
     try {
       if (['selfplay', 'scripted', 'mannequin'].includes(this.mode) && !this.evaluating) {
         this.coach.record(this.arenas, results);
@@ -566,7 +619,8 @@ class Manager {
         const a = this.arenas[0];
         const r = results[0];
         if (!r || !r.ready) return;
-        this.replays.step('match', a.telemetry(), this.viewer.stepTags ? this.viewer.stepTags(a, r) : null, meta);
+        const f = frames || { fighters: a.telemetry(), tags: this.viewer.stepTags ? this.viewer.stepTags(a, r) : null };
+        this.replays.step('match', f.fighters, f.tags, meta);
         if (r.done) this.replays.finish(r.reason || 'end', r.winner || null);
       }
     } catch (e) {
@@ -575,7 +629,7 @@ class Manager {
   }
 
   /** Step-Ack sample for the pacer and the optimizer: live arenas that answered, learner bot steps, valid (>= 0.90) swings. */
-  _flowSample(live, results, ms, stepMs) {
+  _flowSample(live, results, ms, stepMs, cycle = {}) {
     let total = 0;
     let acked = 0;
     let botSteps = 0;
@@ -595,7 +649,7 @@ class Manager {
         }
       }
     });
-    this.pacer.record({ total, acked, ms, stepMs });
+    this.pacer.record({ total, acked, ms, stepMs, ...cycle });
     this.optimizer.record(botSteps, swings, valid);
   }
 
@@ -673,6 +727,7 @@ class Manager {
 
   async shutdown() {
     if (this.speed !== 1) this.referee.run('tick rate 20'); // never leave the server fast-forwarded
+    this.referee.run('save-on'); // setupWorld turned autosave off for the training rounds
     this.viewer.stop();
     this.arenas.forEach((a) => a.stop());
     await this._stopSolo();

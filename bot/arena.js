@@ -5,6 +5,7 @@ const { Mannequin, ScriptedFighter, SparPartner } = require('./opponents');
 const { createArchetype, isArchetype } = require('./archetypes');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
+const { gameClockFor } = require('./clock');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +86,7 @@ class Arena {
     this.started = false;
     this.resetting = false;
     this.needsReset = true;
-    this.lastDamageAt = Date.now();
+    this.lastDamageAt = this.now();
     this.prevNearest = new Map();
     this.lastRetreat = new Map();
     this.retreatCount = new Map();
@@ -230,7 +231,7 @@ class Arena {
       this.retreatCount.clear();
       this.lastObs.clear();
       this.steps = 0;
-      this.lastDamageAt = Date.now();
+      this.lastDamageAt = this.now();
       this.needsReset = false;
     } catch (err) {
       log.warn(`${this.name} reset failed: ${err.message}`);
@@ -262,9 +263,17 @@ class Arena {
     return { ready: true, done: true, reason: 'parked', winner: null, red: this.red.map(bot), blue: this.blue.map(bot) };
   }
 
-  /** The trainer was away (PPO update) for `ms`: the stalemate clock skips that time. */
+  /** Game time (ms of server time, lockstep) for the round clocks: the stalemate counts server seconds at 1x, 5x and 20x. */
+  now() {
+    if (!this.clock) this.clock = gameClockFor(this.cfg);
+    return this.clock.now();
+  }
+
+  /** The trainer was away (PPO update) for `ms` of wall time: the stalemate clock skips that time (in game time). */
   shiftClock(ms) {
-    if (ms > 0) this.lastDamageAt += ms;
+    if (!(ms > 0)) return;
+    if (!this.clock) this.clock = gameClockFor(this.cfg);
+    this.lastDamageAt += ms * this.clock.multiplier();
   }
 
   /** Start an async reset if one is due; never blocks the batched step. */
@@ -279,7 +288,7 @@ class Arena {
   }
 
   pauseClock() {
-    this.lastDamageAt = Date.now(); // the stalemate watchdog does not count paused time
+    this.lastDamageAt = this.now(); // the stalemate watchdog does not count paused time
   }
 
   nearestEnemy(agent) {
@@ -315,7 +324,7 @@ class Arena {
 
   applyActions(redActs, blueActs) {
     if (!this.isReady()) return;
-    const now = Date.now();
+    const now = this.now();
     const env = this.cfg.env;
     this.red.forEach((a, k) => {
       if (!a.eliminated) a.act(decodeAction(redActs && redActs[k], env), this.nearestEnemy(a));
@@ -375,7 +384,7 @@ class Arena {
   /** Resolve one tick for every fighter: observations, combat events, eliminations, done. */
   collect() {
     if (!this.isReady()) return this._notReady();
-    const now = Date.now();
+    const now = this.now();
     const c = this.cfg;
     this.steps++;
     const all = this.agents();

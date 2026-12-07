@@ -685,8 +685,10 @@ class Viewer {
         const r = m.setSpeed(body.preset);
         const message = r.preset === 'max'
           ? `speed Max: adaptive Step-Ack pacing from ${r.tps} TPS (up to ${m.pacer.cfg.max_tps}, backs off when an arena lags)`
-          : `speed ${r.preset}x (local server tick rate ${r.tps} TPS)`;
-        return { speed: r.preset, tps: r.tps, message };
+          : r.preset === 20
+            ? `speed 20x: lockstep turbo from ${r.tps} toward ${r.target} TPS (throttles to the highest rate every arena keeps up with)${r.lockstep ? '' : ' - pacer.lockstep is off: the bots still step at 20 Hz'}`
+            : `speed ${r.preset}x (local server tick rate ${r.tps} TPS)`;
+        return { speed: r.preset, tps: r.tps, target_tps: r.target, lockstep: !!r.lockstep, message };
       }
       case '/api/arenas/auto': {
         const on = body.enabled === true || body.enabled === 'true';

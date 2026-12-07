@@ -10,7 +10,8 @@
 //   For scripts and tests (all optional):
 //   --mode train|screen|match|idle              open the dashboard straight into that mode (--choice 1 = train, 2 = screen)
 //   --arenas 1-60  --brain name  --new-brain name  --opponent name  --no-browser (or VEXBOT_NO_BROWSER=1, or
-//   viewer.open_browser=false)  --skip-check  --dry-run (print the command instead of running it)
+//   viewer.open_browser=false)  --server-ram 4G|6G|8G|12G (PaperMC max heap, saved as local_server.max_ram; default 8G)
+//   --skip-check  --dry-run (print the command instead of running it)
 //   Only an explicit `--choice 1` / `--mode train` typed in a terminal (no --arenas) asks one question: the parallel-arena
 //   count (Enter = 20, 1-60). START.bat / start.sh never ask anything; the dashboard's Arenas slider sets the count.
 //
@@ -41,6 +42,7 @@ const { SkillStore } = require('../bot/skills');
 const { findPython, venvPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
 const vault = require('../bot/vault');
+const { normalizeRam, RAM_CHOICES } = require('./setup_local_server');
 
 const isWin = process.platform === 'win32';
 // --choice values for scripts (there is no terminal menu: START.bat / start.sh open the dashboard, where the mode is picked).
@@ -61,7 +63,7 @@ const UPDATE_HINT = isWin ? 'UPDATE_REPAIR.bat' : './update-repair.sh';
 
 function parseArgs(argv) {
   const out = { dryRun: false, skipCheck: false, noBrowser: false };
-  const valued = { '--choice': 'choice', '--mode': 'mode', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--arenas': 'arenas' };
+  const valued = { '--choice': 'choice', '--mode': 'mode', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--arenas': 'arenas', '--server-ram': 'serverRam' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
@@ -74,6 +76,11 @@ function parseArgs(argv) {
   }
   if (out.mode !== undefined && !MODES[out.mode]) throw new Error(`--mode must be one of ${Object.keys(MODES).join(', ')}`);
   if (out.mode !== undefined && out.choice !== undefined) throw new Error('use --mode or --choice, not both');
+  if (out.serverRam !== undefined) {
+    const ram = normalizeRam(out.serverRam);
+    if (!ram) throw new Error(`--server-ram must be one of ${RAM_CHOICES.join(', ')}`);
+    out.serverRam = ram;
+  }
   return out;
 }
 
@@ -306,6 +313,15 @@ function resolveChoice(opts) {
   return [choice, undefined];
 }
 
+/** --server-ram: saved as local_server.max_ram in config/settings.json (atomic; every other key kept). */
+function persistServerRam(ram) {
+  const { CONFIG_DIR, updateSettings } = require('../bot/config');
+  updateSettings(path.join(CONFIG_DIR, 'settings.json'), (s) => {
+    s.local_server = { ...(s.local_server || {}), max_ram: ram };
+  });
+  return ram;
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const [choice, view] = resolveChoice(opts);
@@ -336,6 +352,7 @@ async function main() {
   fs.mkdirSync(models.dir, { recursive: true });
   if (!opts.dryRun) migrateLegacy(models);
 
+  if (opts.serverRam && !opts.dryRun) persistServerRam(opts.serverRam); // read by scripts/supervisor.js at every PaperMC start
   const pick = chooseBrain(choice, opts, models); // silent: the saved active brain (brains are managed on the dashboard)
   console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
   if (!opts.dryRun) vaultSay(vault.describeSync(models.backup()).filter((l) => !/vault is off/.test(l))); // every start refreshes the external backup
@@ -355,7 +372,7 @@ async function main() {
   const plan = buildPlan(choice, opts, settings);
   const sel = models.selection();
   const skills = new SkillStore({ models }).enabledIds();
-  console.log(`\n${LABEL[choice]} - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first). Update & Repair: ${UPDATE_HINT}\n`);
+  console.log(`\n${LABEL[choice]} - brain: ${sel.active}${sel.opponent ? `, sparring: ${sel.opponent}` : ''}\n${plan.text}\nSkills on: ${skills.join(', ') || 'none'}\nPaperMC max RAM: ${opts.serverRam || normalizeRam((settings.local_server || {}).max_ram) || '8G'} (--server-ram 4G|6G|8G|12G)\nDashboard: http://localhost:${settings.viewer.port}\nStop everything with Ctrl+C (the active brain is saved first). Update & Repair: ${UPDATE_HINT}\n`);
 
   const [cmd, args] = supervisorCommand(plan.request, view);
   if (opts.dryRun) {
@@ -381,4 +398,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, resolveChoice, autoBrain, CHOICES, ALIASES, MODES, DASHBOARD };
+module.exports = { persistServerRam, checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, resolveChoice, autoBrain, CHOICES, ALIASES, MODES, DASHBOARD };

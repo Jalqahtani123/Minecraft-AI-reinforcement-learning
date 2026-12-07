@@ -681,6 +681,14 @@ setUiMode(uiMode);
 
 // ---- hero KPIs, quick controls -----------------------------------------------------------------------------------
 let run = { mode: 'idle', paused: false };
+/** "18.4x real time · 20x 368/400 TPS": measured multiple of real time (Python's steps/s per learner bot, else the step
+ *  loop's own measurement) and the local server's current / target tick rate. */
+function speedText(sps, bots, speed, pace) {
+  const real = sps ? sps / (20 * bots) : pace.speed_x || null;
+  const tps = pace.tps || 20;
+  const preset = speed === 'max' ? `Max ${tps} TPS` : Number(speed) === 20 ? `20x ${tps}/${pace.target_tps || 400} TPS` : `${speed || 1}x ${tps} TPS`;
+  return real ? `${real.toFixed(1)}x real time · ${preset}` : `preset ${preset}`;
+}
 function updateHero(fr) {
   const i = fr.info || {};
   const hit = fr.hit || {};
@@ -689,9 +697,7 @@ function updateHero(fr) {
   $('kpi-hit-sub').textContent = hit.swings ? `${hit.hits}/${hit.swings} swings, last 60 s` : 'last 60 s';
   $('kpi-sps').textContent = i.sps ? Math.round(i.sps) : '--';
   const bots = Math.max(1, (fr.active_arenas || 0) * (fr.team_size || 1)); // learner bots; real time = 20 steps/s each
-  const pace = i.pacer || {};
-  const preset = fr.speed === 'max' ? `Max ${pace.tps || 20} TPS` : `${fr.speed || 1}x`;
-  $('kpi-speed').textContent = i.sps ? `x${(i.sps / (20 * bots)).toFixed(1)} real time (preset ${preset})` : `preset ${preset}`;
+  $('kpi-speed').textContent = speedText(i.sps, bots, fr.speed, i.pacer || {});
   $('kpi-arenas').textContent = `${fr.active_arenas ?? 0}/${fr.arenas ?? 0}`;
   run = { mode: fr.mode, paused: !!fr.paused };
   $('btn-run').textContent = fr.mode === 'idle' ? 'Start' : fr.paused ? 'Resume' : 'Pause';
@@ -896,7 +902,7 @@ function updateTelemetry(fr) {
   const want = pace.tps || 20; // the rate the pacer asked for
   tps.className = sys.tps === null || sys.tps === undefined ? '' : sys.tps < 0.6 * want ? 'bad' : sys.tps < 0.9 * want ? 'warn' : '';
   $('t-pacer').textContent = pace.tps
-    ? `${pace.mode === 'adaptive' ? 'Max (adaptive)' : 'fixed'} ${pace.tps} TPS | ack ${pace.ack_pct ?? '--'}% | step ${pace.ack_ms ?? '--'} ms`
+    ? `${pace.mode === 'adaptive' ? 'Max (adaptive)' : pace.mode === 'turbo' ? '20x lockstep' : 'fixed'} ${pace.tps}${pace.target_tps && pace.target_tps !== pace.tps ? `/${pace.target_tps}` : ''} TPS | ack ${pace.ack_pct ?? '--'}% | step ${pace.ack_ms ?? '--'} ms${pace.speed_x ? ` | ${pace.speed_x}x real time` : ''}${pace.ticks_per_step ? ` | ${pace.ticks_per_step} ticks/step` : ''}`
     : '--';
   const opt = i.optimizer || {};
   $('t-optimizer').textContent = opt.enabled
@@ -1777,6 +1783,7 @@ async function loadBrains() {
       m.device ? `trained on ${m.device}` : '',
       m.kit_preset ? `kit ${KITS[m.kit_preset] || m.kit_preset}` : 'kit --',
       m.gauntlet_last ? `Gauntlet ${m.gauntlet_last.tier}${m.gauntlet_last.win_pct === null ? '' : ` (${Math.round(m.gauntlet_last.win_pct)}%)`}` : '',
+      m.best_peak ? `best_peak ${m.best_peak.snapshot_elo === null ? '' : `${Math.round(m.best_peak.snapshot_elo)} Elo`}${m.best_peak.reason === 'gauntlet' ? ' (gauntlet)' : ''}` : '',
       fmtSize(m.size),
       tags,
     ].filter(Boolean).join(' - ');
