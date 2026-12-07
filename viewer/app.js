@@ -923,6 +923,8 @@ function showDrawerTab(name) {
   });
   drawCharts();
 }
+$('drawer-close').addEventListener('click', () => setDrawer(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('drawer').classList.contains('closed')) setDrawer(false); });
 $('btn-drawer').addEventListener('click', () => setDrawer($('drawer').classList.contains('closed')));
 document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showDrawerTab(b.dataset.tab)));
 document.querySelectorAll('[data-cmd]').forEach((b) => {

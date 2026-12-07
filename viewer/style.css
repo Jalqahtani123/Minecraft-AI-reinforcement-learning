@@ -20,7 +20,7 @@ select, input[type="text"], input:not([type]), input[type="number"], input[type=
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
 body.spectator [data-control], body:not(.thispc) [data-thispc] { display: none !important; }
 
-#app { display: grid; grid-template-rows: 56px auto 40px minmax(0, 1fr); height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
+#app { display: grid; grid-template-rows: auto auto 40px minmax(0, 1fr); height: 100vh; height: 100dvh; width: 100%; overflow: hidden; }
 
 /* row 1: top bar */
 #topbar { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px; background: var(--panel);
@@ -349,3 +349,21 @@ label.slider, .seg { background: var(--panel); border: 1px solid var(--line); bo
 /* status banners step aside for the open drawer instead of covering its tabs */
 #stage-area:has(#drawer:not(.closed)) #notices { left: calc((100% - 392px) / 2); width: min(720px, calc(100% - 416px)); }
 @media (max-width: 760px) { #stage-area:has(#drawer:not(.closed)) #notices { display: none; } }
+
+/* Drawer tabs: locked panes show a view-only note to spectators instead of an empty panel */
+.view-only { display: none; }
+body.spectator .tab[data-locked] > :not(.view-only) { display: none !important; }
+body.spectator .tab[data-locked] > .view-only { display: block; }
+#drawer-close { flex: none; font-size: 18px; line-height: 1; padding: 4px 10px; margin-right: 2px; }
+.tabs button[role="tab"] { flex: none; }
+
+/* Responsive header: wraps instead of clipping off either edge (desktop, phone, Tailscale) */
+#topbar { height: auto; min-height: 56px; flex-wrap: wrap; row-gap: 6px; padding: 6px 12px; overflow: visible; }
+#topbar .pills { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  #topbar { gap: 6px; padding: 6px 8px; }
+  .actions { margin-left: 0; flex-wrap: wrap; }
+  .pill label { display: block; }
+  #drawer { width: 100%; max-width: 100%; }
+}
+@media (max-width: 360px) { #topbar { gap: 4px; padding: 6px 4px; } .pill { padding: 2px 6px; } .modeswitch button { padding: 6px 7px; } }
