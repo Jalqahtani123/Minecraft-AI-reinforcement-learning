@@ -23,7 +23,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
   const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.bat', 'update-repository.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
-  const allowedDirs = new Set(['bot', 'rl', 'viewer', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
+  const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
   }

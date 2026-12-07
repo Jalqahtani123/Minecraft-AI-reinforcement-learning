@@ -25,7 +25,7 @@ update-repository.bat / .sh             one-click updater (keeps your brains, co
 README.md  LICENSE  .gitignore
 bot/        Node: referee, arenas, fighters, dashboard server, brain / skill managers
 rl/         Python: environment, PPO training, device selector, brain folders, skills, screen control (+ rl/tests)
-viewer/     dashboard (index.html, style.css, app.js, vendor/three r187)
+bot/ui/     dashboard served by bot/viewer.js (page.js, style.js, app.js, vendor/three r187); no viewer/ folder, no .html file
 config/     settings.default.json + rewards.default.json (tracked)  |  settings.json + rewards.json (yours, git-ignored)
 models/     your brains, one folder each (git-ignored)  |  models/trash_backups/ (soft deletes, legacy zips, update backups)
 skills/     one folder per skill: skill.json (+ optional hooks.py)
@@ -52,7 +52,7 @@ The launcher and every setup script check **all three upfront**, before creating
    2. **Live Server / Screen Control Mode** - choose a brain from `models/<name>/`, then either **join a target Minecraft server** with the bot (`host:port`, optional Microsoft login) or **screen control**, where the brain plays in your own Minecraft window (5 s countdown, **F8** stops it instantly, Ctrl+C also stops it).
    3. **Setup / Repair Environment** - re-runs the prerequisite check, `.venv`, the PyTorch build for your hardware, the Python packages and the Node packages.
    4. **Update Repository** - the same as `update-repository.bat` / `.sh` (below).
-   Brain management, sparring opponents, 1v1 duels (**Fight Bot**), arena count, skill modes and rewards are **not** menu entries: they live on the dashboard at http://localhost:3001 (one frontend, `viewer/`, served by `bot/viewer.js`). Press `q` at the menu to leave without starting or changing anything.
+   Brain management, sparring opponents, 1v1 duels (**Fight Bot**), arena count, skill modes and rewards are **not** menu entries: they live on the dashboard at http://localhost:3001 (one frontend, `bot/ui/`, served straight from memory by `bot/viewer.js`). Press `q` at the menu to leave without starting or changing anything.
 
    For scripts: `node scripts/launcher.js --choice 1 --brain my_bot --arenas 40`, `--choice 2 --server host:25565 [--microsoft]`, `--choice 2 --screen --player MyName --server 127.0.0.1:25565`, `--choice 3`, `--choice 4` (`--choice 5` = duel, `--choice 6` = dashboard only); add `--dry-run` to only print what would run.
 3. Keep the window open. **Ctrl+C** (SIGINT) or SIGTERM saves the active brain (`weights.pt`, `metadata.json`, `rewards_snapshot.json` and its `frozen_skills/` snapshots, then prints `Saved models/<name>/ ... N steps, Elo E` and shows it in the dashboard banner) and stops the trainer, the bot bridge and the Minecraft server, so no process or port is left behind.
@@ -102,7 +102,7 @@ If the chosen hardware is not available, the bot **falls back to the CPU** (neve
 
 ### Reading the dashboard
 
-* **Connection badge (top bar):** shows **Connecting...** (amber), **Connected - localhost:3001** (green) or **Backend offline** (red, with a banner explaining how to start it). It pings `/api/ping` every few seconds and follows the live telemetry socket, so a restart of the backend is picked up automatically, no refresh needed. START.bat / start.sh start the backend on `http://localhost:3001` and open it for you. If you open `viewer/index.html` straight from disk (`file://`), the page shows a waiting screen and continues to `http://localhost:3001` by itself as soon as the backend answers. Only `/api/ping` is readable cross-origin (for that hand-off); state, PIN, brains and every POST stay same-origin, so other web pages cannot read or control the bot.
+* **Connection badge (top bar):** shows **Connecting...** (amber), **Connected - localhost:3001** (green) or **Backend offline** (red, with a banner explaining how to start it). It pings `/api/ping` every few seconds and follows the live telemetry socket, so a restart of the backend is picked up automatically, no refresh needed. START.bat / start.sh start the backend on `http://localhost:3001` and open it for you. There is no HTML file to open from disk: the dashboard only exists inside the backend. Every route (state, PIN, brains, `/api/ping`) and every POST stays same-origin, so other web pages cannot read or control the bot.
 * **Look and feel:** dark, card-based layout, tabular numerals for Elo / steps / timers, one consistent control style and styled confirmation dialogs (Reset Skill, Delete forever). **Simple** shows the essentials: KPI cards, Start / Save, brain, arenas, the three **Sword / Axe / Shield** skill selectors (Train / Freeze / Off) and a **save status chip** (`Saved 8:06 PM - <brain> - 12,345 steps - Elo 1042`, red `NOT saved ...` if a save was refused). **Advanced** adds the deeper parameters.
 
 * **Simple / Advanced toggle (top bar, remembered in your browser):**
@@ -261,7 +261,7 @@ Double-click **`update-repository.bat`** (Windows), run `./update-repository.sh`
 |---|---|---|
 | Reward weights | `config/rewards.json` (created from `rewards.default.json`) or the sliders | Hot-reloaded. Keys, labels and presets are in `bot/rewards.js` and must match `rl/rewards.py`. |
 | Training, arenas, aim, curriculum, hardware | `config/settings.json` (created from `settings.default.json`) | `parallel_arenas`, `team_size`, `humanize_aim`, `reaction_delay_ticks`, `combat.min_attack_cooldown` (0.88), `combat.crit_fall_vy` (−0.08), `curriculum.stages`, `storage.checkpoint_every_steps`, `compute_device`, `custom_device`, `training.*`. |
-| Dashboard | `viewer/index.html`, `viewer/style.css`, `viewer/app.js` (Three.js rigs), `viewer/errors.js` | Served by `bot/viewer.js`; brain folders are managed by `bot/models.js` (Node) and `rl/brains.py` (Python). |
+| Dashboard | `bot/ui/page.js` (HTML), `bot/ui/style.js` (CSS), `bot/ui/app.js` (Three.js rigs), `bot/ui/errors.js` | Served by `bot/viewer.js`; brain folders are managed by `bot/models.js` (Node) and `rl/brains.py` (Python). |
 | How a bot fights | `bot/agent.js` | Actions, aim (`bot/aim.js`), mechanics (`bot/mechanics.js`), items, observations (`bot/obs.js`); rounds and teams in `bot/arena.js`, `bot/referee.js`. |
 | The RL environment | `rl/env.py` | One batched `step_all` per tick, rewards. Training: `rl/train.py`; curriculum: `rl/curriculum.py`; hardware: `rl/device.py`; screen control: `rl/screen_control.py`. |
 | Kits | `bot/kit.js` | Sword, Axe+Shield, Full Utility. |
@@ -297,7 +297,7 @@ The observation has 43 values per tick (4 ticks stacked). If you change its layo
 
 **Use at your own risk.** This software is for educational purposes, offline research, local arena training and authorized testing on private servers. **Follow the rules and Terms of Service of every external server you connect to.** **Users are solely responsible for their own actions**, and the authors accept no liability for any account bans, server suspensions, IP blocks or other consequences of using it.
 
-Third-party parts keep their own licenses: Three.js (MIT, `viewer/vendor/three.LICENSE`) and the packages in `package.json` and `rl/requirements.txt`. PaperMC is downloaded on your PC by the setup script and is not part of this repository.
+Third-party parts keep their own licenses: Three.js (MIT, `bot/ui/vendor/three.LICENSE`) and the packages in `package.json` and `rl/requirements.txt`. PaperMC is downloaded on your PC by the setup script and is not part of this repository.
 
 **Saving is atomic and safe.** Weights are written to a temporary file and renamed, so a crash mid-save keeps the previous save; weights containing NaN / inf are refused rather than overwriting a good brain. Declining setup, pressing `q` or an unknown answer starts nothing and writes nothing. Fight / Screen / Live-server modes never write to `models/`.
 

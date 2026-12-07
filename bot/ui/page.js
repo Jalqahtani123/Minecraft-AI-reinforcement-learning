@@ -1,4 +1,6 @@
-<!doctype html>
+'use strict';
+// The dashboard page, served from memory by bot/viewer.js at http://localhost:3001 (no .html file exists on disk).
+module.exports = String.raw`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -7,39 +9,16 @@
   <title>MC-RL-bot - PvP RL Dashboard</title>
   <link rel="stylesheet" href="/style.css">
   <style>
-    /* critical dark theme: first paint is never white, even before style.css loads or on a file:// visit */
+    /* critical dark theme: first paint is never white, even before style.css loads */
     html, body { margin: 0; background: #090d16; color: #cbd5e1; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    #file-splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; text-align: center; background: #090d16; padding: 24px; }
-    #file-splash b { font-size: 26px; letter-spacing: .2em; color: #22d3ee; }
-    #file-splash p { max-width: 460px; color: #64748b; }
-    #file-splash a { display: inline-block; margin-top: 10px; padding: 10px 18px; border-radius: 8px; background: #22d3ee; color: #04111a; font-weight: 700; text-decoration: none; }
     [hidden] { display: none !important; }
   </style>
-  <script>
-    // Opened as a local file (double-click on index.html)? The app itself only runs from the backend: wait for
-    // http://localhost:3001 to answer, then continue there. (A plain http(s) visit skips all of this.)
-    if (location.protocol === 'file:') {
-      document.addEventListener('DOMContentLoaded', function () {
-        var splash = document.getElementById('file-splash'), msg = document.getElementById('file-splash-msg');
-        splash.hidden = false;
-        (function poll() {
-          fetch('http://localhost:3001/api/ping', { cache: 'no-store' }).then(function (r) {
-            if (r.ok) { msg.textContent = 'Connected - opening the dashboard...'; location.replace('http://localhost:3001/'); } else throw new Error('x');
-          }).catch(function () {
-            msg.textContent = 'Waiting for the backend at http://localhost:3001 ... Start it with START.bat (Windows) or ./start.sh. This page continues by itself.';
-            setTimeout(poll, 1500);
-          });
-        })();
-      });
-    }
-  </script>
   <!-- three@0.187.0 is bundled in viewer/vendor/: the wireframe view works 100% offline, no CDN. -->
   <script type="importmap">
     { "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/" } }
   </script>
 </head>
 <body>
-<div id="file-splash" hidden><div><b>MC-RL-bot</b><p id="file-splash-msg">Connecting to http://localhost:3001 ...</p><a id="file-open" class="primary-link" href="http://localhost:3001/">Open http://localhost:3001</a></div></div>
 <div id="app">
 
   <!-- row 1: top bar (56px) -->
@@ -347,3 +326,4 @@
 <script type="module" src="/app.js"></script>
 </body>
 </html>
+`;

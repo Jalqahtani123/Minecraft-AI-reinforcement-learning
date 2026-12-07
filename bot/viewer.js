@@ -2,7 +2,7 @@
 
 // RLViser-style dashboard backend. No prismarine-viewer, no native `canvas`: the browser draws a
 // line-only Three.js scene from telemetry, so it runs on any Node version and on mobile Safari.
-//   http://<host>:3001        viewer/ (index.html, style.css, app.js, errors.js, vendor/three.*) + JSON API
+//   http://<host>:3001        the whole dashboard, served from bot/ui/ (page.js + style.js in memory, app.js, errors.js, vendor/three.*) + JSON API
 //   ws://<host>:3001/ws       telemetry frames for the watched arena (same origin: works through the
 //                             public Share Online link too); ws://<host>:3002 serves the same frames
 // API (GET = everyone, POST = host / PIN holders only):
@@ -35,9 +35,11 @@ const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHar
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
-const STATIC = path.join(ROOT, 'viewer');
-const FILES = { '/': 'index.html', '/index.html': 'index.html', '/style.css': 'style.css', '/app.js': 'app.js', '/errors.js': 'errors.js' };
-const VENDOR = path.join(STATIC, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
+const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
+const STYLE = require('./ui/style');
+const UI = path.join(__dirname, 'ui');
+const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js' };
+const VENDOR = path.join(UI, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
 
@@ -403,22 +405,17 @@ class Viewer {
   async _handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
-    // Connectivity probe for a dashboard page opened from disk (file://, Origin "null") or from another local port:
-    // ONLY /api/ping is readable cross-origin, and it carries no data. Every other route (state, PIN, brains) and every
-    // POST stays same-origin, so no other web page can read or control the bot.
-    if (p === '/api/ping' && (req.method === 'GET' || req.method === 'OPTIONS')) {
-      const origin = String(req.headers.origin || '');
-      if (origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-        res.setHeader('Vary', 'Origin');
-      }
-      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+      res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
+      return res.end(PAGE);
     }
-    if (req.method === 'GET' && FILES[p]) {
-      const file = path.join(STATIC, FILES[p]);
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)], 'Cache-Control': 'no-store' });
-      return res.end(fs.readFileSync(file));
+    if (req.method === 'GET' && p === '/style.css') {
+      res.writeHead(200, { 'Content-Type': MIME['.css'], 'Cache-Control': 'no-store' });
+      return res.end(STYLE);
+    }
+    if (req.method === 'GET' && ASSETS[p]) {
+      res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
+      return res.end(fs.readFileSync(path.join(UI, ASSETS[p])));
     }
     if (req.method === 'GET' && p.startsWith('/vendor/')) {
       const name = path.basename(p);

@@ -6,8 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const html = fs.readFileSync(path.join(ROOT, 'viewer', 'index.html'), 'utf8');
-const css = fs.readFileSync(path.join(ROOT, 'viewer', 'style.css'), 'utf8');
+const html = require('../../bot/ui/page'); // the page is served from memory by bot/viewer.js; no .html file exists
+const css = require('../../bot/ui/style');
 
 const EXPECTED = {
   deploy: ['deploy-form', 'deploy-status'],
@@ -44,7 +44,7 @@ test('no drawer pane is hidden for hosts by data-control (spectators get a view-
 test('the drawer can be collapsed and expanded', () => {
   assert.match(html, /id="drawer-close"/);
   assert.match(html, /id="btn-drawer"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'viewer', 'app.js'), 'utf8'), /drawer-close'\)\.addEventListener/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'bot', 'ui', 'app.js'), 'utf8'), /drawer-close'\)\.addEventListener/);
 });
 
 test('header wraps instead of clipping, and the first paint is dark', () => {
@@ -94,7 +94,7 @@ test('live DOM: each tab becomes visible with its controls, the others hide', { 
 test('display name is MC-RL-bot everywhere users see it', () => {
   assert.match(html, /<title>MC-RL-bot - PvP RL Dashboard<\/title>/);
   assert.match(html, /<div class="brand">MC-RL<span>-bot<\/span><\/div>/);
-  for (const f of ['README.md', 'START.bat', 'viewer/index.html', 'scripts/launcher.js', 'bot/viewer.js', 'viewer/app.js', 'CLAUDE.md']) {
+  for (const f of ['README.md', 'START.bat', 'bot/ui/page.js', 'scripts/launcher.js', 'bot/viewer.js', 'bot/ui/app.js', 'CLAUDE.md']) {
     assert.ok(!/vexbot/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/VEXBOT_(ROOT|NO_BROWSER)/g, '')), `${f} still shows the old name`);
   }
 });

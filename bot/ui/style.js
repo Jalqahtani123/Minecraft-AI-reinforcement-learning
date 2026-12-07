@@ -1,4 +1,6 @@
-/* PVP RL dashboard. Strict grid: top bar (56px) / hero KPIs / arena strip (40px) / 3D view. Dark, thin lines, no textures. */
+'use strict';
+// Dashboard stylesheet, served from memory at /style.css by bot/viewer.js.
+module.exports = String.raw`/* PVP RL dashboard. Strict grid: top bar (56px) / hero KPIs / arena strip (40px) / 3D view. Dark, thin lines, no textures. */
 :root {
   --bg: #090d16; --panel: #0d1422; --panel2: #111a2b; --line: #1e293b; --text: #cbd5e1; --dim: #64748b;
   --cyan: #22d3ee; --red: #ff4757; --blue: #38bdf8; --green: #2ed573; --amber: #fbbf24;
@@ -341,11 +343,6 @@ label.slider, .seg { background: var(--panel); border: 1px solid var(--line); bo
 #skill-list li.mode-off { border-left: 3px solid var(--line2); }
 #skill-list .badge { border-radius: 999px; padding: 2px 9px; }
 
-/* "opened from disk" splash */
-#file-splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; text-align: center; background: var(--bg); padding: 24px; }
-#file-splash b { font-size: 26px; letter-spacing: .2em; color: var(--cyan); }
-#file-splash p { max-width: 460px; color: var(--dim); }
-
 /* status banners step aside for the open drawer instead of covering its tabs */
 #stage-area:has(#drawer:not(.closed)) #notices { left: calc((100% - 392px) / 2); width: min(720px, calc(100% - 416px)); }
 @media (max-width: 760px) { #stage-area:has(#drawer:not(.closed)) #notices { display: none; } }
@@ -367,3 +364,4 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
   #drawer { width: 100%; max-width: 100%; }
 }
 @media (max-width: 360px) { #topbar { gap: 4px; padding: 6px 4px; } .pill { padding: 2px 6px; } .modeswitch button { padding: 6px 7px; } }
+`;

@@ -1,5 +1,5 @@
 'use strict';
-// One source of truth: config/*.default.json drive bot/, rl/ and viewer/ (arena default 20, cap 60, anti-pacifist rewards).
+// One source of truth: config/*.default.json drive bot/, rl/ and the dashboard in bot/ui/ (arena default 20, cap 60, anti-pacifist rewards).
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('child_process');
@@ -22,7 +22,7 @@ test('arena defaults agree everywhere: 20 on Enter, 1-60, default config, slider
   assert.strictEqual(DEFAULT_ARENAS, 20);
   assert.strictEqual(MAX_ARENAS, 60);
   assert.strictEqual(settings.parallel_arenas, DEFAULT_ARENAS);
-  const html = read('viewer', 'index.html');
+  const html = require('../../bot/ui/page');
   assert.match(html, /id="arena-range" min="1" max="60" step="1" value="20"/);
   assert.match(read('rl', 'scaling.py'), /MAX_ARENAS = 60/);
   assert.match(read('scripts', 'launcher.js'), /press Enter|Enter = \$\{DEFAULT_ARENAS\}/);

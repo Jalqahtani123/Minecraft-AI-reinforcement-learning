@@ -20,7 +20,7 @@ const run = (cmd, args, label) => {
     console.error(`FAIL ${label}\n${r.stderr || r.error}`);
   } else console.log(`  ok   ${label}`);
 };
-for (const f of ['bot', 'viewer', 'scripts'].flatMap((d) => walk(d, '.js'))) run(process.execPath, ['--check', f], f);
+for (const f of ['bot', 'scripts'].flatMap((d) => walk(d, '.js'))) run(process.execPath, ['--check', f], f);
 const py = process.platform === 'win32' ? 'python' : 'python3';
 for (const f of walk('rl', '.py')) run(py, ['-B', '-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8").read(),sys.argv[1],"exec")', f], f);
 if (process.platform !== 'win32') for (const f of ['start.sh', 'update-repository.sh', 'scripts/setup.sh']) run('bash', ['-n', f], f);

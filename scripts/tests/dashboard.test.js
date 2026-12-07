@@ -1,5 +1,5 @@
 'use strict';
-// One dashboard: viewer/ is the only frontend, bot/viewer.js serves it on :3001, and every API route app.js calls exists.
+// One dashboard: bot/viewer.js serves the whole UI (bot/ui/) on :3001 from memory, there is no viewer/ folder or .html file, and every API route app.js calls exists.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -11,6 +11,8 @@ const { Models } = require('../../bot/models');
 const { SkillStore } = require('../../bot/skills');
 const { Access } = require('../../bot/access');
 const { CHOICES } = require('../launcher');
+const PAGE = require('../../bot/ui/page');
+const STYLE = require('../../bot/ui/style');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
@@ -44,25 +46,26 @@ async function withServer(fn) {
   }
 }
 
-test('exactly one frontend exists in the repo (viewer/), no stray HTML copies', () => {
+test('no standalone frontend files: no viewer/ folder, no .html or .css file anywhere in the repo', () => {
   const found = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (['node_modules', '.git', 'models', 'local_server', '.venv', 'logs'].includes(e.name)) continue;
       const full = path.join(d, e.name);
       if (e.isDirectory()) walk(full);
-      else if (/\.html?$/.test(e.name)) found.push(path.relative(ROOT, full).replace(/\\/g, '/'));
+      else if (/\.(html?|css)$/.test(e.name)) found.push(path.relative(ROOT, full).replace(/\\/g, '/'));
     }
   };
   walk(ROOT);
-  assert.deepStrictEqual(found, ['viewer/index.html']);
+  assert.deepStrictEqual(found, []);
+  assert.ok(!fs.existsSync(path.join(ROOT, 'viewer')), 'viewer/ must not exist');
 });
 
-test('localhost:3001 serves the viewer/ files byte for byte, uncached, and every asset the HTML references', async () => {
+test('localhost:3001 serves the in-memory page and stylesheet plus bot/ui/ assets, uncached, for every asset the HTML references', async () => {
   await withServer(async (port) => {
     const html = await get(port, '/');
     assert.strictEqual(html.status, 200);
-    assert.strictEqual(html.body, read('viewer', 'index.html'));
+    assert.strictEqual(html.body, PAGE);
     assert.match(html.headers['cache-control'], /no-store/);
     assert.strictEqual((await get(port, '/index.html')).body, html.body);
     const refs = [...html.body.matchAll(/(?:src|href)="(\/[^"#?]+)"/g)].map((m) => m[1]);
@@ -70,17 +73,19 @@ test('localhost:3001 serves the viewer/ files byte for byte, uncached, and every
     for (const ref of refs) {
       const r = await get(port, ref);
       assert.strictEqual(r.status, 200, ref);
-      assert.strictEqual(r.body, fs.readFileSync(path.join(ROOT, 'viewer', ref.replace(/^\//, '')), 'utf8'), ref);
+      const expected = ref === '/style.css' ? STYLE : fs.readFileSync(path.join(ROOT, 'bot', 'ui', ref.replace(/^\//, '')), 'utf8');
+      assert.strictEqual(r.body, expected, ref);
     }
-    for (const mod of [...read('viewer', 'app.js').matchAll(/from '\/([^']+)'/g)].map((m) => m[1])) assert.strictEqual((await get(port, `/${mod}`)).status, 200, mod);
+    for (const mod of [...read('bot', 'ui', 'app.js').matchAll(/from '\/([^']+)'/g)].map((m) => m[1])) assert.strictEqual((await get(port, `/${mod}`)).status, 200, mod);
     assert.strictEqual((await get(port, '/old-dashboard.html')).status, 404);
+    assert.strictEqual((await get(port, '/viewer/index.html')).status, 404);
     assert.strictEqual((await get(port, '/vendor/..%2f..%2fpackage.json')).status, 404);
   });
 });
 
 test('every /api route the frontend calls is implemented by the server', async () => {
   const server = read('bot', 'viewer.js');
-  const calls = new Set([...read('viewer', 'app.js').matchAll(/['"`](\/api\/[a-z/_-]+)/g)].map((m) => m[1].replace(/\/$/, '')));
+  const calls = new Set([...read('bot', 'ui', 'app.js').matchAll(/['"`](\/api\/[a-z/_-]+)/g)].map((m) => m[1].replace(/\/$/, '')));
   assert.ok(calls.size >= 10);
   for (const c of calls) assert.ok(server.includes(`'${c}'`), `server has no handler for ${c}`);
   await withServer(async (port) => {
@@ -95,8 +100,8 @@ test('every /api route the frontend calls is implemented by the server', async (
 });
 
 test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas, skill modes, Save & Apply, Reset to Defaults', () => {
-  const html = read('viewer', 'index.html');
-  const js = read('viewer', 'app.js');
+  const html = PAGE;
+  const js = read('bot', 'ui', 'app.js');
   assert.match(html, /Simple/);
   assert.match(html, /Advanced/);
   assert.match(html, /max="60"/);
@@ -115,37 +120,33 @@ test('launcher menu is limited to start / live-server / setup / update; panel fe
   assert.doesNotMatch(Object.values(CHOICES).join(' '), /fight|dashboard only|opponent/i);
 });
 
-test('HTML <-> localhost:3001: only /api/ping is readable cross-origin (file:// and local pages); everything else stays same-origin', async () => {
+test('same-origin only: no route (ping included) is readable cross-origin, and cross-origin POSTs are refused', async () => {
   await withServer(async (port) => {
-    const ping = await get(port, '/api/ping', { origin: 'null' });
-    assert.strictEqual(ping.headers['access-control-allow-origin'], 'null');
-    assert.strictEqual((await get(port, '/api/ping', { origin: 'http://localhost:5500' })).headers['access-control-allow-origin'], 'http://localhost:5500');
-    assert.strictEqual((await get(port, '/api/ping', { origin: 'https://evil.example' })).headers['access-control-allow-origin'], undefined);
-    assert.strictEqual((await get(port, '/api/ping', { origin: 'null', 'access-control-request-method': 'GET' }, 'OPTIONS')).status, 204);
-    for (const p of ['/api/state', '/api/models', '/api/skills']) assert.strictEqual((await get(port, p, { origin: 'null' })).headers['access-control-allow-origin'], undefined, `${p} must not be cross-origin readable`);
+    for (const p of ['/api/ping', '/api/state', '/api/models', '/api/skills']) {
+      for (const origin of ['null', 'http://localhost:5500', 'https://evil.example']) assert.strictEqual((await get(port, p, { origin })).headers['access-control-allow-origin'], undefined, `${p} from ${origin}`);
+    }
     const post = await get(port, '/api/skills', { origin: 'http://evil.example', 'content-type': 'application/json' }, 'POST');
     assert.strictEqual(post.status, 403);
   });
 });
 
-test('dashboard has the connection badge, offline help, file:// hand-off, core skill row, save chip and styled confirm dialog', () => {
-  const html = read('viewer', 'index.html');
-  const js = read('viewer', 'app.js');
-  for (const id of ['conn', 'conn-text', 'offline', 'file-splash', 'core-skills', 'save-chip', 'confirm-dialog']) assert.match(html, new RegExp(`id="${id}"`), id);
-  assert.match(html, /location\.protocol === 'file:'/);
-  assert.match(html, /http:\/\/localhost:3001\/api\/ping/);
+test('dashboard has the connection badge, offline help, core skill row, save chip and styled confirm dialog', () => {
+  const html = PAGE;
+  const js = read('bot', 'ui', 'app.js');
+  for (const id of ['conn', 'conn-text', 'offline', 'core-skills', 'save-chip', 'confirm-dialog']) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(html, /file:|file-splash/, 'no file:// hand-off: the page only exists inside the server');
   assert.match(js, /Backend offline/);
   assert.match(js, /Connected - /);
   assert.match(js, /\/api\/ping/);
   assert.match(js, /sword_pvp.*axe_pvp.*shield_pvp/);
   assert.doesNotMatch(js, /\bconfirm\(/, 'native confirm() replaced by the styled dialog');
-  assert.match(read('viewer', 'style.css'), /tabular-nums/);
+  assert.match(STYLE, /tabular-nums/);
 });
 
 test('one clean layout: Deploy / Brains & Skills / Control Hub live in the single right-hand drawer, nothing floats over the 3D view', () => {
-  const html = read('viewer', 'index.html');
-  const css = read('viewer', 'style.css');
-  const js = read('viewer', 'app.js');
+  const html = PAGE;
+  const css = STYLE;
+  const js = read('bot', 'ui', 'app.js');
   assert.doesNotMatch(html, /class="floating"|id="deploy"/, 'no floating Deploy box');
   assert.doesNotMatch(css, /\.floating/);
   assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to Brains & Skills');
@@ -159,14 +160,13 @@ test('one clean layout: Deploy / Brains & Skills / Control Hub live in the singl
 });
 
 test('no blank frame: resize only when the size changed and redraws in the same task', () => {
-  const js = read('viewer', 'app.js');
+  const js = read('bot', 'ui', 'app.js');
   const fn = js.slice(js.indexOf('function resize()'), js.indexOf("window.addEventListener('resize'"));
   assert.match(fn, /return;/, 'unchanged size is a no-op (setSize would clear the canvas)');
   assert.match(fn, /renderer\.render\(scene, camera\)/);
 });
 
-test('opening viewer/index.html from disk hands over to http://localhost:3001 with a single launch button', () => {
-  const html = read('viewer', 'index.html');
-  assert.match(html, /location\.replace\('http:\/\/localhost:3001\/'\)/);
-  assert.match(html, /id="file-open"[^>]*href="http:\/\/localhost:3001\/"/);
+test('first paint is dark even before style.css loads', () => {
+  assert.match(PAGE, /<style>[\s\S]*background: #090d16/);
+  assert.match(PAGE, /<title>MC-RL-bot - PvP RL Dashboard<\/title>/);
 });
