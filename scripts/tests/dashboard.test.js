@@ -170,3 +170,24 @@ test('first paint is dark even before style.css loads', () => {
   assert.match(PAGE, /<style>[\s\S]*background: #090d16/);
   assert.match(PAGE, /<title>MC-RL-bot - PvP RL Dashboard<\/title>/);
 });
+
+test('Screen Control panel: keybind map endpoint, one Start button, no host / port fields, F8 start / stop wording', async () => {
+  assert.match(PAGE, /id="screen-binds"/);
+  assert.match(PAGE, /Start Screen Control/);
+  const form = PAGE.slice(PAGE.indexOf('id="screen-form"'), PAGE.indexOf('id="wizard-status"'));
+  assert.ok(!/name="server"|\b(host|port|server ip)\b/i.test(form), 'the Screen Control panel asks for no host or port');
+  assert.match(form, /F8/);
+  assert.match(form, /id="btn-screen-stop"/);
+  const { buildStartRequest } = require('../../bot/viewer');
+  assert.deepStrictEqual(buildStartRequest({ mode: 'screen' }), { type: 'mode', mode: 'screen', source: 'dashboard' });
+  assert.strictEqual(buildStartRequest({ mode: 'screen', player: 'Steve_1' }).player, 'Steve_1');
+  assert.throws(() => buildStartRequest({ mode: 'screen', player: 'a b' }), /Minecraft name/);
+  await withServer(async (port) => {
+    const r = await get(port, '/api/screen/keybinds');
+    assert.strictEqual(r.status, 200);
+    const b = JSON.parse(r.body);
+    assert.ok(Array.isArray(b.keys) && b.keys.length === 18, 'forward, back, left, right, jump, sprint, sneak, attack, use + hotbar 1-9');
+    assert.ok(b.keys.some((k) => k.action === 'forward' && k.display), 'every action shows its bound key');
+    assert.strictEqual(typeof b.found, 'boolean');
+  });
+});

@@ -160,6 +160,10 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 .steps li { display: flex; gap: 10px; align-items: flex-start; }
 .steps li > b { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--cyan); color: #04111a; }
 .f8 { padding: 10px; border-radius: 8px; border: 1px solid var(--amber); color: #fde68a; background: rgba(60, 40, 0, 0.35); }
+.binds { grid-column: 1 / -1; }
+.binds table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.binds td { padding: 2px 6px; }
+.binds kbd { font: 700 12px var(--mono); padding: 1px 6px; border: 1px solid var(--cyan); border-radius: 4px; }
 .f8k { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid var(--amber); border-radius: 4px; }
 #wizard-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }

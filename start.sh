@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux / macOS counterpart of START.bat: the interactive launcher (Start Training, Live Server / Screen Control,
+# Linux / macOS counterpart of START.bat: the interactive launcher (Start Training, Screen Control Mode,
 # Setup / Repair, Update Repository). The launcher checks Java 21+, Python 3.10+ and Node.js 18+ first and guides
 # through setup on a first run.
 set -euo pipefail

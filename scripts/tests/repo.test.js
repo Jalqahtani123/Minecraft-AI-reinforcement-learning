@@ -6,7 +6,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, mergeRewards } = require('../../bot/rewards');
 const { javaMajor, pythonVersion, report, MESSAGES } = require('../setup');
-const { buildPlan, parseServer, parseArenas, parseArgs } = require('../launcher');
+const { buildPlan, parseArenas, parseArgs, CHOICES } = require('../launcher');
 const { validateCount } = require('../../bot/counts');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -22,7 +22,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 });
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
-  const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.bat', 'update-repository.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
+  const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
   const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
@@ -72,17 +72,20 @@ test('Java / Python version parsing and the combined missing-requirements messag
   assert.deepStrictEqual(report({ java: { ok: true }, python: { ok: true }, node: { ok: true } }).missing, []);
 });
 
-test('launcher plans: training with up to 60 arenas, join a server, screen control with the F8 safety stop', () => {
+test('launcher plans: training with up to 60 arenas, Screen Control with zero host / port input and the F8 start / stop', () => {
   const settings = { server: { port: 25565 }, parallel_arenas: 20 };
   assert.deepStrictEqual(buildPlan(1, { arenas: '60' }, settings).request, { mode: 'train', arenas: 60 });
   assert.throws(() => buildPlan(1, { arenas: '61' }, settings), /1 to 60/);
   assert.throws(() => validateCount(61), /1 to 60/);
-  assert.deepStrictEqual(buildPlan(2, { server: 'play.example.net' }, settings).request, { mode: 'play', bots: 1, kit: 'sword', host: 'play.example.net', port: 25565 });
-  const screen = buildPlan(2, { server: '127.0.0.1:25566', screen: true, player: 'Steve_1' }, settings);
-  assert.strictEqual(screen.request.mode, 'screen');
+  assert.strictEqual(CHOICES[2], 'Screen Control Mode (control your live Minecraft window)');
+  const screen = buildPlan(2, {}, settings);
+  assert.deepStrictEqual(screen.request, { mode: 'screen', standby: true });
+  assert.ok(!('host' in screen.request) && !('port' in screen.request), 'Screen Control has no host / port');
   assert.match(screen.text, /F8/);
-  assert.throws(() => buildPlan(2, { server: 'x:1', screen: true, player: 'a' }, settings), /player name/);
-  assert.throws(() => parseServer('bad host!'), /not a server address/);
+  assert.match(screen.text, /options\.txt/);
+  assert.deepStrictEqual(buildPlan(2, { player: 'Steve_1' }, settings).request, { mode: 'screen', standby: true, player: 'Steve_1' });
+  assert.throws(() => buildPlan(2, { player: 'a' }, settings), /Minecraft name/);
+  for (const gone of ['--server', '--microsoft', '--screen']) assert.throws(() => parseArgs([gone, 'x']), /unknown flag/, `${gone} is gone: servers live in the dashboard's Deploy tab`);
   assert.strictEqual(parseArenas(undefined), undefined);
   assert.throws(() => parseArgs(['--nope']), /unknown flag/);
 });
@@ -107,7 +110,12 @@ test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, un
   assert.match(train.stdout, /"arenas":60/);
   assert.match(train.stdout, /Ctrl\+C \(the active brain is saved first\)/);
   assert.notStrictEqual(run('--choice', '1', '--arenas', '61').status, 0);
-  assert.match(run('--choice', '2', '--server', 'play.example.net:25565').stdout, /"mode":"play"/);
+  const screen = run('--choice', '2');
+  assert.strictEqual(screen.status, 0, screen.stderr);
+  assert.match(screen.stdout, /"mode":"screen","standby":true/);
+  assert.ok(!/"host"|"port"/.test(screen.stdout.split('\n').find((l) => l.includes('rl.hub'))), 'no host / port in the Screen Control command');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'update-repository.bat')), 'START.bat option 4 is the only updater entry point on Windows');
+  assert.match(fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8'), /launcher\.js/);
   assert.match(run('--choice', '99').stdout, /Dashboard only/);
 });
 

@@ -1,10 +1,11 @@
-"""Control My Screen: turn PvpBot's actions into real keyboard / mouse input for YOUR Minecraft window.
+"""Screen Control: turn PvpBot's actions into real keyboard / mouse input for YOUR Minecraft window.
 
 Safety first:
-  * F8 is the emergency stop: every key and mouse button is released at once and control ends.
+  * F8 starts control (once the Minecraft window is focused) and stops it again: every key and mouse button
+    is released at once and manual control is yours. Stop in the dashboard does the same.
   * Input is only sent while the focused window's title contains "Minecraft"; alt-tab away and all
     keys are released until you click back in.
-  * A countdown (5 s) gives you time to click into the game before anything is pressed.
+  * Your own bindings are read from Minecraft's options.txt (rl/keybinds.py); clean defaults otherwise.
   * Only movement, jump, sprint, attack, the shield (right mouse) and the sword / axe hotbar keys are
     used - no utility items, no chat, no menus.
 
@@ -20,9 +21,8 @@ import time
 # Index of fields in the observation vector (bot/obs.js OBS_FIELDS; checked by tests/test_screen.py).
 OBS_INDEX = {"cooldown": 12, "busy": 38}
 
-# Scan codes (set 1) for the default Minecraft key bindings. Hardware scan codes work with GLFW.
-SCAN = {"forward": 0x11, "left": 0x1E, "back": 0x1F, "right": 0x20, "jump": 0x39, "sprint": 0x1D,
-        "slot1": 0x02, "slot2": 0x03}
+from rl.keybinds import EXT, build_keymap, load_keybinds
+
 VK_F8 = 0x77
 CLICK_GAP_S = 0.1  # never click faster than 10 CPS
 HOLD_KEYS = ("forward", "back", "left", "right", "jump", "sprint")
@@ -41,18 +41,22 @@ def counts_per_degree(sensitivity: float) -> float:
 class ScreenController:
     """Policy action -> key / mouse transitions on a backend. Pure logic, no OS calls of its own."""
 
-    def __init__(self, settings: dict, backend, clock=time.monotonic, countdown_s: float | None = None):
+    def __init__(self, settings: dict, backend, clock=time.monotonic, countdown_s: float | None = None,
+                 keymap: dict | None = None, active: bool = True):
         env, sc, aim = settings["env"], settings.get("screen", {}), settings.get("aim", {})
         self.backend = backend
         self.clock = clock
         self.yaw_bins = env["yaw_bins_deg"]
         self.pitch_bins = env["pitch_bins_deg"]
-        self.cpd = counts_per_degree(float(sc.get("mc_sensitivity", aim.get("sensitivity", 0.5))))
+        self.keymap = keymap or build_keymap()
+        self.binds = {a: v["input"] for a, v in self.keymap["actions"].items()}
+        auto = sc.get("use_options_txt", True) and self.keymap.get("found")
+        self.cpd = counts_per_degree(self.keymap["sensitivity"] if auto else float(sc.get("mc_sensitivity", aim.get("sensitivity", 0.5))))
         self.accel = float(aim.get("acceleration", 0.55))
         self.max_yaw = float(aim.get("max_yaw_snap_deg", 35))
         self.max_pitch = float(aim.get("max_pitch_snap_deg", 25))
         self.window_word = str(sc.get("window_title", "Minecraft")).lower()
-        self.countdown_s = float(sc.get("countdown_s", 5) if countdown_s is None else countdown_s)
+        self.countdown_s = float(sc.get("countdown_s", 0) if countdown_s is None else countdown_s)
         self.cooldown_s = settings["combat"]["sword_cooldown_ticks"] * 0.05
         self.armed_at = self.clock() + self.countdown_s
         self.held: set[str] = set()
@@ -61,28 +65,50 @@ class ScreenController:
         self.rest_x = self.rest_y = 0.0
         self.last_click = -1e9
         self.focused = False
-        self.stopped = False
+        self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
 
     def arm(self) -> None:
-        """(Re)start the countdown - called once the helper bot has joined and control is about to begin."""
+        """(Re)start the countdown (0 s by default) - called once the helper bot has joined and control begins."""
         self.armed_at = self.clock() + self.countdown_s
+
+    def in_minecraft(self) -> bool:
+        return self.window_word in self.backend.foreground_title().lower()
+
+    def start(self) -> None:
+        self.active = True
+        self.arm()
+
+    def stop(self) -> None:
+        """Release every key and mouse button and hand manual control back."""
+        self.active = False
+        self.release()
 
     # ---- status -----------------------------------------------------------------------------------
     def countdown_left(self) -> float:
         return max(0.0, self.armed_at - self.clock())
 
     def status(self) -> str:
-        if self.stopped:
-            return "stopped (F8)"
+        if not self.active:
+            return "standby - press F8 in Minecraft or click Start Screen Control"
         if self.countdown_left() > 0:
             return f"starting in {self.countdown_left():.0f}s - click into Minecraft"
         return "in control" if self.focused else "paused: Minecraft window not focused"
 
-    def stop_requested(self) -> bool:
-        if self.backend.f8_pressed():
-            self.stopped = True
-            self.release()
-        return self.stopped
+    def poll_hotkey(self) -> str | None:
+        """F8 toggles control: 'started' (only while Minecraft is focused), 'stopped', or None."""
+        if not self.backend.f8_pressed():
+            return None
+        if self.active:
+            self.stop()
+            return "stopped"
+        if self.in_minecraft():
+            self.start()
+            return "started"
+        return None
+
+    def binds_info(self) -> dict:
+        from rl.keybinds import describe
+        return describe(self.keymap)
 
     def patch_obs(self, row) -> None:
         """Fill in what only this side knows: the attack cooldown since our last click."""
@@ -91,20 +117,30 @@ class ScreenController:
         row[OBS_INDEX["busy"]] = 0.0
 
     # ---- input ------------------------------------------------------------------------------------
+    def _press(self, action: str, down: bool) -> None:
+        """Send the real bound input for an action (a keyboard key or a mouse button)."""
+        bind = self.binds.get(action)
+        if bind is None:
+            return
+        if bind[0] == "key":
+            self.backend.key(bind[1], down)
+        else:
+            self.backend.button(bind[1], down)
+
     def release(self) -> None:
         for k in list(self.held):
-            self.backend.key(SCAN[k], False)
+            self._press(k, False)
         self.held.clear()
         if self.right_down:
-            self.backend.button("right", False)
+            self._press("use", False)
             self.right_down = False
         self.v_yaw = self.v_pitch = 0.0
 
     def _set_keys(self, want: set[str]) -> None:
         for k in sorted(self.held - want):
-            self.backend.key(SCAN[k], False)
+            self._press(k, False)
         for k in sorted(want - self.held):
-            self.backend.key(SCAN[k], True)
+            self._press(k, True)
         self.held = set(want)
 
     def keys(self) -> dict:
@@ -116,9 +152,9 @@ class ScreenController:
 
     def apply(self, action) -> None:
         """One policy action (MultiDiscrete list) -> input. None (no target / paused) releases everything."""
-        if self.stopped or self.countdown_left() > 0:
+        if not self.active or self.countdown_left() > 0:
             return
-        self.focused = self.window_word in self.backend.foreground_title().lower()
+        self.focused = self.in_minecraft()
         if action is None or not self.focused:
             self.release()
             return
@@ -153,16 +189,16 @@ class ScreenController:
 
         if a[8] in (1, 2):
             slot = "slot1" if a[8] == 1 else "slot2"  # kit layout: sword in slot 1, axe in slot 2
-            self.backend.key(SCAN[slot], True)
-            self.backend.key(SCAN[slot], False)
+            self._press(slot, True)
+            self._press(slot, False)
         block = a[7] == 1 and a[4] != 1
         if block != self.right_down:
-            self.backend.button("right", block)
+            self._press("use", block)
             self.right_down = block
         now = self.clock()
         if a[4] == 1 and now - self.last_click >= CLICK_GAP_S:
-            self.backend.button("left", True)
-            self.backend.button("left", False)
+            self._press("attack", True)
+            self._press("attack", False)
             self.last_click = now
 
 
@@ -208,14 +244,17 @@ class WindowsInput:
 
     def key(self, scan: int, down: bool) -> None:
         flags = 0x0008 | (0 if down else 0x0002)  # KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
-        self._send(self.INPUT(type=1, ki=self.KEYBDINPUT(0, scan, flags, 0, 0)))
+        if scan & EXT:
+            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY (arrows, right ctrl / alt, ...)
+        self._send(self.INPUT(type=1, ki=self.KEYBDINPUT(0, scan & 0xFF, flags, 0, 0)))
 
     def move(self, dx: int, dy: int) -> None:
         self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(dx, dy, 0, 0x0001, 0, 0)))  # MOUSEEVENTF_MOVE (relative)
 
     def button(self, which: str, down: bool) -> None:
-        flags = {("left", True): 0x0002, ("left", False): 0x0004, ("right", True): 0x0008, ("right", False): 0x0010}
-        self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(0, 0, 0, flags[(which, down)], 0, 0)))
+        flags = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040), "x1": (0x0080, 0x0100), "x2": (0x0080, 0x0100)}
+        data = {"x1": 1, "x2": 2}.get(which, 0)  # XBUTTON1 / XBUTTON2
+        self._send(self.INPUT(type=0, mi=self.MOUSEINPUT(0, 0, data, flags[which][0 if down else 1], 0, 0)))
 
     def f8_pressed(self) -> bool:
         return bool(self.user32.GetAsyncKeyState(VK_F8) & 0x8001)
@@ -229,7 +268,7 @@ class WindowsInput:
         return buf.value
 
 
-def make_screen_controller(settings: dict) -> ScreenController:
+def make_screen_controller(settings: dict, active: bool = True) -> ScreenController:
     if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
         raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). "
                           "Use Fight Bot instead.")
@@ -237,7 +276,7 @@ def make_screen_controller(settings: dict) -> ScreenController:
         backend = _NullInput()  # MCPVP_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:
         backend = WindowsInput()
-    return ScreenController(settings, backend)
+    return ScreenController(settings, backend, keymap=load_keybinds(settings), active=active)
 
 
 class _NullInput:

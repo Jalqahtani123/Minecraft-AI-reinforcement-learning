@@ -2,7 +2,7 @@
 
     1. Start Learning Cycle  -> the 6-stage curriculum, resumed where it left off (rl.train.run_training)
     2. Fight Bot             -> 1-10 PvpBot bots join the chosen server (rl.play.run_inference)
-    3. Control My Screen     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
+    3. Screen Control     -> the policy drives your Minecraft window (rl.play.run_inference + rl.screen_control)
 
 Starts idle: open http://localhost:3001 and click a card. Terminal commands (save, pause, duel, ...)
 work as in the terminal; Ctrl+C saves the active models/<brain>/ folder if training and exits cleanly.
@@ -37,7 +37,7 @@ def main(argv=None) -> None:
     device = get_device(settings)  # config compute_device (auto / cpu / xpu / cuda / other), safe CPU fallback
     torch.set_default_dtype(torch.float32)
     print(dashboard_banner(settings))
-    print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Control My Screen in the browser. Ctrl+C here stops everything.")
+    print("Pick 1. Start Learning Cycle, 2. Fight Bot or 3. Screen Control in the browser. Ctrl+C here stops everything.")
     terminal = Terminal().start()
     run(initial, settings, device, train_fn=run_training, play_fn=run_inference, terminal=terminal)
 

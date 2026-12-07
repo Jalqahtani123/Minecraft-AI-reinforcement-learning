@@ -136,7 +136,9 @@
   "screen": {
     "observer_name": "PvpEyes",
     "mc_sensitivity": 0.5,
-    "countdown_s": 5,
+    "use_options_txt": true,
+    "options_path": "",
+    "countdown_s": 0,
     "window_title": "Minecraft"
   },
   "curriculum": {

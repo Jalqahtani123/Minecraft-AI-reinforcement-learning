@@ -1,7 +1,7 @@
 """Mode C: pure real-match play. STRICT INFERENCE ONLY.
 
 1-10 PvpBot bots (1v1 / 2v2 / 3v3 / NvN) fight on a LAN world or a server, alongside or against
-humans. The same loop also runs Control My Screen (mode "screen"): the policy's actions go to the
+humans. The same loop also runs Screen Control (mode "screen"): the policy's actions go to the
 real keyboard / mouse of the focused Minecraft window instead of a bot (see rl/screen_control.py; F8 stops). The trained policy picks actions for all of them in one batched call per tick
 (deterministic by default; `train` in the terminal switches to stochastic sampling, `duel` back). Nothing here trains, fills a
 rollout buffer, keeps experience, or writes to disk (bytecode writing is disabled too).
@@ -65,11 +65,24 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
         return {"mode": "idle"}
     screen = None
     if mode == "screen":
+        standby = bool(request.get("standby"))  # launcher option 2: wait for F8 / the dashboard button
         try:
-            screen = (controller_factory or make_screen_controller)(settings)
+            screen = (controller_factory or make_screen_controller)(settings, active=not standby)
         except ScreenError as exc:
             print(f"\n{exc}")
             _notice(bridge, str(exc))
+            return {"mode": "idle"}
+        sc = settings.get("screen", {})
+        request = dict(request)
+        # No host / port prompts: the helper joins the local server unless screen.host / screen.port say otherwise.
+        if not request.get("host") and sc.get("host"):
+            request.update(host=sc["host"], port=sc.get("port") or 25565)
+        if not request.get("player"):
+            request["player"] = sc.get("player") or screen.keymap.get("player")
+        if not request.get("player"):
+            msg = "Screen Control could not find your Minecraft name. Type it once in the Screen Control panel (or set screen.player in config/settings.json)."
+            print(f"\n{msg}")
+            _notice(bridge, msg)
             return {"mode": "idle"}
     hello = {"type": "hello", "mode": mode}
     if request.get("bots") and mode == "play":
@@ -82,7 +95,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
             raise
         print(f"\nCould not start {mode}: {exc}. Back to the menu.")
         return {"mode": "idle"}
-    if screen is not None:
+    if screen is not None and screen.active:
         screen.arm()
     try:
         return _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen)
@@ -128,8 +141,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     print(f"Loaded brain {ckpt} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
           f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
     if screen is not None:
-        print(f"SCREEN CONTROL for {request.get('player')}: click into your Minecraft window within "
-              f"{screen.countdown_left():.0f}s. Press F8 at any time to stop instantly.")
+        km = screen.keymap
+        print(f"SCREEN CONTROL for {request.get('player')}: keybinds from {km['path'] or 'defaults (options.txt not found)'}. "
+              f"{'Press F8 in Minecraft to start' if not screen.active else 'Running'}; press F8 again to stop and take over.")
     print(dashboard_banner(settings))
     print(HELP)
     last_print = last_hud = 0.0
@@ -138,13 +152,19 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     def hud():
         bridge.notify({"type": "hud", "elo": meta.get("elo"), "stage": mode, "skill": skills[0].skill,
                        "deterministic": deterministic, "paused": paused,
-                       "screen": screen.status() if screen is not None else None, **hud_info(device)})
+                       "screen": screen.status() if screen is not None else None,
+                       "screen_active": screen.active if screen is not None else None,
+                       "screen_binds": screen.binds_info() if screen is not None else None, **hud_info(device)})
 
     while True:
-        if screen is not None and screen.stop_requested():
-            print("\nF8 pressed: every key and mouse button released. Screen control stopped.")
-            _notice(bridge, "Screen control stopped with F8 - all keys and mouse buttons were released.", "info")
-            return {"mode": "idle"}
+        hot = screen.poll_hotkey() if screen is not None else None
+        if hot == "stopped":
+            print("\nF8 pressed: every key and mouse button released - you have manual control. Press F8 to start again.")
+            _notice(bridge, "Screen Control stopped with F8 - all keys and mouse buttons were released. Press F8 in Minecraft to start again.", "info")
+            hud()
+        elif hot == "started":
+            print("\nF8 pressed: Screen Control started.")
+            hud()
         cmds, events = terminal.poll(bridge)
         for ev in events:
             if ev.get("type") == "mode":

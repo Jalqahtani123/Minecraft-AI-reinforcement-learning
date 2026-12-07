@@ -21,7 +21,7 @@ PLAY_MODES = ("play", "screen")
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
     """Block until a mode request. Compute Hardware changes made while idle are applied right away."""
-    print("Idle. Pick 1. Start Learning Cycle / 2. Fight Bot / 3. Control My Screen on the dashboard "
+    print("Idle. Pick 1. Start Learning Cycle / 2. Fight Bot / 3. Screen Control on the dashboard "
           "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
         cmds, events = terminal.poll(bridge)

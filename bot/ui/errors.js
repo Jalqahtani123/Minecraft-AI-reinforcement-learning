@@ -75,12 +75,12 @@ const RULES = [
   {
     test: /windows only/i,
     title: 'Screen control needs Windows',
-    help: 'Control My Screen sends real keyboard and mouse input and only works on a Windows PC. Use Fight Bot instead.',
+    help: 'Screen Control sends real keyboard and mouse input and only works on a Windows PC. Use Fight Bot instead.',
   },
   {
     test: /only be started from this pc|moves the mouse and keyboard/i,
     title: 'Start screen control on the PC itself',
-    help: 'Open http://localhost:3001 on the PC that runs Minecraft and click START SCREEN CONTROL there.',
+    help: 'Open http://localhost:3001 on the PC that runs Minecraft and click Start Screen Control there.',
   },
   {
     test: /cloudflared/i,
@@ -110,7 +110,7 @@ const RULES = [
   {
     test: /stopped with f8/i,
     title: 'Screen control stopped',
-    help: 'F8 released every key and mouse button. Click START SCREEN CONTROL to hand over control again.',
+    help: 'F8 released every key and mouse button, so you have manual control. Press F8 in Minecraft or click Start Screen Control to hand over control again.',
   },
 ];
 

@@ -27,6 +27,7 @@ const { Access } = require('./access');
 const { ROOT } = require('./config');
 const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
+const { runPython } = require('./python');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
@@ -121,10 +122,11 @@ function buildStartRequest(body = {}) {
     return req;
   }
   if (mode === 'screen') {
+    // No host / port: the helper joins the local server (or screen.host / screen.port). The player name is optional here:
+    // Python detects it from the launcher's account files when it is left out.
     const player = String(body.player || '').trim();
-    if (!/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('enter your Minecraft player name (3-16 letters, digits or _)');
-    const { host, port } = parseServer(body.server);
-    return { type: 'mode', mode: 'screen', player, host, port, source: 'dashboard' };
+    if (player && !/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('your Minecraft name is 3-16 letters, digits or _');
+    return { type: 'mode', mode: 'screen', ...(player ? { player } : {}), source: 'dashboard' };
   }
   throw new Error('mode must be train, fight or screen');
 }
@@ -369,6 +371,21 @@ class Viewer {
     return out;
   }
 
+  /** Detected Minecraft keybinds (python -m rl.keybinds reads options.txt); cached for a few seconds. */
+  async screenKeybinds() {
+    const now = Date.now();
+    if (this._binds && now - this._binds.at < 5000) return this._binds.value;
+    const r = await runPython(['-m', 'rl.keybinds'], { timeoutMs: 15000 });
+    let value;
+    try {
+      value = JSON.parse(r.stdout.trim().split('\n').pop());
+    } catch (_) {
+      value = { found: false, path: null, sensitivity: 0.5, player: null, keys: [], error: 'could not read the Minecraft keybinds' };
+    }
+    this._binds = { at: now, value };
+    return value;
+  }
+
   _isThisPc(req) {
     const ip = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
     return (ip === '127.0.0.1' || ip === '::1') && !this.access.isRemote(req);
@@ -434,6 +451,7 @@ class Viewer {
       if (p === '/api/combat') return send(res, 200, this.combatState());
       if (p === '/api/skills') return send(res, 200, this.skills.list());
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
+      if (p === '/api/screen/keybinds') return send(res, 200, await this.screenKeybinds());
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         return send(res, 200, this.models.list());
@@ -573,7 +591,7 @@ class Viewer {
         }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
-        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: `Screen control for ${msg.player}` }[msg.mode];
+        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
         return { message: `${label}...` };
       }
       case '/api/stop':

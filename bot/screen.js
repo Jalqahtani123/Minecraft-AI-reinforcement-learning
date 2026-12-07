@@ -1,6 +1,6 @@
 'use strict';
 
-// Control My Screen: the trained policy plays through YOUR Minecraft window.
+// Screen Control: the trained policy plays through YOUR Minecraft window.
 // Node cannot see your screen, so an invisible helper bot ("PvpEyes", spectator mode on the local
 // server) joins the same world, follows your player and reports what PvpBot needs: your position,
 // look direction, health, the nearest opponent and its movement. Python turns the policy's

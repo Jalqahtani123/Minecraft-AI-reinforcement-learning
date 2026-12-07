@@ -593,6 +593,10 @@ function updateKeys(fr) {
 }
 function updateHud(fr) {
   const i = fr.info || {};
+  if (fr.mode === 'screen') {
+    if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}`;
+    if (i.screen_binds) showScreenBinds(i.screen_binds);
+  }
   const badge = gpuText(i);
   $('gpu').textContent = badge;
   $('pill-hw').classList.toggle('cpu', badge.startsWith('CPU'));
@@ -847,6 +851,34 @@ function openCard(name) {
   document.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', c.dataset.card === wizardCard));
   $('fight-form').hidden = wizardCard !== 'fight';
   $('screen-form').hidden = wizardCard !== 'screen';
+  if (wizardCard === 'screen') loadScreenBinds();
+}
+let bindsLoaded = 0;
+/** Detected Minecraft keybinds (from options.txt, or clean defaults) in the Screen Control panel. */
+async function loadScreenBinds() {
+  if (Date.now() - bindsLoaded < 4000) return;
+  bindsLoaded = Date.now();
+  try {
+    const r = await fetch('/api/screen/keybinds');
+    showScreenBinds(await r.json());
+  } catch (_) {
+    $('screen-binds-src').textContent = 'Could not read the Minecraft keybinds (defaults W A S D, Space, Ctrl, Shift, mouse buttons are used).';
+  }
+}
+function showScreenBinds(b) {
+  $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
+  const table = $('screen-binds');
+  table.textContent = '';
+  for (const k of b.keys || []) {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = k.label;
+    const td = tr.insertCell();
+    const kbd = document.createElement('kbd');
+    kbd.textContent = k.display;
+    td.appendChild(kbd);
+    if (!k.supported) td.appendChild(document.createTextNode(' (cannot be sent)'));
+  }
+  if (b.player && !$('screen-player').value) $('screen-player').placeholder = `detected: ${b.player}`;
 }
 function showChooser(card = null) {
   chooserDismissed = false;
@@ -928,8 +960,19 @@ $('fight-form').addEventListener('submit', (e) => {
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  startMode({ mode: 'screen', player: String(f.get('player')).trim(), server: f.get('server') }, 'Starting screen control - click into Minecraft, F8 stops');
+  const player = String(f.get('player') || '').trim();
+  if (player) localStorage.setItem('mcrl-player', player);
+  startMode({ mode: 'screen', player }, 'Starting Screen Control - focus Minecraft (F8 stops)');
 });
+$('btn-screen-stop').addEventListener('click', async () => {
+  try {
+    await post('/api/stop', {});
+    status('wizard-status', 'Screen Control stopped - every key released, manual control is yours', 'ok');
+  } catch (e) {
+    showError(e.message);
+  }
+});
+$('screen-player').value = localStorage.getItem('mcrl-player') || '';
 $('btn-stop').addEventListener('click', async () => {
   try {
     await post('/api/stop', {});

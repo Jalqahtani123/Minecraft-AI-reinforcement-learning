@@ -4,12 +4,11 @@
 //
 //   node scripts/launcher.js                                   shows the menu
 //   node scripts/launcher.js --choice 1 --brain my_bot [--new-brain name] [--opponent other] [--arenas 20]
-//   node scripts/launcher.js --choice 2 --brain my_bot --server play.example.net:25565 [--microsoft]
-//   node scripts/launcher.js --choice 2 --brain my_bot --screen --player MyName --server 127.0.0.1:25565
+//   node scripts/launcher.js --choice 2 --brain my_bot [--player MyName]   Screen Control (no host / port prompts)
 //   node scripts/launcher.js --choice 3 | --choice 4           setup / repair, update repository
 //   add --dry-run to print the command instead of running it
 //
-//   1 Start Training   2 Live Server / Screen Control   3 Setup / Repair Environment   4 Update Repository
+//   1 Start Training   2 Screen Control Mode   3 Setup / Repair Environment   4 Update Repository
 //   Brains, sparring opponents, arena count, skills, duels and rewards are all managed live on the dashboard
 //   (http://localhost:3001), so the menu stays at these four. Hidden aliases for scripts: --choice 5 (duel), 6 (dashboard only).
 //
@@ -31,7 +30,7 @@ const { checkAll, report } = require('./setup');
 const isWin = process.platform === 'win32';
 const CHOICES = {
   1: 'Start Training (backend + arenas + dashboard)',
-  2: 'Live Server / Screen Control Mode',
+  2: 'Screen Control Mode (control your live Minecraft window)',
   3: 'Setup / Repair Environment',
   4: 'Update Repository (keeps your brains, config and custom skills)',
 };
@@ -40,13 +39,11 @@ const LABEL = { ...CHOICES, ...HIDDEN };
 const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
 
 function parseArgs(argv) {
-  const out = { dryRun: false, microsoft: false, screen: false, skipCheck: false };
-  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--server': 'server', '--player': 'player', '--arenas': 'arenas' };
+  const out = { dryRun: false, skipCheck: false };
+  const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--player': 'player', '--arenas': 'arenas' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
-    else if (a === '--microsoft') out.microsoft = true;
-    else if (a === '--screen') out.screen = true;
     else if (a === '--skip-check') out.skipCheck = true;
     else if (valued[a]) {
       if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`);
@@ -147,14 +144,6 @@ async function newName(models, ask) {
   }
 }
 
-function parseServer(text) {
-  const raw = String(text || '').trim();
-  const m = /^([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?$/.exec(raw);
-  const port = m && m[2] ? Number(m[2]) : 25565;
-  if (!m || port < 1 || port > 65535) throw new Error(`"${raw}" is not a server address (example: play.example.net:25565)`);
-  return { host: m[1], port };
-}
-
 function parseArenas(value) {
   if (value === undefined || value === '') return undefined;
   const n = Number(value);
@@ -182,17 +171,14 @@ function buildPlan(choice, opts, settings) {
   }
   if (choice === 5) return { request: { mode: 'play', bots: 1, kit: 'sword', host: '127.0.0.1', port }, text: `Join 127.0.0.1:${port} in Minecraft 1.21.11 (Multiplayer > Direct Connection) to duel the bot.` };
   if (choice === 2) {
-    const { host, port: p } = parseServer(opts.server);
-    if (opts.screen) {
-      const player = String(opts.player || '').trim();
-      if (!/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('screen control needs your Minecraft player name (3-16 letters, digits or _), e.g. --player MyName');
-      return {
-        request: { mode: 'screen', player, host, port: p },
-        text: `Screen control: the brain plays in YOUR Minecraft window on ${host}:${p} as ${player}.\nSAFETY: a 5 second countdown runs first. Press F8 at any time to release every key and stop, Ctrl+C here also stops it.\nUse it only on your own / authorized servers.`,
-      };
-    }
-    const request = { mode: 'play', bots: 1, kit: 'sword', host, port: p, ...(opts.microsoft ? { microsoft: true } : {}) };
-    return { request, text: `The bot joins ${host}:${p}${opts.microsoft ? ' with your Microsoft login (a sign-in code is shown here)' : ' in offline mode'}.\nStop it any time with Ctrl+C here or the Stop button in the dashboard. Use it only on servers whose rules allow bots.` };
+    // Screen Control: no host / port here (the dashboard's Deploy tab owns server addresses). The helper joins the local
+    // server; F8 in the Minecraft window or the dashboard's Start Screen Control button starts it, F8 / Stop hands control back.
+    const player = String(opts.player || '').trim();
+    if (player && !/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('--player must be your Minecraft name (3-16 letters, digits or _)');
+    return {
+      request: { mode: 'screen', standby: true, ...(player ? { player } : {}) },
+      text: 'Screen Control: your keybinds are read from Minecraft\'s options.txt automatically.\nFocus your Minecraft window and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nUse it only on your own / authorized servers.',
+    };
   }
   return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };
 }
@@ -232,14 +218,16 @@ async function chooseBrain(choice, opts, models, ask, interactive) {
   else if (!opts.brain && !models.names().length && !interactive) pick = { create: pick.name || 'default_brain' }; // fresh install: start a new brain
   else if (interactive) {
     // Brains are created / renamed / switched on the dashboard; here only the remembered one is offered (Enter = keep it).
-    pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain to play' : 'Brain to fight', { allowNew: choice === 1 });
+    pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain for Screen Control' : 'Brain to fight', { allowNew: choice === 1 });
   }
   if (pick.create) {
     if (!NAME_RE.test(pick.create)) throw new Error(`"${pick.create}" is not a valid brain name (letters, digits, _ - .)`);
     if (models.has(pick.create)) throw new Error(`brain "${pick.create}" already exists - pick it instead of creating it`);
+    if (opts.dryRun) return; // a dry run never touches models/
     // Pending brain: the trainer starts it from scratch (random weights) and saves models/<name>/ on the first checkpoint.
     fs.writeFileSync(path.join(models.dir, '.active.json'), `${JSON.stringify({ active: pick.create, opponent: null, new: true }, null, 2)}\n`);
   } else {
+    if (opts.dryRun) return;
     if (!models.has(pick.name)) throw new Error(`brain "${pick.name}" not found in models/ (create it with --new-brain, or train once first)`);
     models.select({ active: pick.name });
     new SkillStore({ models }).syncFromBrain(pick.name); // the brain's own skill set becomes the session's
@@ -298,13 +286,6 @@ async function main() {
   fs.mkdirSync(models.dir, { recursive: true });
   if (!opts.dryRun) migrateLegacy(models);
 
-  if (choice === 2 && interactive) {
-    const mode = await ask('  a) Join a Minecraft server with the bot   b) Screen control (the brain plays in your own Minecraft window)\nWhich? (a/b): ', 'a');
-    opts.screen = /^b/i.test(mode);
-    opts.server = await ask('Server address (host or host:port): ', '');
-    if (opts.screen) opts.player = await ask('Your Minecraft player name: ', '');
-    else opts.microsoft = /^y/i.test(await ask('Sign in with a Microsoft account? (y/N): ', 'n'));
-  }
   if (choice === 1 || choice === 2 || choice === 5) await chooseBrain(choice, opts, models, ask, interactive);
   if (choice === 1) {
     // --arenas wins; otherwise ask (Enter = 20). The choice is saved to config/settings.json so nobody edits it by hand.
@@ -317,8 +298,8 @@ async function main() {
   if (choice === 1) {
     const opp = { name: opts.opponent || null };
     if (opp.name && !models.has(opp.name)) throw new Error(`opponent brain "${opp.name}" not found in models/`);
-    models.select({ opponent: opp.name || null });
-  } else if (choice !== 6) models.select({ opponent: null });
+    if (!opts.dryRun) models.select({ opponent: opp.name || null });
+  } else if (choice !== 6 && !opts.dryRun) models.select({ opponent: null });
   close();
 
   const plan = buildPlan(choice, opts, settings);
@@ -350,4 +331,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { openWhenReady, parseArgs, buildPlan, parseServer, parseArenas, promptArenas, supervisorCommand, CHOICES };
+module.exports = { openWhenReady, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };
