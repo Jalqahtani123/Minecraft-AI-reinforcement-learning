@@ -1,7 +1,7 @@
 'use strict';
 
 // The ONE place that knows the shipped defaults in code. config/settings.default.json and config/rewards.default.json
-// are tracked files, but they can be deleted (OneDrive sync, a bad update, a tidy-up): every entry point (launcher options 1-4,
+// are tracked files, but they can be deleted (OneDrive sync, a bad update, a tidy-up): every entry point (launcher options 1-3,
 // the bot server, setup_local_server.js, the updater, Python through `node bot/defaults.js`) calls ensureConfig() first, which
 //   - recreates a missing / corrupted *.default.json from the objects below (a corrupted one is kept as <file>.broken),
 //   - creates config/settings.json / rewards.json from the defaults when missing (a corrupted one is kept as <file>.broken),

@@ -1,7 +1,11 @@
 'use strict';
 
-// One-click repository updater (launcher option 4: START.bat / start.sh).
+// Repository updater: the update half of launcher option 3 (Update & Repair Repository: START.bat / start.sh, `--choice 3`;
+// `--choice 4` is an alias). The launcher has already copied models/, custom skills/ and config/settings.json into the
+// external backup vault (~/.mc-rl-bot-backups/, bot/vault.js) before this runs; run on its own it refreshes the vault first.
 //   node scripts/updater.js [--dry-run] [--no-pull] [--force]
+// Never runs `git clean`, `git reset` or `git checkout .`: untracked / git-ignored models/, skills/, config/settings.json,
+// config/rewards.json and local_server/ are never deleted or overwritten. Exit codes: 0 ok, 1 failed, 3 = the bot is running.
 // 0. refuses to run while the bot server / trainer is running (it autosaves brains and would race the file checks); --force skips that check
 // 0b. puts brain folders that an older updater left inside models/trash_backups/update_backups/ back into models/
 // 1. fingerprints and backs up models/<brain>/ folders (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/),
@@ -23,6 +27,7 @@ const path = require('path');
 const { ROOT, CONFIG_DIR } = require('../bot/config');
 const { ensureConfig, describe } = require('../bot/defaults');
 const { findPython, venvPython, npmCommand } = require('../bot/python');
+const vault = require('../bot/vault');
 
 const opts = { dryRun: process.argv.includes('--dry-run'), noPull: process.argv.includes('--no-pull'), force: process.argv.includes('--force') };
 const say = (m) => console.log(`[update] ${m}`);
@@ -232,11 +237,14 @@ function recoverStrandedBrains() {
   return recovered;
 }
 
+const RUNNING = 3;
+
 function main() {
   for (const r of recoverStrandedBrains()) say(`recovered brain ${r}: moved back into models/`);
   if (!opts.dryRun && !opts.force && botRunning()) {
-    throw new Error('the bot server / trainer is running (it autosaves your brains while the update copies and checks them). Stop it first (Ctrl+C in its window), then update again. Nothing was changed. (--force skips this check.)');
+    throw Object.assign(new Error('the bot server / trainer is running (it autosaves your brains while the update copies and checks them). Stop it first (Ctrl+C in its window), then update again. Nothing was changed. (--force skips this check.)'), { code: RUNNING });
   }
+  if (!opts.dryRun) for (const l of vault.describeSync(vault.quietSync({}, say))) say(l); // cheap when the launcher just did it
   const before = {};
   for (const rel of modelItems()) fingerprint(path.join(ROOT, rel), before);
   const { dest } = backup();
@@ -277,5 +285,5 @@ try {
   main();
 } catch (err) {
   console.error(`[update] ${err.message}`);
-  process.exit(1);
+  process.exit(err.code === RUNNING ? RUNNING : 1);
 }

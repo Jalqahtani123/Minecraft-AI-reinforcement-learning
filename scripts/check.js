@@ -1,5 +1,5 @@
 'use strict';
-// `npm test`: syntax check only (node --check for every JS file, python -m py_compile for every Python file).
+// `npm test`: syntax checks (node --check for every JS file, a Python compile for every Python file, JSON manifests), then the Node and Python unit tests.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -28,8 +28,10 @@ require('../bot/defaults').ensureConfig(); // a deleted / broken default file is
 const skillManifests = fs.existsSync(path.join(ROOT, 'skills')) ? walk('skills', '.json') : [];
 for (const f of ['config/settings.default.json', 'config/rewards.default.json', 'package.json', ...skillManifests]) run(process.execPath, ['-e', `JSON.parse(require('fs').readFileSync(${JSON.stringify(f)},'utf8'))`], f);
 // Unit tests: Node (node:test) and Python (unittest; the PyTorch tests skip themselves when torch is missing).
+// The tests never write to the real external backup vault (~/.mc-rl-bot-backups/): tests of the vault name their own folder.
+const testEnv = { ...process.env, MCRL_VAULT: 'off' };
 const unit = (cmd, args, label) => {
-  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8' });
+  const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', env: testEnv });
   if (r.status !== 0) {
     failed++;
     console.error(`FAIL ${label}\n${r.stdout || ''}${r.stderr || r.error}`);

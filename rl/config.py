@@ -96,7 +96,7 @@ def load_json(name: str) -> dict:
     if data is None:
         data = _object(CONFIG_DIR / name.replace(".json", ".default.json"))
     if data is None:
-        raise RuntimeError(f"config/{name} is missing and could not be recreated (is Node.js installed? run START.bat option 3)")
+        raise RuntimeError(f"config/{name} is missing and could not be recreated (is Node.js installed? run START.bat option 3, Update & Repair)")
     return data
 
 

@@ -120,7 +120,7 @@ test('the updater refuses to run while the bot server / trainer is up (it autosa
     });
   try {
     const blocked = await run('--no-pull');
-    assert.strictEqual(blocked.code, 1, blocked.out);
+    assert.strictEqual(blocked.code, 3, blocked.out); // exit 3 = running: launcher option 3 then skips the repair step too
     assert.match(blocked.out, /trainer is running/);
     assert.ok(!fs.existsSync(path.join(dir, 'models', 'trash_backups')), 'nothing was touched');
     const forced = await run('--no-pull', '--force');

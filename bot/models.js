@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT, writeJsonAtomic, readJson } = require('./config');
 const { runPython } = require('./python');
+const vault = require('./vault');
 
 const WEIGHTS = 'weights.pt';
 const META = 'metadata.json';
@@ -126,6 +127,7 @@ class Models {
     const id = `${name}_${stamp}`;
     fs.mkdirSync(path.join(this.dir, TRASH), { recursive: true });
     fs.renameSync(src, path.join(this.dir, TRASH, id));
+    this.backup([name]); // the vault keeps its copy in its own trash/
     return id;
   }
 
@@ -138,6 +140,7 @@ class Models {
     let target = base;
     for (let n = 2; fs.existsSync(path.join(this.dir, target)); n += 1) target = `${base}-restored${n > 2 ? n : ''}`; // never overwrite
     fs.renameSync(src, path.join(this.dir, target));
+    this.backup();
     return target;
   }
 
@@ -166,6 +169,7 @@ class Models {
     const sel = readJson(path.join(this.dir, ACTIVE_FILE), {}) || {};
     for (const key of ['active', 'opponent']) if (sel[key] === oldName) sel[key] = newName;
     writeJsonAtomic(path.join(this.dir, ACTIVE_FILE), sel);
+    this.backup([oldName]);
     return newName;
   }
 
@@ -182,6 +186,7 @@ class Models {
     const meta = readJson(metaFile, {}) || {};
     Object.assign(meta, { model_name: target, display_name: target, created_at: now(), last_updated: now() });
     writeJsonAtomic(metaFile, meta);
+    this.backup();
     return target;
   }
 
@@ -191,10 +196,16 @@ class Models {
     if (fs.existsSync(folder)) throw fail(409, `a brain called "${name}" already exists`);
     const r = await run(['-m', 'rl.brains', 'create', String(name)]);
     if (r.code !== 0 || !this.has(name)) {
-      const why = (r.stderr || r.stdout || '').trim().split('\n').filter((l) => !/^Picked up|^\[brains\]/.test(l)).pop() || 'Python / PyTorch is not set up yet (run Setup / Repair Environment)';
+      const why = (r.stderr || r.stdout || '').trim().split('\n').filter((l) => !/^Picked up|^\[brains\]/.test(l)).pop() || 'Python / PyTorch is not set up yet (run START.bat option 3, Update & Repair Repository)';
       throw fail(500, `could not create the brain: ${why}`);
     }
+    this.backup(); // (Python's save already synced it; cheap when nothing changed)
     return String(name);
+  }
+
+  /** Mirrors every brain (and skills / settings) into the external backup vault (bot/vault.js); never throws. */
+  backup(forget = []) {
+    return vault.quietSync({ models: this.dir, forget });
   }
 
   list() {

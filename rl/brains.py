@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -97,6 +98,28 @@ def _require_finite(model) -> None:
     for key, tensor in model.policy.state_dict().items():
         if tensor.is_floating_point() and not bool(torch.isfinite(tensor).all()):
             raise ValueError(f"refusing to save: weights '{key}' contain NaN / inf (the previous save was kept)")
+
+
+def backup_to_vault(models_dir, forget=()) -> bool:
+    """Mirror every brain (plus custom skills and settings) into the external backup vault ~/.mc-rl-bot-backups/ via
+    `node bot/vault.js sync` (one implementation, shared with the dashboard and the launcher). Best effort: never raises,
+    never blocks a save for long. `forget`: brains deleted / renamed here (the vault moves its copy into its own trash/)."""
+    if os.environ.get("MCRL_VAULT", "").strip().lower() in ("0", "off", "false", "no"):
+        return False
+    node, script = shutil.which("node"), ROOT / "bot" / "vault.js"
+    if not node or not script.is_file():
+        return False
+    cmd = [node, str(script), "sync", "--models", str(Path(models_dir).resolve())]
+    for name in forget:
+        cmd += ["--forget", str(name)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=False, env={**os.environ, "VEXBOT_ROOT": str(ROOT)})
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[vault] backup skipped: {exc}")
+        return False
+    if r.returncode != 0:
+        print(f"[vault] backup skipped: {(r.stderr or r.stdout).strip().splitlines()[-1:] or ['unknown error']}")
+    return r.returncode == 0
 
 
 class BrainStore:
@@ -194,6 +217,7 @@ class BrainStore:
         raw = read_json(self.dir / ACTIVE_FILE, {}) or {}  # (selection() hides `new` once the folder exists, so read the file itself)
         if raw.get("new") and raw.get("active") == name:  # the pending brain now exists: drop the flag, or deleting it later would re-create it
             write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": self.selection()["opponent"]})
+        backup_to_vault(self.dir)  # every save (autosave, Stop / Ctrl+C, a new brain) also lands in ~/.mc-rl-bot-backups/
         return folder
 
     def unique_name(self, base) -> str:
@@ -269,6 +293,7 @@ class BrainStore:
         write_json_atomic(folder / SNAPSHOT_META, {
             "skill_id": skill_id, "brain": name, "format": 1, "created_at": now_iso(), "total_steps": steps,
             "heads": list(heads or []), "method": "kl_preservation", "provisional": model is None})
+        backup_to_vault(self.dir)
         return folder
 
     def read_frozen_policy(self, name, skill_id) -> dict:
@@ -351,6 +376,7 @@ class BrainStore:
             if sel.get(key) == old:
                 sel[key] = new
         write_json_atomic(self.dir / ACTIVE_FILE, sel)
+        backup_to_vault(self.dir, forget=[old])
         return new
 
     def duplicate(self, src_name, dst_name=None) -> str:
@@ -370,6 +396,7 @@ class BrainStore:
         now = now_iso()
         meta.update({"model_name": target, "display_name": target, "created_at": now, "last_updated": now})
         write_json_atomic(self.dir / target / META, meta)
+        backup_to_vault(self.dir)
         return target
 
     def _write_weights(self, model, path: Path) -> None:
@@ -443,6 +470,7 @@ class BrainStore:
         dest = self.dir / TRASH / trash_id
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dest))
+        backup_to_vault(self.dir, forget=[name])
         return trash_id
 
     def trash(self) -> list[dict]:
@@ -474,6 +502,7 @@ class BrainStore:
             n += 1
             target = f"{name}-restored{n if n > 2 else ''}"
         shutil.move(str(src), str(self.dir / target))
+        backup_to_vault(self.dir)
         return target
 
     # ---- legacy .zip migration + shipped starter ---------------------------------------------------

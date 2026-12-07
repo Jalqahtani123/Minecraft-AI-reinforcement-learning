@@ -214,6 +214,10 @@ module.exports = String.raw`<!doctype html>
     <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
     <ul id="skill-list" class="rows" hidden></ul>
     <ul id="trash-list" class="rows" hidden></ul>
+    <div id="vault-box" class="vault">
+      <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
+      <span id="vault-info" class="meta">External backup: checking...</span>
+    </div>
     <div id="brains-status" class="status"></div>
   
         </section>

@@ -14,6 +14,13 @@ __pycache__/
 # unreadable). No brain ships with the repository and no .zip is ever tracked.
 models/*
 !models/.gitkeep
+# Your own skill folders (skills/<id>/) are never tracked or overwritten by an update; only the shipped skills are tracked.
+# Brains, custom skills and settings.json are also kept outside the repository in ~/.mc-rl-bot-backups/ (bot/vault.js).
+skills/*
+!skills/sword_pvp/
+!skills/axe_pvp/
+!skills/shield_pvp/
+!skills/_template/
 config/settings.json
 config/rewards.json
 config/*.broken

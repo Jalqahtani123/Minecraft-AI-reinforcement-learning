@@ -111,7 +111,7 @@ def _cv2():
         import cv2
         return cv2
     except ImportError as exc:  # pragma: no cover - depends on the install
-        raise VisionError("Screen Control needs OpenCV: run Setup / Repair (pip install opencv-python-headless mss)") from exc
+        raise VisionError("Screen Control needs OpenCV: run START.bat option 3, Update & Repair (pip install opencv-python-headless mss)") from exc
 
 
 @dataclass
@@ -423,7 +423,7 @@ class MssCapture:
         try:
             import mss
         except ImportError:
-            self.error = "Screen Control needs mss: run Setup / Repair (pip install mss opencv-python-headless)"
+            self.error = "Screen Control needs mss: run START.bat option 3, Update & Repair (pip install mss opencv-python-headless)"
             return
         enable_dpi_awareness()
         period = 1.0 / self.fps

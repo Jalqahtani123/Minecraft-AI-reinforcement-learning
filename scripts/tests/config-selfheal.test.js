@@ -1,6 +1,6 @@
 'use strict';
 // Regression: deleting (or corrupting) config/settings.json, config/settings.default.json and config/rewards.default.json must
-// never crash an entry point with ENOENT. Every launcher option (1-4), scripts/setup_local_server.js, scripts/setup.js and the
+// never crash an entry point with ENOENT. Every launcher option (1-3, plus the --choice 4 alias), scripts/setup_local_server.js, scripts/setup.js and the
 // Python side boot in a scratch copy of the repository and recreate the files from the defaults built into bot/defaults.js.
 
 const test = require('node:test');
@@ -49,7 +49,7 @@ test('the defaults built into bot/defaults.js are exactly the tracked config/*.d
   assert.ok(Object.isFrozen(CANONICAL_SETTINGS) && Object.isFrozen(CANONICAL_SETTINGS.training), 'the built-in copy cannot be mutated');
 });
 
-test('options 1-4, setup_local_server.js, setup.js and Python boot with every config file deleted and recreate them', () => {
+test('options 1-3 (and the --choice 4 alias), setup_local_server.js, setup.js and Python boot with every config file deleted and recreate them', () => {
   const dir = sandbox();
   try {
     const node = process.execPath;
@@ -57,8 +57,8 @@ test('options 1-4, setup_local_server.js, setup.js and Python boot with every co
     const cases = [
       ['option 1 (Start Training)', node, [...launcher, '--choice', '1', '--brain', 'demo', '--arenas', '2']],
       ['option 2 (Screen Control)', node, [...launcher, '--choice', '2', '--brain', 'demo']],
-      ['option 3 (Setup / Repair)', node, [...launcher, '--choice', '3']],
-      ['option 4 (Update Repository)', node, [...launcher, '--choice', '4']],
+      ['option 3 (Update & Repair)', node, [...launcher, '--choice', '3']],
+      ['--choice 4 (alias of option 3)', node, [...launcher, '--choice', '4']],
       ['scripts/setup_local_server.js', node, ['scripts/setup_local_server.js', '--no-download']],
       ['bot/defaults.js CLI', node, ['bot/defaults.js']],
       ['rl.config.load_settings', py, ['-B', '-c', 'from rl.config import load_settings; assert load_settings()["parallel_arenas"] == 20']],

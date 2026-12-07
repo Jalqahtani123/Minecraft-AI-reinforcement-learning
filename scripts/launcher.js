@@ -6,13 +6,20 @@
 //   node scripts/launcher.js --choice 1 --brain my_bot [--new-brain name] [--opponent other] [--arenas 20]
 //   node scripts/launcher.js --choice 2 --brain my_bot   Screen Control (screen capture, no server, no PaperMC)
 //   add --no-browser (or VEXBOT_NO_BROWSER=1, or viewer.open_browser=false) to skip opening the browser
-//   node scripts/launcher.js --choice 3 | --choice 4           setup / repair, update repository
+//   node scripts/launcher.js --choice 3                        update & repair (--choice 4 is a silent alias)
 //   add --dry-run to print the command instead of running it
 //
-//   1 Start Training   2 Screen Control Mode   3 Setup / Repair Environment   4 Update Repository
+//   1 Start Training   2 Screen Control Mode   3 Update & Repair Repository
+//   Option 3, in one run: (a) copies models/, your custom skills/ and config/settings.json into the external backup vault
+//   (~/.mc-rl-bot-backups/, bot/vault.js) BEFORE any git or setup command, (b) scripts/updater.js (git pull --ff-only, never
+//   git clean: models/, skills/, config/ and local_server/ are never deleted or overwritten), (c) scripts/setup.ps1 /
+//   setup.sh (prerequisite check, .venv, PyTorch, pip + npm packages, config self-heal, scripts/setup_local_server.js).
+//   Every start first restores brains, custom skills and settings from the vault when models/ has no brain at all (the
+//   folder was moved or re-cloned), then backs up to it.
 //   Brains, sparring opponents, arena count, skills, duels and rewards are all managed live on the dashboard
-//   (http://localhost:3001), so the menu stays at these four and never asks for a brain (the saved active one is used;
-//   default_brain is started only when models/ is empty). Only option 1 asks one question: the parallel-arena count. Hidden aliases for scripts: --choice 5 (duel), 6 (dashboard only).
+//   (http://localhost:3001), so the menu stays at these three and never asks for a brain (the saved active one is used;
+//   default_brain is started only when models/ is empty). Only option 1 asks one question: the parallel-arena count.
+//   Hidden aliases for scripts: --choice 4 (= 3), 5 (duel), 6 (dashboard only).
 //
 // Runs the upfront prerequisite check (Java 21+, Python 3.10+, Node.js 18+) first, guides through setup on a first run,
 // migrates legacy .zip checkpoints into brain folders and hands over to scripts/supervisor.js (Paper server + bot server
@@ -28,14 +35,16 @@ const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts
 const { SkillStore } = require('../bot/skills');
 const { findPython, venvPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
+const vault = require('../bot/vault');
 
 const isWin = process.platform === 'win32';
 const CHOICES = {
   1: 'Start Training (backend + arenas + dashboard)',
   2: 'Screen Control Mode (control your live Minecraft window)',
-  3: 'Setup / Repair Environment',
-  4: 'Update Repository (keeps your brains, config and custom skills)',
+  3: 'Update & Repair Repository (latest code + dependencies + config — keeps brains & skills)',
 };
+const UPDATE_REPAIR = 3;
+const ALIASES = { 4: UPDATE_REPAIR }; // the old "4) Update Repository" keeps working for scripts and muscle memory
 const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', 6: 'Dashboard only (switch brains and modes live)' };
 const LABEL = { ...CHOICES, ...HIDDEN };
 const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
@@ -85,6 +94,51 @@ function runUpdater(dryRun = false) {
   const args = [path.join(ROOT, 'scripts', 'updater.js'), ...(dryRun ? ['--dry-run'] : [])]; // --dry-run really is a dry run
   const r = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
   return r.status === null ? 1 : r.status;
+}
+
+const vaultSay = (lines) => lines.forEach((l) => console.log(`[vault] ${l}`));
+
+/** Moved / re-cloned folder: models/ has no brain but the external vault has some -> copy brains, skills, settings back. */
+function restoreFromVault(dryRun) {
+  if (dryRun) {
+    const st = vault.status();
+    const none = !vault.brainNames(new Models(load()).dir).length;
+    if (none && st.brains.length) console.log(`[dry-run] would restore ${st.brains.length} brain(s) (${st.brains.join(', ')}) from the external backup ${st.path}`);
+    return;
+  }
+  vaultSay(vault.describeRestore(vault.autoRestore()));
+}
+
+/**
+ * Launcher option 3 (and its alias 4): backup -> update -> repair, in that order, in one run.
+ * 1. external vault snapshot of models/, custom skills/, config/settings.json (a failed snapshot stops before anything changes)
+ * 2. scripts/updater.js (git pull --ff-only + its own in-repo backup and brain verification; never git clean)
+ * 3. scripts/setup.ps1 / setup.sh (dependencies, config self-heal, scripts/setup_local_server.js), even when the pull failed
+ *    (a folder that is not a git clone still gets repaired); not when the bot is running (exit 3 from the updater)
+ */
+function updateAndRepair(opts) {
+  console.log('\nUpdate & Repair Repository: 1) back up to the external vault  2) update the code  3) repair dependencies, config and the local server\n');
+  if (opts.dryRun) {
+    const st = vault.status();
+    console.log(st.enabled ? `[dry-run] would back up models/, custom skills/ and config/settings.json to ${st.path}` : '[dry-run] the external backup vault is off (MCRL_VAULT=off)');
+    runUpdater(true);
+    console.log(`[dry-run] would run ${isWin ? 'scripts/setup.ps1' : 'scripts/setup.sh'} (dependencies, config self-heal, scripts/setup_local_server.js)`);
+    return 0;
+  }
+  try {
+    vaultSay(vault.describeSync(vault.sync()));
+  } catch (err) {
+    console.log(`[vault] could not back up to the external vault: ${err.message}\nNothing was updated or changed. Free some disk space (or set MCRL_VAULT to another folder) and choose 3 again.`);
+    return 1;
+  }
+  const updated = runUpdater(false);
+  if (updated === 3) return 3; // the bot / trainer is running: nothing changed, the message is printed
+  if (updated !== 0) console.log('\n[update] the code update did not complete (message above); your files are untouched. Repairing the environment anyway...');
+  if (!opts.skipCheck && !checkPrerequisites(UPDATE_REPAIR)) return 2;
+  const repaired = runSetup();
+  if (repaired === 0) vaultSay(vault.describeSync(vault.quietSync({}, (m) => console.log(`[vault] ${m}`)))); // settings merged by the repair
+  console.log(repaired === 0 && updated === 0 ? '\nUpdate & Repair complete: your brains, custom skills and settings were kept (and are backed up outside this folder).' : '\nUpdate & Repair finished with problems (see above). Your brains, custom skills and settings were kept.');
+  return repaired !== 0 ? repaired : updated;
 }
 
 /** One-time conversion of old checkpoint_*.zip files (also moves the zips into models/trash_backups/legacy_zips/). */
@@ -230,43 +284,43 @@ async function main() {
     console.log('\n  MC-RL-bot\n  ----------------------');
     for (const [k, v] of Object.entries(CHOICES)) console.log(`  ${k}) ${v}`);
     for (;;) {
-      const answer = await ask('\nWhat do you want to do? (1-4, Enter = 1, q = quit): ', '1');
+      const answer = await ask('\nWhat do you want to do? (1-3, Enter = 1, q = quit): ', '1');
       if (/^q/i.test(answer)) {
         close();
         console.log('Nothing started and nothing changed.');
         process.exit(0);
       }
-      choice = Number(answer);
+      choice = ALIASES[Number(answer)] || Number(answer);
       if (CHOICES[choice]) break;
-      console.log('  please type a number from 1 to 4');
+      console.log('  please type a number from 1 to 3');
     }
-  } else if (!LABEL[choice]) choice = 6;
+  } else choice = ALIASES[choice] || (LABEL[choice] ? choice : 6);
 
-  if (choice === 4) {
+  if (choice === UPDATE_REPAIR) {
     close();
-    process.exit(runUpdater(opts.dryRun));
+    process.exit(updateAndRepair(opts));
   }
 
   // Upfront prerequisite check: every missing runtime is listed together, before anything is installed or started.
   if (!opts.skipCheck && !checkPrerequisites(choice)) process.exit(1);
-  if (choice === 3 || (NEEDS_RUNTIME.has(choice) && !environmentReady())) {
-    if (choice !== 3) console.log('\nFirst run detected: the environment (.venv / node_modules) is not set up yet.');
-    if (interactive && choice !== 3 && !/^(y|)$/i.test(await ask('Run Setup now? It takes several minutes and needs internet. (Y/n): ', 'y'))) {
+  if (NEEDS_RUNTIME.has(choice) && !environmentReady()) {
+    console.log('\nFirst run detected: the environment (.venv / node_modules) is not set up yet.');
+    if (interactive && !/^(y|)$/i.test(await ask('Run Setup now? It takes several minutes and needs internet. (Y/n): ', 'y'))) {
       close();
-      console.log('Setup skipped - nothing was started or changed. Choose "3) Setup / Repair Environment" whenever you are ready.');
+      console.log('Setup skipped - nothing was started or changed. Choose "3) Update & Repair Repository" whenever you are ready.');
       process.exit(0);
     }
-    close();
-    if (opts.dryRun) {
-      console.log(`[dry-run] would run ${isWin ? 'scripts/setup.ps1' : 'scripts/setup.sh'}`);
-      if (choice === 3) return;
-    } else {
+    if (opts.dryRun) console.log(`[dry-run] would run ${isWin ? 'scripts/setup.ps1' : 'scripts/setup.sh'}`);
+    else {
       const code = runSetup();
-      if (code !== 0 || choice === 3) process.exit(code);
+      if (code !== 0) {
+        close();
+        process.exit(code);
+      }
     }
   }
-  if (choice === 3) return;
 
+  restoreFromVault(opts.dryRun); // a moved / re-cloned folder gets its brains, custom skills and settings back first
   const settings = load();
   const models = new Models(settings);
   fs.mkdirSync(models.dir, { recursive: true });
@@ -276,6 +330,7 @@ async function main() {
     const pick = chooseBrain(choice, opts, models);
     console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
   }
+  if (!opts.dryRun) vaultSay(vault.describeSync(models.backup()).filter((l) => !/vault is off/.test(l))); // every start refreshes the external backup
   if (choice === 1) {
     // --arenas wins; otherwise ask (Enter = 20). The choice is saved to config/settings.json so nobody edits it by hand.
     const n = opts.arenas !== undefined ? parseArenas(opts.arenas) : interactive ? await promptArenas(ask) : undefined;
@@ -320,4 +375,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, autoBrain, CHOICES };
+module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, autoBrain, CHOICES, ALIASES };

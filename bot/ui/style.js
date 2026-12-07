@@ -170,8 +170,12 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 #screen-vision.locked { color: var(--green, #3ddc84); font-weight: 700; }
 #fight-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
-.rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 10px;
+/* name + meta first, buttons after them; the buttons wrap onto their own line when the drawer is narrow (a grid row used to
+   squeeze the name to 0 px and the meta to one word per line beside a wide button column) */
+.rows li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.rows li > :first-child { flex: 1 1 200px; min-width: 0; }
+.rows .btns { flex: 0 1 auto; }
 .rows li.active { border-color: var(--green); }
 .rows li.sparring { border-color: var(--amber); }
 .rows .nm { font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
@@ -490,4 +494,8 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   #hero > .kpis { align-self: start; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: auto; }
   .kpi small { font-size: 10px; }
 }
+
+/* Brains & Skills: external backup vault row */
+.vault { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.vault .meta { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; opacity: 0.85; }
 `;

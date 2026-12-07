@@ -1491,8 +1491,33 @@ async function loadBrains() {
       }),
     ]));
   }
+  showVault(d.vault);
   await loadSkills();
 }
+/** Brains & Skills > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
+function showVault(v) {
+  const info = $('vault-info');
+  const btn = $('vault-restore');
+  if (!v || !v.enabled) {
+    info.textContent = 'External backup is off (MCRL_VAULT=off).';
+    btn.disabled = true;
+    return;
+  }
+  const when = v.updated_at ? `last backup ${new Date(v.updated_at).toLocaleString()}` : 'no backup yet';
+  const missing = v.missing && v.missing.length ? ` - missing here: ${v.missing.join(', ')}` : '';
+  info.textContent = `External backup ${v.path}: ${v.brains.length} brain(s), ${v.skills.length} custom skill(s), ${when}${missing}`;
+  info.title = `Brains, custom skills and config/settings.json are copied here on every save, so a moved or re-cloned folder gets them back. ${v.brains.join(', ')}`;
+  btn.disabled = !v.brains.length && !v.skills.length;
+}
+$('vault-restore').addEventListener('click', async () => {
+  status('brains-status', 'restoring from the external backup...');
+  try {
+    status('brains-status', (await post('/api/models/vault-restore', {})).message, 'ok');
+    await loadBrains();
+  } catch (err) {
+    status('brains-status', err.message, 'err');
+  }
+});
 const SKILL_MODES = [['active', 'Train (Editable)'], ['frozen', 'Freeze (Keep & Use)'], ['off', 'Off']];
 async function loadSkills() {
   const d = await (await fetch('/api/skills', { cache: 'no-store' })).json();

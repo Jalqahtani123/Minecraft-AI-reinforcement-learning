@@ -180,12 +180,12 @@ def resolve_device(preference: str, custom_str: str = "", torch_mod=None, direct
         if windows and _dml_ok(dml):
             return use("privateuseone:0")
         return fallback("Integrated Graphics (Intel Arc XPU) is not available on this PC. Update the Intel graphics "
-                        "driver and re-run START.bat and choose option 3 (Setup / Repair) so it installs the XPU build of PyTorch.")
+                        "driver and re-run START.bat and choose option 3 (Update & Repair) so it installs the XPU build of PyTorch.")
 
     if pref == "cuda":
         if _cuda_ok(torch) and _probe(torch, "cuda"):
             return use("cuda")
-        return fallback("No NVIDIA GPU (CUDA) was found. Install the NVIDIA driver and re-run START.bat and choose option 3 (Setup / Repair) "
+        return fallback("No NVIDIA GPU (CUDA) was found. Install the NVIDIA driver and re-run START.bat and choose option 3 (Update & Repair) "
                         "so it installs the CUDA build of PyTorch.")
 
     # pref == "other"

@@ -22,6 +22,14 @@ function arg(name, fallback) {
 const flag = (name) => process.argv.includes(`--${name}`);
 
 async function main() {
+  // The dashboard started on its own in a moved / re-cloned folder: brains, custom skills and settings come back from the
+  // external backup vault first (~/.mc-rl-bot-backups/, only when models/ has no brain at all; nothing of yours is overwritten).
+  const vault = require('./vault');
+  try {
+    for (const l of vault.describeRestore(vault.autoRestore())) log.info(`[vault] ${l}`);
+  } catch (err) {
+    log.warn(`[vault] restore skipped: ${err.message}`);
+  }
   const cfg = load();
   const external = flag('external');
   if (external) {

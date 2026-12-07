@@ -115,8 +115,8 @@ test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas
   assert.match(html + js, /Reset to Defaults/);
 });
 
-test('launcher menu is limited to start / live-server / setup / update; panel features are not duplicated there', () => {
-  assert.deepStrictEqual(Object.keys(CHOICES), ['1', '2', '3', '4']);
+test('launcher menu is limited to training / screen control / update & repair; panel features are not duplicated there', () => {
+  assert.deepStrictEqual(Object.keys(CHOICES), ['1', '2', '3']);
   assert.doesNotMatch(Object.values(CHOICES).join(' '), /fight|dashboard only|opponent/i);
 });
 

@@ -99,7 +99,7 @@ test('START.bat: runs from its own folder, checks Node first, quotes paths, paus
   for (const gone of ['bootstrap.bat', 'open_when_ready.bat', 'start.bat', 'setup.bat']) assert.ok(!fs.existsSync(path.join(__dirname, '..', gone)), `${gone} was folded into the launcher`);
 });
 
-test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, unknown choice falls back to dashboard-only', () => {
+test('launcher dry runs: menu choices 1-3 only (4 = alias of 3), update & repair needs no brain, unknown choice falls back to dashboard-only', () => {
   const { spawnSync } = require('child_process');
   const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, '..', 'launcher.js'), '--skip-check', '--dry-run', ...a], { encoding: 'utf8', env: { ...process.env, VEXBOT_NO_BROWSER: '1' } });
   const train = run('--choice', '1', '--arenas', '60');
@@ -112,12 +112,21 @@ test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, un
   assert.strictEqual(screen.status, 0, screen.stderr);
   assert.match(screen.stdout, /"mode":"screen","standby":true/);
   assert.ok(!/"host"|"port"/.test(screen.stdout.split('\n').find((l) => l.includes('rl.hub'))), 'no host / port in the Screen Control command');
-  for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: launcher option 4 is the only updater entry point`);
+  for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: launcher option 3 (Update & Repair) is the only updater entry point`);
   assert.match(fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8'), /launcher\.js/);
   assert.match(run('--choice', '99').stdout, /Dashboard only/);
+  const repair = run('--choice', '3');
+  assert.strictEqual(repair.status, 0, repair.stderr);
+  assert.ok(!/Brain:/.test(repair.stdout), 'Update & Repair never picks a brain');
+  assert.match(repair.stdout, /would back up models\/, custom skills\/ and config\/settings\.json|external backup vault is off/);
 });
 
 test('shipped skills stay focused: sword_pvp, axe_pvp, shield_pvp and the _template', () => {
-  const dirs = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  // the TRACKED skill folders (your own skills/<id>/ folders are git-ignored, so they never fail this test or ship)
+  const { spawnSync } = require('child_process');
+  const tracked = spawnSync('git', ['ls-files', 'skills'], { cwd: ROOT, encoding: 'utf8' });
+  const dirs = tracked.status === 0 && tracked.stdout.trim()
+    ? [...new Set(tracked.stdout.trim().split('\n').map((f) => f.split('/')[1]))].sort()
+    : fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true }).filter((e) => e.isDirectory() && require('../../bot/vault').SHIPPED_SKILLS.has(e.name)).map((e) => e.name).sort();
   assert.deepStrictEqual(dirs, ['_template', 'axe_pvp', 'shield_pvp', 'sword_pvp']);
 });

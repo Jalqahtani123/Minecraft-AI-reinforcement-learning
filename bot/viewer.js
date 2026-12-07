@@ -31,6 +31,7 @@ const { runPython } = require('./python');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
+const vault = require('./vault');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
 const { REWARD_META, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
@@ -503,7 +504,7 @@ class Viewer {
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
-        return send(res, 200, { ...this.models.list(), baselines: BASELINES, match: this.cfg.match || null });
+        return send(res, 200, { ...this.models.list(), baselines: BASELINES, match: this.cfg.match || null, vault: vault.status(this.vaultScope()) });
       }
       return res.writeHead(404).end();
     }
@@ -526,6 +527,11 @@ class Viewer {
     } catch (e) {
       return send(res, e.status || 400, { error: e.message });
     }
+  }
+
+  /** The folders this dashboard really uses (they differ from the repository's in tests), for bot/vault.js. */
+  vaultScope() {
+    return { models: this.models.dir, configDir: path.dirname(this.settingsFile), skillsDir: this.skills.dir || path.join(ROOT, 'skills') };
   }
 
   async _post(p, body, req) {
@@ -556,10 +562,12 @@ class Viewer {
         const list = this.skills.set(body);
         const mode = body.mode || (list.modes && body.id ? list.modes[body.id] : null);
         const what = mode === 'frozen' ? 'Frozen: the skill keeps being used and its snapshot is protected' : mode === 'off' ? 'Off: any saved snapshot stays on disk' : 'Train (editable)';
+        vault.quietSync(this.vaultScope()); // settings.json (and the brain's skill modes) also go to the external backup vault
         return { ...list, message: `${what} - saved to config/settings.json and the active brain, applied within about 20 seconds` };
       }
       case '/api/skills/reset': {
         const list = this.skills.reset(String(body.id || ''));
+        vault.quietSync(this.vaultScope());
         return { ...list, message: `Reset ${body.id}: its saved snapshot was removed (the skill trains from the current policy again)` };
       }
       case '/api/arenas': {
@@ -629,6 +637,17 @@ class Viewer {
       case '/api/models/restore': {
         const name = this.models.restore(String(body.id || ''));
         return { ...this.models.list(), message: `Restored ${name}` };
+      }
+      case '/api/models/vault-restore': {
+        // Brains & Skills > Restore From External Backup: copies back whatever this folder is missing (brains, custom skills,
+        // a settings.json that is still the shipped defaults). Never overwrites a brain, skill or setting of yours.
+        const st = vault.status(this.vaultScope());
+        if (!st.enabled) throw fail(409, 'The external backup vault is off (MCRL_VAULT=off).');
+        if (!st.brains.length && !st.skills.length) throw fail(404, `Nothing to restore: the external backup ${st.path} has no brains or custom skills yet.`);
+        const r = vault.restore(this.vaultScope());
+        if (r.brains.length) m.push({ type: 'brain', source: 'dashboard' });
+        const line = vault.describeRestore(r)[0];
+        return { ...this.models.list(), vault: vault.status(this.vaultScope()), restored: r, message: line ? `${line[0].toUpperCase()}${line.slice(1)}` : `Everything in ${st.path} is already here: nothing to restore (your brains are never overwritten)` };
       }
       case '/api/watch':
         await m.watch(parseInt(body.arena, 10));
