@@ -44,7 +44,7 @@ class Untrained(unittest.TestCase):
 class Focus(unittest.TestCase):
     def make(self, backend):
         km = build_keymap()
-        km.update(found=False, path=None, player=None)
+        km.update(found=False, path=None)
         return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=0, keymap=km)
 
     def test_unfocused_window_warns_once_and_presses_nothing(self):
@@ -94,7 +94,7 @@ class Focus(unittest.TestCase):
 class TestMove(unittest.TestCase):
     def make(self, backend):
         km = build_keymap()
-        km.update(found=False, path=None, player=None)
+        km.update(found=False, path=None)
         return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=False)
 
     def test_nudges_the_camera_right_and_back_and_taps_jump(self):
@@ -115,7 +115,7 @@ class TestMove(unittest.TestCase):
         t = [0.0]
         b = Backend(title="Chrome")
         km = build_keymap()
-        km.update(found=False, path=None, player=None)
+        km.update(found=False, path=None)
         c = ScreenController(settings(), b, clock=lambda: t[0], countdown_s=0, keymap=km)
         ok, msg = c.self_test(sleep=lambda s: t.__setitem__(0, t[0] + 1), wait_s=3)
         self.assertFalse(ok)
@@ -136,7 +136,7 @@ class TestMove(unittest.TestCase):
 class TitleAndInstantStart(unittest.TestCase):
     def make(self, backend, countdown=4):
         km = build_keymap()
-        km.update(found=False, path=None, player=None)
+        km.update(found=False, path=None)
         return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=countdown, keymap=km, active=False)
 
     def test_titles_starting_with_minecraft_match_including_the_asterisk(self):
@@ -202,7 +202,7 @@ class Hotkeys(unittest.TestCase):
             presses = [True, False, True]
             b.hotkey_pressed = lambda: presses.pop(0) if presses else False
             km = build_keymap()
-            km.update(found=False, path=None, player=None)
+            km.update(found=False, path=None)
             c = ScreenController(settings(), b, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=False)
             self.assertEqual(c.poll_hotkey(), "started", key)
             c.apply([1, 0, 0, 0, 1, 0, 0, 0, 0])

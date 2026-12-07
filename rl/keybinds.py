@@ -140,27 +140,6 @@ def find_options(override: str | None = None, env=None, home=None, platform=None
     return max(files, key=lambda f: f.stat().st_mtime) if files else None
 
 
-def detect_player(options_path: Path | None, env=None, home=None, platform=None) -> str | None:
-    """Minecraft name from the launcher's account files next to options.txt (best effort)."""
-    dirs = ([options_path.parent] if options_path else []) + candidate_dirs(env, home, platform)
-    for d in dirs:
-        try:
-            accounts = json.loads((d / "launcher_accounts.json").read_text(encoding="utf-8")).get("accounts", {})
-            for acc in accounts.values():
-                name = (acc.get("minecraftProfile") or {}).get("name")
-                if name:
-                    return name
-        except (OSError, ValueError, AttributeError):
-            pass
-        try:
-            cache = json.loads((d / "usercache.json").read_text(encoding="utf-8"))
-            if cache and cache[0].get("name"):
-                return cache[0]["name"]
-        except (OSError, ValueError, AttributeError, IndexError, TypeError):
-            pass
-    return None
-
-
 def load_keybinds(settings: dict | None = None, env=None, home=None, platform=None) -> dict:
     """Detected keymap plus where it came from. Never raises: a missing or unreadable file means clean defaults."""
     sc = (settings or {}).get("screen", {})
@@ -174,14 +153,13 @@ def load_keybinds(settings: dict | None = None, env=None, home=None, platform=No
             except OSError:
                 path, options = None, {}
     keymap = build_keymap(options)
-    keymap.update({"found": path is not None, "path": str(path) if path else None,
-                   "player": sc.get("player") or detect_player(path, env, home, platform)})
+    keymap.update({"found": path is not None, "path": str(path) if path else None})
     return keymap
 
 
 def describe(keymap: dict) -> dict:
     """JSON-safe view for the dashboard."""
-    return {"found": keymap["found"], "path": keymap["path"], "sensitivity": keymap["sensitivity"], "player": keymap["player"],
+    return {"found": keymap["found"], "path": keymap["path"], "sensitivity": keymap["sensitivity"],
             "keys": [{"action": a, "label": v["label"], "binding": v["binding"], "display": v["display"], "supported": v["input"] is not None}
                      for a, v in keymap["actions"].items()]}
 

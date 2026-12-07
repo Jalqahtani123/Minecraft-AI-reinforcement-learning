@@ -22,7 +22,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 });
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
-  const allowedFiles = new Set(['START.bat', 'start.sh', 'update-repository.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
+  const allowedFiles = new Set(['START.bat', 'start.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
   const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
@@ -112,7 +112,7 @@ test('launcher dry runs: menu choices 1-4 only, update / setup need no brain, un
   assert.strictEqual(screen.status, 0, screen.stderr);
   assert.match(screen.stdout, /"mode":"screen","standby":true/);
   assert.ok(!/"host"|"port"/.test(screen.stdout.split('\n').find((l) => l.includes('rl.hub'))), 'no host / port in the Screen Control command');
-  assert.ok(!fs.existsSync(path.join(ROOT, 'update-repository.bat')), 'START.bat option 4 is the only updater entry point on Windows');
+  for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: launcher option 4 is the only updater entry point`);
   assert.match(fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8'), /launcher\.js/);
   assert.match(run('--choice', '99').stdout, /Dashboard only/);
 });

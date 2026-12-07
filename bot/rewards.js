@@ -7,7 +7,67 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_REWARDS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'rewards.default.json'), 'utf8'));
+const DEFAULTS_FILE = path.join(__dirname, '..', 'config', 'rewards.default.json');
+
+// Built-in canonical copy of config/rewards.default.json (a test keeps both identical). It is only used to RECREATE the file
+// if it was deleted or corrupted locally, so the bot never crashes on startup with ENOENT.
+const CANONICAL_REWARDS = Object.freeze({
+  hit_landed: 1,
+  sprint_crit_bonus: 1.5,
+  w_tap_combo_bonus: 0.7,
+  jump_reset_bonus: 0.6,
+  hit_select_bonus: 0.5,
+  strafe_switch_bonus: 0.05,
+  shield_disable_bonus: 1.4,
+  shield_block_bonus: 0.3,
+  wind_charge_play_bonus: 0.8,
+  pearl_play_bonus: 0.5,
+  cobweb_trap_bonus: 0.6,
+  bow_hit_bonus: 0.6,
+  smart_heal_bonus: 1,
+  wasted_heal_penalty: -0.5,
+  outnumbered_retreat_bonus: 0.4,
+  kill_win: 10,
+  death_loss: -10,
+  damage_taken: -0.8,
+  ring_out_penalty: -5,
+  missed_swing: -0.25,
+  early_swing_penalty: -0.25,
+  optimal_spacing_per_tick: 0.003,
+  facing_away_per_tick: -0.05,
+  spacing_min: 2.5,
+  spacing_max: 3,
+  facing_away_angle_deg: 45,
+});
+
+/** Reads the defaults file; when it is missing or not valid JSON it is recreated from the built-in copy (a broken one is kept as .broken). */
+function loadDefaultRewards(file = DEFAULTS_FILE) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data && typeof data === 'object' && !Array.isArray(data)) return { ...CANONICAL_REWARDS, ...data };
+    throw new SyntaxError('not an object');
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      try {
+        fs.copyFileSync(file, `${file}.broken`);
+      } catch (_) {
+        /* nothing to keep */
+      }
+    }
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(CANONICAL_REWARDS, null, 2)}\n`);
+      fs.renameSync(tmp, file);
+      console.warn(`[rewards] ${path.basename(file)} was missing or unreadable: recreated it from the built-in defaults`);
+    } catch (_) {
+      /* read-only checkout: the in-memory defaults still work */
+    }
+    return { ...CANONICAL_REWARDS };
+  }
+}
+
+const DEFAULT_REWARDS = loadDefaultRewards();
 
 // [min, max, step, flash label (null = no flash), group]. The default VALUES live only in config/rewards.default.json.
 const SPEC = {
@@ -173,4 +233,4 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_PRESETS, EVENT_REWARD, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };

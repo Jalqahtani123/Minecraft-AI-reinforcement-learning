@@ -15,7 +15,22 @@ from rl.config import CONFIG_DIR
 from rl.skills import SkillSet
 
 # config/rewards.default.json is the single source of the default weights (the dashboard reads the same file).
-DEFAULTS = {k: float(v) for k, v in json.loads((CONFIG_DIR / "rewards.default.json").read_text(encoding="utf-8")).items()}
+def load_defaults(path: Path | None = None) -> dict:
+    """Default weights from config/rewards.default.json. If the file was deleted, bot/rewards.js (the built-in canonical copy)
+    recreates it first, so a local deletion never crashes startup with FileNotFoundError."""
+    path = Path(path) if path else CONFIG_DIR / "rewards.default.json"
+    if not path.exists():
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        script = Path(__file__).resolve().parents[1] / "bot" / "rewards.js"
+        if node and script.exists():
+            subprocess.run([node, "-e", "require(process.argv[1]).loadDefaultRewards(process.argv[2])", str(script), str(path)],
+                           capture_output=True, timeout=30, check=False)
+    return {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
+
+
+DEFAULTS = load_defaults()
 
 # event flag (bot/arena.js) -> reward weight
 EVENT_REWARD = {

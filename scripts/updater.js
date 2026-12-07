@@ -1,6 +1,6 @@
 'use strict';
 
-// One-click repository updater (update-repository.bat / update-repository.sh).
+// One-click repository updater (launcher option 4: START.bat / start.sh).
 //   node scripts/updater.js [--dry-run] [--no-pull] [--force]
 // 0. refuses to run while the bot server / trainer is running (it autosaves brains and would race the file checks); --force skips that check
 // 0b. puts brain folders that an older updater left inside models/trash_backups/update_backups/ back into models/

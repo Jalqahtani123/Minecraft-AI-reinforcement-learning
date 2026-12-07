@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rl.keybinds import EXT, build_keymap, describe, detect_player, find_options, load_keybinds, parse_options, resolve
+from rl.keybinds import EXT, build_keymap, describe, find_options, load_keybinds, parse_options, resolve
 from rl.screen_control import ScreenController
 
 OPTIONS = """version:4189
@@ -101,23 +101,21 @@ class Parsing(unittest.TestCase):
             self.assertEqual(find_options(None, {}, home, "darwin"), mac / "options.txt")
             self.assertEqual(find_options(str(mac / "options.txt"), {}, home, "linux"), mac / "options.txt")
 
-    def test_load_describe_and_player_detection(self):
+    def test_load_and_describe(self):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
             mc = home / ".minecraft"
             mc.mkdir()
             (mc / "options.txt").write_text(OPTIONS)
-            (mc / "launcher_accounts.json").write_text(json.dumps({"accounts": {"x": {"minecraftProfile": {"name": "Steve_1"}}}}))
             km = load_keybinds({"screen": {}}, {}, home, "linux")
             self.assertTrue(km["found"])
-            self.assertEqual(km["player"], "Steve_1")
+            self.assertNotIn("player", km, "no server player lookup any more")
             info = describe(km)
             self.assertEqual(info["path"], str(mc / "options.txt"))
             self.assertEqual(len(info["keys"]), 18)
             json.dumps(info)  # JSON-safe for the dashboard
             off = load_keybinds({"screen": {"use_options_txt": False}}, {}, home, "linux")
             self.assertFalse(off["found"])
-            self.assertEqual(detect_player(None, {}, home / "nothing", "linux"), None)
         km = load_keybinds({}, {}, Path("/nonexistent-home"), "linux")
         self.assertFalse(km["found"])
         self.assertEqual(km["actions"]["attack"]["binding"], "key.mouse.left")
@@ -126,7 +124,7 @@ class Parsing(unittest.TestCase):
 class Controller(unittest.TestCase):
     def make(self, backend, active=True, text=OPTIONS):
         km = build_keymap(parse_options(text))
-        km.update(found=True, path="options.txt", player=None)
+        km.update(found=True, path="options.txt")
         return ScreenController(settings(), backend, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=active)
 
     def action(self, **kw):

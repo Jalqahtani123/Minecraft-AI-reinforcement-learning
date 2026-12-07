@@ -57,7 +57,7 @@ class Dashboard:
         if not force and now - self._t < self.interval:
             return
         dt = max(now - self._t, 1e-6)
-        self.sps = (steps - self._steps) / dt
+        self.sps = max(0.0, (steps - self._steps) / dt)  # a live brain switch resets the step counter: never show negative Steps/s
         self._t, self._steps = now, steps
         s = self.stats
         line = format_line(

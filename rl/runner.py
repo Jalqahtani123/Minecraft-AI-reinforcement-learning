@@ -2,7 +2,7 @@
 
 Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "team_size": 2, "stage": ...},
 {"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2, "host": ..., "port": ...},
-{"mode": "screen", "player": "Steve"}, {"mode": "idle"}, {"mode": "quit"}.
+{"mode": "screen"}, {"mode": "idle"}, {"mode": "quit"}.
 In-game `!bot ...` chat, dashboard buttons and the welcome wizard arrive from the Node server as pushed
 events; terminal commands come from rl.terminal.
 """

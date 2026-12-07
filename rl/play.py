@@ -49,7 +49,7 @@ def _notice(bridge, text, level="error") -> None:
     bridge.notify({"type": "notice", "level": level, "text": text})
 
 
-HELLO_KEYS = ("host", "port", "kit", "player", "microsoft")
+HELLO_KEYS = ("host", "port", "kit", "microsoft")
 
 
 def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
