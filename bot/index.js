@@ -35,7 +35,7 @@ async function main() {
   const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
   const teamSize = arg('team-size') ? Number(arg('team-size')) : undefined;
   const bots = arg('bots') ? Number(arg('bots')) : undefined;
-  const manager = new Manager(cfg, { arenas, external, teamSize, bots });
+  const manager = new Manager(cfg, { arenas, external, teamSize, bots, standalone: flag('standalone') }); // --standalone: Screen Control, no PaperMC
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);
   bridge.start();

@@ -28,6 +28,7 @@ const { ROOT } = require('./config');
 const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { runPython } = require('./python');
+const { persistRequireNameplate } = require('./screen');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
@@ -345,7 +346,8 @@ class Viewer {
       reach: this.cfg.combat.reach,
       center,
       info: this.info,
-      server_ready: m.serverReady !== false,
+      server_ready: m.serverReady !== false || m.localServer === 'off', // standalone: PaperMC starts when Training / Fight Bot is clicked
+      local_server: m.localServer,
       trainer: !!(m.bridge && m.bridge.control),
       notice: m.notice || null,
       fighters,
@@ -451,7 +453,7 @@ class Viewer {
       if (p === '/api/combat') return send(res, 200, this.combatState());
       if (p === '/api/skills') return send(res, 200, this.skills.list());
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
-      if (p === '/api/screen/keybinds') return send(res, 200, await this.screenKeybinds());
+      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         return send(res, 200, this.models.list());
@@ -589,10 +591,25 @@ class Viewer {
         if (msg.mode === 'screen' && !this._isThisPc(req)) {
           throw fail(403, 'Screen control moves the mouse and keyboard of this PC, so it can only be started from this PC (http://localhost:3001).');
         }
+        if (m.standalone && m.localServer === 'off' && msg.mode !== 'screen') {
+          try {
+            m.ensureLocalServer().catch((e) => m.report(`could not start the local server: ${e.message}`));
+          } catch (e) {
+            throw fail(409, e.message);
+          }
+        }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
         const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} PvpBot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
         return { message: `${label}...` };
+      }
+      case '/api/screen/target': {
+        // Require Nameplate toggle (default OFF): saved to config/settings.json and applied to a running session at once.
+        const value = body.require_nameplate === true || body.require_nameplate === 'true';
+        persistRequireNameplate(this.settingsFile, value);
+        if (this.cfg.screen) this.cfg.screen.require_nameplate = value;
+        if (m.screen) m.screen.requireNameplate = value;
+        return { require_nameplate: value, message: value ? 'Screen Control now locks onto players with a nameplate only' : 'Screen Control now locks onto any player or humanoid model' };
       }
       case '/api/screen/test':
         if (!this._isThisPc(req)) throw fail(403, 'Test Move moves the mouse of this PC, so it can only be started from this PC (http://localhost:3001).');

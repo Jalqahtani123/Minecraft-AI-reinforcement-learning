@@ -30,7 +30,7 @@ const HELPER = { detached: true, windowsHide: true };
 const log = (...a) => console.log('[launcher]', ...a);
 
 function parseArgs(argv) {
-  const out = { localServer: false, bot: null, botEarly: false, botLog: null, cmd: [] };
+  const out = { localServer: false, lazyServer: false, bot: null, botEarly: false, botLog: null, cmd: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--') {
@@ -38,6 +38,7 @@ function parseArgs(argv) {
       break;
     }
     if (a === '--local-server') out.localServer = true;
+    else if (a === '--lazy-server') out.lazyServer = true; // Screen Control: PaperMC only on request (Training / Fight Bot)
     else if (a === '--bot') out.bot = (argv[++i] || '').split(/\s+/).filter(Boolean);
     else if (a === '--bot-log') out.botLog = argv[++i];
     else if (a === '--bot-early') out.botEarly = true;
@@ -139,7 +140,7 @@ async function startLocalServer(quiet = false, onSpawn = () => {}) {
 // Bot-server log lines worth showing in this console (the rest stays in the log file).
 const ECHO = /Dashboard:|Host PIN|Share Online|could not reach the Minecraft server|Microsoft login: open/;
 
-function startBot(botArgs, botLog) {
+function startBot(botArgs, botLog, onMessage = null) {
   const file = botLog && botLog !== 'none' ? path.resolve(ROOT, botLog) : null;
   let out = null;
   if (file) {
@@ -147,7 +148,8 @@ function startBot(botArgs, botLog) {
     out = fs.createWriteStream(file);
   }
   log(`starting bot server: node bot/index.js ${botArgs.join(' ')}`);
-  const child = spawn(process.execPath, [path.join('bot', 'index.js'), ...botArgs], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], ...HELPER });
+  const child = spawn(process.execPath, [path.join('bot', 'index.js'), ...botArgs], { cwd: ROOT, stdio: onMessage ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'], ...HELPER });
+  if (onMessage) child.on('message', onMessage);
   let partial = '';
   const onData = (d) => {
     if (out) out.write(d);
@@ -234,7 +236,22 @@ async function main() {
   try {
     if (opts.botEarly) {
       // Dashboard first: the bot server waits for Paper itself (--wait-server).
-      if (opts.bot) bot = startBot([...opts.bot, '--wait-server'], opts.botLog);
+      const onBotMessage = opts.lazyServer
+        ? (m) => {
+            if (m && m.type === 'start-local-server' && !server && !state.aborting) {
+              log('Training / Fight Bot requested the local Minecraft server: starting PaperMC');
+              startLocalServer(true, (child) => {
+                server = child;
+              })
+                .then((child) => child && (server = child))
+                .catch((err) => {
+                  if (err.server) server = err.server;
+                  log(err.message);
+                });
+            }
+          }
+        : null;
+      if (opts.bot) bot = startBot(opts.lazyServer ? opts.bot : [...opts.bot, '--wait-server'], opts.botLog, onBotMessage);
       if (opts.localServer) {
         log('starting the local Minecraft server in the background (first start generates the world, ~1 min)');
         startLocalServer(true, (child) => {

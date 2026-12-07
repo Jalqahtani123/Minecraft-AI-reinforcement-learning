@@ -87,6 +87,50 @@ function screenFeatures(self, target, prev, now, cfg) {
   return { feat, obs: O.buildObs(feat), track: { at: now, s: self.position.clone(), t: target.position.clone(), yaw: br.yaw, pitch: br.pitch } };
 }
 
+// Target detection. Nameplates cannot be read from entity data, so "has a nameplate" means a real, visible player
+// (type 'player', has a username, not invisible). With Require Nameplate OFF (the default) any humanoid model counts as
+// well - players without a nameplate, NPC / mannequin-style players and humanoid mobs - which is what Singleplayer
+// and custom-skin setups need. Candidates in front of the crosshair win over ones behind the player.
+const HUMANOID = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'skeleton', 'stray', 'wither_skeleton', 'bogged', 'villager', 'wandering_trader', 'pillager', 'vindicator', 'evoker', 'illusioner', 'piglin', 'piglin_brute', 'zombified_piglin', 'mannequin', 'player_npc']);
+const TARGET_MODES = Object.freeze({ nameplate: 'players with a visible nameplate only', humanoid: 'any player or humanoid model (default)' });
+const TARGET_RANGE = 40;
+const FRONT_CONE_DEG = 70;
+const INVISIBLE_BIT = 0x20;
+
+const isInvisible = (e) => !!(e.metadata && typeof e.metadata[0] === 'number' && (e.metadata[0] & INVISIBLE_BIT));
+const hasNameplate = (e) => e.type === 'player' && !!e.username && !isInvisible(e);
+const isHumanoid = (e) => e.type === 'player' || HUMANOID.has(String(e.name || '').toLowerCase());
+
+/** Best target for `self` among `entities`. Pure: `ignore(entity)` filters bots / the referee. */
+function pickTarget(self, entities, { requireNameplate = false, range = TARGET_RANGE, coneDeg = FRONT_CONE_DEG, ignore = () => false } = {}) {
+  let best = null;
+  let bestScore = Infinity;
+  for (const e of entities) {
+    if (!e || e === self || !e.position || ignore(e)) continue;
+    if (requireNameplate ? !hasNameplate(e) : !isHumanoid(e)) continue;
+    const g = O.geometry({ pos: self.position, yaw: self.yaw, pitch: self.pitch }, e.position);
+    if (g.dist3d > range) continue;
+    // in front of the crosshair first (angle off the look direction), then the nearest one
+    const score = (g.angleDeg <= coneDeg ? 0 : 1000) + g.angleDeg * 0.5 + g.dist3d;
+    if (score < bestScore) {
+      best = e;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** Saves screen.require_nameplate in config/settings.json (atomic; other keys untouched). */
+function persistRequireNameplate(file, value) {
+  const fs = require('fs');
+  const path = require('path');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.screen = { ...(data.screen || {}), require_nameplate: !!value };
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+}
+
 class ScreenSession {
   constructor(cfg, referee, isBotName, opts = {}) {
     this.cfg = cfg;
@@ -95,6 +139,7 @@ class ScreenSession {
     this.player = opts.player;
     this.external = !!opts.external;
     this.onProblem = opts.onProblem || (() => {});
+    this.requireNameplate = opts.requireNameplate !== undefined ? !!opts.requireNameplate : !!(cfg.screen && cfg.screen.require_nameplate); // default OFF
     this.observer = new Agent(opts.observerName || 'PvpEyes', cfg, null);
     this.observer.on('problem', (text) => this.onProblem(text));
     this.prev = null;
@@ -141,18 +186,16 @@ class ScreenSession {
     return this._players().find((e) => e.username.toLowerCase() === String(this.player).toLowerCase()) || null;
   }
 
+  _candidates() {
+    const bot = this.observer.bot;
+    return bot ? Object.values(bot.entities).filter((e) => e.username !== bot.username) : [];
+  }
+
   findTarget(self) {
-    let best = null;
-    let bestDist = 40;
-    for (const e of this._players()) {
-      if (e === self || e.username === this.cfg.server.referee_name) continue;
-      const d = self.position.distanceTo(e.position);
-      if (d < bestDist) {
-        best = e;
-        bestDist = d;
-      }
-    }
-    return best;
+    return pickTarget(self, this._candidates(), {
+      requireNameplate: this.requireNameplate,
+      ignore: (e) => e.username === this.cfg.server.referee_name || (e.username && this.isBotName(e.username)),
+    });
   }
 
   blank() {
@@ -213,4 +256,4 @@ class ScreenSession {
   }
 }
 
-module.exports = { ScreenSession, screenFeatures };
+module.exports = { ScreenSession, screenFeatures, pickTarget, persistRequireNameplate, TARGET_MODES };

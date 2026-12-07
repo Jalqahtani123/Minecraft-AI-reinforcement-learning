@@ -29,6 +29,7 @@ from rl.brains import build_inference_model, ensure_brains
 from rl.config import ROOT, load_settings
 from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
+from rl.lan import detect_lan
 from rl.netinfo import dashboard_banner
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
@@ -77,6 +78,11 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
         # No host / port prompts: the helper joins the local server unless screen.host / screen.port say otherwise.
         if not request.get("host") and sc.get("host"):
             request.update(host=sc["host"], port=sc.get("port") or 25565)
+        elif not request.get("host"):
+            lan = detect_lan(screen.keymap.get("path"))  # your own world opened to LAN (no PaperMC involved)
+            if lan:
+                request.update(lan)
+                print(f"\nScreen Control: watching your LAN world on {lan['host']}:{lan['port']} (from Minecraft's latest.log)")
         if not request.get("player"):
             request["player"] = sc.get("player") or screen.keymap.get("player")
         if not request.get("player"):

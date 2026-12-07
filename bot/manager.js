@@ -36,6 +36,7 @@ class Manager {
     this.target = null; // {host, port, auth} for play / screen; null = the configured server
     this.screenPlayer = null;
     this.notice = null; // last problem shown in the dashboard banner {level, text, t}
+    this.standalone = !!opts.standalone; // Screen Control: no PaperMC until Training / Fight Bot asks for it
     this.serverReady = this.external;
     this._ready = null;
     this.mode = 'idle';
@@ -90,6 +91,7 @@ class Manager {
    */
   async init(opts = {}) {
     await this.viewer.start();
+    if (this.standalone) return; // dashboard only: PaperMC starts on demand (ensureLocalServer)
     this._ready = this._connectReferee(opts.waitForServer ? opts.waitForServerS || 600 : 0);
     await this._ready;
   }
@@ -115,6 +117,21 @@ class Manager {
         this.referee.say(`error: ${err.message}`);
       });
     });
+  }
+
+  /** 'off' (standalone, never asked), 'starting' or 'ready'. */
+  get localServer() {
+    return this.serverReady ? 'ready' : this._ready ? 'starting' : this.standalone ? 'off' : 'starting';
+  }
+
+  /** Standalone mode: ask the supervisor to start PaperMC (Training / Fight Bot need it), then connect the referee. */
+  ensureLocalServer() {
+    if (this.serverReady || this._ready) return this._ready || Promise.resolve();
+    if (typeof process.send !== 'function') throw new Error('the local server is not managed here: start the launcher (START.bat option 1) or run PaperMC yourself');
+    log.info('standalone: starting the local PaperMC server on request');
+    process.send({ type: 'start-local-server' });
+    this._ready = this._connectReferee(this.cfg.local_server ? this.cfg.local_server.ready_timeout_s + 120 : 600);
+    return this._ready;
   }
 
   setBridge(bridge) {
@@ -181,7 +198,10 @@ class Manager {
   async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
     const remote = SOLO_MODES.includes(mode) && this.target; // another server: no need for the local referee
-    if (mode !== 'idle' && !remote && !this.serverReady && this._ready) await this._ready;
+    if (mode !== 'idle' && !remote && !this.serverReady && !(this.standalone && mode === 'screen')) {
+      if (this.standalone) await this.ensureLocalServer(); // Training / Fight Bot (home server) need PaperMC
+      else if (this._ready) await this._ready;
+    }
     if (n !== undefined && n !== null) this.count = validateCount(n);
     if (teamSize !== undefined && teamSize !== null) this.teamSize = validateTeamSize(teamSize);
     variant = ARENA_VARIANTS.includes(variant) ? variant : this.variant;
@@ -228,6 +248,9 @@ class Manager {
         if (!/^[A-Za-z0-9_]{3,16}$/.test(this.screenPlayer || '')) throw new Error('enter your Minecraft player name (3-16 letters, digits or _)');
         this.shutdownArenas();
         await this._stopSolo();
+        if (!this.target && !this.serverReady && this.standalone) {
+          throw new Error('Screen Control needs a server to watch: open your world to LAN (offline-mode) or set screen.host / screen.port in config/settings.json. The local PaperMC server is not started in this mode.');
+        }
         const away = !!this.target;
         this.screen = new ScreenSession(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
           player: this.screenPlayer,

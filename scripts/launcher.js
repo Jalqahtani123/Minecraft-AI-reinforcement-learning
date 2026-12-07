@@ -4,7 +4,8 @@
 //
 //   node scripts/launcher.js                                   shows the menu
 //   node scripts/launcher.js --choice 1 --brain my_bot [--new-brain name] [--opponent other] [--arenas 20]
-//   node scripts/launcher.js --choice 2 --brain my_bot [--player MyName]   Screen Control (no host / port prompts)
+//   node scripts/launcher.js --choice 2 --brain my_bot [--player MyName]   Screen Control (no host / port prompts, no PaperMC)
+//   add --no-browser (or VEXBOT_NO_BROWSER=1, or viewer.open_browser=false) to skip opening the browser
 //   node scripts/launcher.js --choice 3 | --choice 4           setup / repair, update repository
 //   add --dry-run to print the command instead of running it
 //
@@ -39,12 +40,13 @@ const LABEL = { ...CHOICES, ...HIDDEN };
 const NEEDS_RUNTIME = new Set([1, 2, 5, 6]);
 
 function parseArgs(argv) {
-  const out = { dryRun: false, skipCheck: false };
+  const out = { dryRun: false, skipCheck: false, noBrowser: false };
   const valued = { '--choice': 'choice', '--brain': 'brain', '--opponent': 'opponent', '--new-brain': 'newBrain', '--player': 'player', '--arenas': 'arenas' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') out.dryRun = true;
     else if (a === '--skip-check') out.skipCheck = true;
+    else if (a === '--no-browser') out.noBrowser = true;
     else if (valued[a]) {
       if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`);
       out[valued[a]] = argv[++i];
@@ -177,7 +179,7 @@ function buildPlan(choice, opts, settings) {
     if (player && !/^[A-Za-z0-9_]{3,16}$/.test(player)) throw new Error('--player must be your Minecraft name (3-16 letters, digits or _)');
     return {
       request: { mode: 'screen', standby: true, ...(player ? { player } : {}) },
-      text: 'Screen Control: your keybinds are read from Minecraft\'s options.txt automatically.\nFocus your Minecraft window and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nUse it only on your own / authorized servers.',
+      text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC server; Training / Fight Bot in the dashboard start it on request).\nYour keybinds are read from Minecraft\'s options.txt automatically.\nFocus your Minecraft window and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nUse it only on your own / authorized servers.',
     };
   }
   return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };
@@ -204,11 +206,19 @@ function openWhenReady(port, tries = 120) {
   attempt(tries);
 }
 
+/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / Fight Bot is chosen later. */
 function supervisorCommand(request) {
+  const standalone = request.mode === 'screen';
   return [
     process.execPath,
-    [path.join('scripts', 'supervisor.js'), '--local-server', '--bot-early', '--bot', '--mode idle', '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],
+    [path.join('scripts', 'supervisor.js'), ...(standalone ? ['--lazy-server'] : ['--local-server']), '--bot-early', '--bot', standalone ? '--mode idle --standalone' : '--mode idle', '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],
   ];
+}
+
+/** Browser auto-open: off with --no-browser, VEXBOT_NO_BROWSER=1 or viewer.open_browser=false in config/settings.json. */
+function shouldOpenBrowser(opts = {}, env = process.env, settings = {}) {
+  if (opts.noBrowser || (env.VEXBOT_NO_BROWSER && env.VEXBOT_NO_BROWSER !== '0')) return false;
+  return !(settings.viewer && settings.viewer.open_browser === false);
 }
 
 /** Brain selection for the menu entries that use one (flags in scripts, prompts when interactive, else the remembered brain). */
@@ -314,7 +324,7 @@ async function main() {
   }
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
   const child = spawn(cmd, args, { cwd: ROOT, stdio: 'inherit' });
-  if (!process.env.VEXBOT_NO_BROWSER) openWhenReady(settings.viewer.port);
+  if (shouldOpenBrowser(opts, process.env, settings)) openWhenReady(settings.viewer.port);
   process.on('SIGINT', () => {}); // Ctrl+C reaches the supervisor too; it does the staged clean shutdown of Python, the bot server and Paper
   for (const sig of ['SIGTERM', 'SIGHUP']) process.on(sig, () => child.exitCode === null && child.kill('SIGTERM')); // closing the terminal / `kill` also tears everything down
   child.on('error', (e) => {
@@ -331,4 +341,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { openWhenReady, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };
+module.exports = { openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };

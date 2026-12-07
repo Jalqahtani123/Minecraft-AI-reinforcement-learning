@@ -865,7 +865,17 @@ async function loadScreenBinds() {
     $('screen-binds-src').textContent = 'Could not read the Minecraft keybinds (defaults W A S D, Space, Ctrl, Shift, mouse buttons are used).';
   }
 }
+$('screen-nameplate').addEventListener('change', async (e) => {
+  try {
+    const r = await post('/api/screen/target', { require_nameplate: e.target.checked });
+    status('wizard-status', r.message, 'ok');
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    status('wizard-status', err.message, 'err');
+  }
+});
 function showScreenBinds(b) {
+  if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
   const table = $('screen-binds');
   table.textContent = '';
