@@ -10,7 +10,7 @@ const { persistArenaCount, validateCount, validateTeamSize } = require('./counts
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MODES = ['idle', 'mannequin', 'scripted', 'selfplay', 'play', 'screen'];
+const MODES = ['idle', 'mannequin', 'scripted', 'selfplay', 'play', 'match', 'screen'];
 const SOLO_MODES = ['play', 'screen']; // no arenas
 const BOT_NAME = /^(Red|Blue)(_\d+|\d+_\d+)$/;
 
@@ -32,6 +32,7 @@ class Manager {
     this.kit = presetName(cfg.kit.preset);
     this.play = null;
     this.target = null; // {host, port, auth} for play; null = the configured server
+    this.matchTarget = null; // 1v1 Match: {host, port} of the server to connect to; null = Localhost Only (local PaperMC arena)
     this.notice = null; // last problem shown in the dashboard banner {level, text, t}
     this.launch = opts.launch || 'idle'; // the view the launcher asked for (the dashboard opens it directly, no chooser)
     this.standalone = !!opts.standalone; // Screen Control: no PaperMC until Training / Fight Bot asks for it
@@ -49,12 +50,17 @@ class Manager {
     this._lock = Promise.resolve();
   }
 
+  /** No arenas right now: play / screen, or a match on another server (its bots are a PlaySession). */
+  _solo() {
+    return SOLO_MODES.includes(this.mode) || (this.mode === 'match' && !!this.play);
+  }
+
   arenaCount() {
-    return SOLO_MODES.includes(this.mode) ? 0 : this.arenas.length || this.count;
+    return this._solo() ? 0 : this.arenas.length || this.count;
   }
 
   currentArena() {
-    return SOLO_MODES.includes(this.mode) ? null : this.arenas[this.watchIndex - 1] || null;
+    return this._solo() ? null : this.arenas[this.watchIndex - 1] || null;
   }
 
   /** Show a problem (join error, kick, ...) in the dashboard banner; the UI translates it to plain English. */
@@ -79,7 +85,7 @@ class Manager {
   }
 
   isBotName(name) {
-    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || /^PvpBot(_\d+)?$/.test(name);
+    return BOT_NAME.test(name) || name === this.cfg.server.referee_name || /^Pvp(Bot|Red|Blue)(_\d+)?$/.test(name);
   }
 
   /**
@@ -147,8 +153,18 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target }) {
     if (kit) this.setKit(kit);
+    if (mode === 'match') {
+      // 1v1 Match (no training): Localhost Only = one arena on the local PaperMC (started on demand); Connect to Server = the Red and
+      // Blue bots join host:port directly and no local PaperMC is needed. Python drives both teams with their own brains.
+      const next = target === 'server' && host ? { host: String(host), port: Number(port) || 25565, auth: 'offline' } : null;
+      this.matchTarget = next && !this.isHomeServer(next) ? next : null;
+      return this.setMode('match', 'stand', 'python', 1, t).catch((err) => {
+        this.report(`could not start the match: ${err.message}`);
+        throw err;
+      });
+    }
     if (bots) this.playBots = validateTeamSize(bots);
     if (mode === 'play' && !this.external) {
       const next = host ? { host: String(host), port: Number(port) || 25565, auth: microsoft ? 'microsoft' : 'offline' } : null;
@@ -173,8 +189,16 @@ class Manager {
     return this._enqueue(() => this._setMode(mode, variant, source, n, teamSize));
   }
 
+  _matchKey() {
+    return this.matchTarget ? `match:${this.matchTarget.host}:${this.matchTarget.port}:${this.teamSize}` : 'match:home';
+  }
+
   _isActive(mode) {
     if (mode === 'idle') return true;
+    if (mode === 'match') {
+      if (this.matchTarget) return !!(this.play && this.play.active && this.play.targetKey === this._matchKey());
+      return !this.play && this.arenas.length > 0 && this.arenas.every((a) => a.started && a.mode === 'selfplay');
+    }
     if (mode === 'play') return !!(this.play && this.play.active && this.play.targetKey === this._targetKey() && this.play.agents.length === this.playBots);
     if (mode === 'screen') return this.mode === 'screen';
     return this.arenas.length > 0 && this.arenas.every((a) => a.started);
@@ -191,7 +215,7 @@ class Manager {
 
   async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
-    const remote = mode === 'play' && this.target; // another server: no need for the local referee
+    const remote = (mode === 'play' && this.target) || (mode === 'match' && this.matchTarget); // another server: no local referee
     if (mode !== 'idle' && mode !== 'screen' && !remote && !this.serverReady) { // Screen Control never needs PaperMC
       if (this.standalone) await this.ensureLocalServer(); // Training / Fight Bot (home server) need PaperMC
       else if (this._ready) await this._ready;
@@ -238,6 +262,34 @@ class Manager {
         }
         break;
       }
+      case 'match':
+        if (this.matchTarget) {
+          this.shutdownArenas();
+          const key = this._matchKey();
+          if (this.play && this.play.targetKey !== key) await this._stopSolo();
+          if (!this.play) {
+            const t = this.matchTarget;
+            const cfg = { ...this.cfg, server: { ...this.cfg.server, host: t.host, port: t.port, auth: t.auth } };
+            this.play = new PlaySession(cfg, new NullReferee(), (u) => this.isBotName(u), {
+              external: true,
+              teams: { red: this.teamSize, blue: this.teamSize },
+              kit: this.kit,
+              onProblem: (text, level) => this.report(text, level),
+            });
+            this.play.targetKey = key;
+          }
+          try {
+            await this.play.start();
+          } catch (err) {
+            await this._stopSolo();
+            throw err;
+          }
+        } else {
+          await this._stopSolo();
+          await this.ensureArenas(1, this.teamSize); // one arena you can join and watch at 127.0.0.1:25565
+          await Promise.all(this.arenas.map((a) => a.setMode('selfplay', variant)));
+        }
+        break;
       case 'screen':
         // Screen Control is client-side: Python captures your Minecraft window (rl/screen_vision.py) and sends the input.
         // Node only shows the dashboard; no bot joins any server and no arenas run.
@@ -344,7 +396,7 @@ class Manager {
   /** Initial observations for all arenas (resets any arena that needs it, in parallel). */
   async resetAll() {
     await this._lock;
-    if (this.mode === 'play') return this.play ? [this.play.collect()] : [];
+    if (this.mode === 'play' || (this.mode === 'match' && this.play)) return this.play ? [this.play.collect()] : [];
     if (this.mode === 'idle' || this.mode === 'screen') return this._blank();
     await Promise.all(this.arenas.filter((a) => a.wantsReset()).map((a) => a.reset()));
     return this.arenas.map((a) => a.freshResult());
@@ -356,12 +408,12 @@ class Manager {
    */
   async stepAll(red, blue) {
     const stepMs = this.cfg.episode.step_ms;
-    if (this.mode === 'play') {
+    if (this.mode === 'play' || (this.mode === 'match' && this.play)) {
       if (!this.play || this.paused) {
         await sleep(stepMs);
         return this.play ? [this.play.blank()] : [];
       }
-      this.play.applyActions((red && red[0]) || []);
+      this.play.applyActions((red && red[0]) || [], (blue && blue[0]) || []);
       await sleep(stepMs);
       return [this.play.collect()];
     }

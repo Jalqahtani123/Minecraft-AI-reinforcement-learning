@@ -1,9 +1,9 @@
 'use strict';
 
 // Entry point:
-//   node bot/index.js [--arenas N] [--mode idle|mannequin|scripted|selfplay|play|screen] [--variant stand|strafe|jump]
+//   node bot/index.js [--arenas N] [--mode train|screen|match (launcher views) | idle|mannequin|scripted|selfplay|play]
 //   node bot/index.js [--team-size 1-10] ...                                (Team A vs Team B arenas)
-//   node bot/index.js --mode idle --wait-server                             (START.bat: dashboard first)
+//   node bot/index.js --mode train --wait-server   (START.bat option 1: dashboard first, opens in Training; --mode screen = option 2)
 //   node bot/index.js --mode play --external --host <host> --port <port> [--bots k] [--microsoft]
 
 const { load } = require('./config');
@@ -11,7 +11,8 @@ const { Manager, MODES } = require('./manager');
 const { Bridge } = require('./bridge');
 const log = require('./log');
 
-const LAUNCH_VIEWS = ['train', 'screen', 'play', 'idle'];
+// START.bat / start.sh choice -> the dashboard view it opens directly (the bot server itself starts idle; Python starts the work).
+const LAUNCH_VIEWS = ['train', 'screen', 'match'];
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -30,15 +31,16 @@ async function main() {
     if (!Number.isInteger(cfg.server.port) || cfg.server.port < 1 || cfg.server.port > 65535) throw new Error('invalid --port');
     if (flag('microsoft')) cfg.server.auth = 'microsoft';
   }
-  const mode = arg('mode', 'idle');
+  const requested = arg('mode', 'idle');
+  const launch = LAUNCH_VIEWS.includes(requested) ? requested : 'idle'; // --mode train (option 1) / --mode screen (option 2)
+  const mode = launch === 'idle' ? requested : 'idle';
   const variant = arg('variant', 'stand');
-  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
+  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${[...LAUNCH_VIEWS, ...MODES].join(', ')}`);
 
   const arenas = arg('arenas') ? Number(arg('arenas')) : undefined;
   const teamSize = arg('team-size') ? Number(arg('team-size')) : undefined;
   const bots = arg('bots') ? Number(arg('bots')) : undefined;
-  // --standalone: Screen Control, no PaperMC. --launch: the view the dashboard opens with (launcher option 1 = train, 2 = screen).
-  const launch = LAUNCH_VIEWS.includes(arg('launch')) ? arg('launch') : 'idle';
+  // --standalone: Screen Control, no PaperMC until Training / a localhost match asks for it.
   const manager = new Manager(cfg, { arenas, external, teamSize, bots, standalone: flag('standalone'), launch });
   const bridge = new Bridge(cfg, manager);
   manager.setBridge(bridge);

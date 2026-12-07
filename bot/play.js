@@ -14,10 +14,16 @@ function playNames(base, n) {
   return Array.from({ length: n }, (_, k) => (k === 0 ? base : `${base}_${k + 1}`));
 }
 
+/** Team names of a brain-vs-brain match: `PvpRed`, `PvpRed_2`, ... vs `PvpBlue`, `PvpBlue_2`, ... */
+const TEAM_BASE = { red: 'PvpRed', blue: 'PvpBlue' };
+
 /**
  * Real-match mode: k PvpBot bots (1v1, 2v2, 3v3 or NvN) join a world with human players.
  * Targets are strictly opposing players: never another PvpBot bot and, when the server uses
  * scoreboard teams, never a player on the bot's own team (entity.team !== self.team).
+ *
+ * With `opts.teams` ({red: n, blue: n}) it is a brain-vs-brain match instead (1v1 Match, Connect to Server): a Red and a Blue
+ * team of bots join the server, each team driven by its own brain, and they only target each other. Deaths count as the score.
  */
 class PlaySession {
   constructor(cfg, referee, isBotName, opts = {}) {
@@ -27,7 +33,14 @@ class PlaySession {
     this.external = !!opts.external;
     this.kit = opts.kit || 'utility';
     this.onChat = opts.onChat || null;
-    this.agents = playNames(cfg.server.play_name, opts.bots || 1).map((n) => new Agent(n, cfg, null));
+    this.teams = null;
+    if (opts.teams) {
+      this.teams = {};
+      for (const side of ['red', 'blue']) this.teams[side] = playNames(TEAM_BASE[side], opts.teams[side] || 1).map((n) => new Agent(n, cfg, null));
+      this.agents = [...this.teams.red, ...this.teams.blue];
+      this.side = new Map(this.agents.map((a) => [a.username, this.teams.red.includes(a) ? 'red' : 'blue']));
+    } else this.agents = playNames(cfg.server.play_name, opts.bots || 1).map((n) => new Agent(n, cfg, null));
+    this.score = { red: 0, blue: 0 };
     if (opts.onProblem) this.agents.forEach((a) => a.on('problem', opts.onProblem));
     this.names = new Set(this.agents.map((a) => a.username));
     this.lastScan = 0;
@@ -38,6 +51,7 @@ class PlaySession {
     if (this.active) return;
     for (const agent of this.agents) {
       await agent.connect();
+      if (this.teams) agent.bot.on('death', () => (this.score[this.side.get(agent.username) === 'red' ? 'blue' : 'red'] += 1));
       await sleep(this.agents.length > 1 ? 1000 : 0);
     }
     const lead = this.agents[0].bot;
@@ -87,6 +101,7 @@ class PlaySession {
   }
 
   isAlly(agent, name) {
+    if (this.teams) return this.side.get(name) === this.side.get(agent.username); // a match: only the other team is an enemy
     if (this.names.has(name)) return true;
     const mine = this._teamOf(agent.bot, agent.username);
     return !!mine && this._teamOf(agent.bot, name) === mine;
@@ -106,7 +121,7 @@ class PlaySession {
     let best = null;
     let bestDist = 40;
     for (const e of this._players(agent)) {
-      if (this.isAlly(agent, e.username)) continue;
+      if (this.isAlly(agent, e.username) || (this.teams && !this.side.has(e.username))) continue; // a match ignores bystanders
       const d = me.position.distanceTo(e.position);
       if (d < bestDist) {
         best = e;
@@ -129,20 +144,26 @@ class PlaySession {
     return { allies, enemies };
   }
 
-  applyActions(actions) {
-    this.agents.forEach((agent, k) => {
+  /** actions[k] for bot k (play), or red[k] / blue[k] per team (match). */
+  applyActions(actions, blue = null) {
+    const drive = (agents, acts) => agents.forEach((agent, k) => {
       const target = this.findTarget(agent);
       if (!target || !agent.alive) {
         agent.release();
         return;
       }
-      agent.act(decodeAction(actions[k], this.cfg.env), target);
+      agent.act(decodeAction(acts && acts[k], this.cfg.env), target);
     });
+    if (this.teams) {
+      drive(this.teams.red, actions);
+      drive(this.teams.blue, blue);
+    } else drive(this.agents, actions);
   }
 
   blank() {
-    const bots = this.agents.map(() => ({ obs: zeroObs(OBS_DIM), events: blankEvents(), ready: false, done: false }));
-    return { ready: false, done: false, reason: null, winner: null, red: bots, blue: [] };
+    const none = (agents) => agents.map(() => ({ obs: zeroObs(OBS_DIM), events: blankEvents(), ready: false, done: false }));
+    if (this.teams) return { ready: false, done: false, reason: null, winner: null, red: none(this.teams.red), blue: none(this.teams.blue), score: { ...this.score } };
+    return { ready: false, done: false, reason: null, winner: null, red: none(this.agents), blue: [] };
   }
 
   collect() {
@@ -150,17 +171,23 @@ class PlaySession {
       this.lastScan = Date.now();
       this.agents.forEach((a) => a.bot && a.bot.inventory && a.scanHotbar());
     }
-    const bots = this.agents.map((agent) => {
+    const look = (agent) => {
       const target = this.findTarget(agent);
       agent.drain(); // nothing is kept: play mode collects zero data
       const o = target && agent.alive ? agent.observe(target, this._counts(agent)) : null;
       return { obs: o ? o.obs : zeroObs(OBS_DIM), events: blankEvents(), ready: !!o, done: false };
-    });
+    };
+    if (this.teams) {
+      const red = this.teams.red.map(look);
+      const blue = this.teams.blue.map(look);
+      return { ready: red.some((b) => b.ready) || blue.some((b) => b.ready), done: false, reason: null, winner: null, red, blue, score: { ...this.score } };
+    }
+    const bots = this.agents.map(look);
     return { ready: bots.some((b) => b.ready), done: false, reason: null, winner: null, red: bots, blue: [] };
   }
 
   telemetry() {
-    const out = this.agents.map((a) => ({ ...a.telemetry(), team: 'TeamA' })).filter((t) => t.name);
+    const out = this.agents.map((a) => ({ ...a.telemetry(), team: this.teams && this.side.get(a.username) === 'blue' ? 'TeamB' : 'TeamA' })).filter((t) => t.name);
     const seen = new Set(out.map((t) => t.name));
     for (const agent of this.agents) {
       for (const e of this._players(agent)) {
@@ -191,4 +218,4 @@ class PlaySession {
   }
 }
 
-module.exports = { PlaySession, playNames };
+module.exports = { PlaySession, playNames, TEAM_BASE };

@@ -608,6 +608,7 @@ function updateHud(fr) {
     $('screen-vision').classList.remove('locked');
   }
   screenPreview(fr.mode === 'screen'); // the detector also runs on standby, so the preview shows before F8 / F9
+  showMatchHud(fr.mode === 'match' ? i.match : null);
   const badge = gpuText(i);
   $('gpu').textContent = badge;
   $('pill-hw').classList.toggle('cpu', badge.startsWith('CPU'));
@@ -615,9 +616,9 @@ function updateHud(fr) {
   if (i.gpu_warning && i.gpu_warning !== lastGpuWarning) showError(i.gpu_warning, 'info');
   lastGpuWarning = i.gpu_warning || null;
   $('win').textContent = pct(i.win_rate);
-  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
-  $('mode').title = STAGES[i.stage] ? `Learning stage ${STAGES[i.stage]}` : '';
-  if (fr.mode !== 'play' && fr.mode !== 'screen' && fr.mode !== 'idle' && STAGES[i.stage]) $('mode').textContent += ` ${STAGES[i.stage].split(' ')[0]}`;
+  $('mode').textContent = fr.paused ? 'PAUSED' : fr.mode === 'idle' ? 'MENU' : fr.mode === 'screen' ? 'SCREEN' : fr.mode === 'match' ? 'MATCH' : i.deterministic ? 'DUEL' : fr.mode === 'play' ? 'FIGHT' : 'LEARN';
+  $('mode').title = fr.mode === 'match' ? '1v1 Match: no training, inference only' : STAGES[i.stage] ? `Learning stage ${STAGES[i.stage]}` : '';
+  if (isTraining(fr.mode) && STAGES[i.stage]) $('mode').textContent += ` ${STAGES[i.stage].split(' ')[0]}`;
   $('btn-stop').hidden = fr.mode === 'idle';
   $('btn-duel').textContent = i.deterministic ? 'Train Mode' : 'Duel Mode';
   $('btn-duel').dataset.cmd = i.deterministic ? 'train' : 'duel';
@@ -843,8 +844,8 @@ let access = { role: 'host', can_control: true, this_pc: true };
 let lastNotice = 0;
 let wasIdle = null;
 let everStarted = false;
-/** Training reports its curriculum stage as the mode (scripted, selfplay, ...): anything but idle / play / screen is training. */
-const isTraining = (mode) => !['idle', 'play', 'screen'].includes(mode);
+/** Training reports its curriculum stage as the mode (scripted, selfplay, ...): anything but idle / play / match / screen is training. */
+const isTraining = (mode) => !['idle', 'play', 'match', 'screen'].includes(mode);
 let lastViewMode = null;
 let screenWanted = null; // null until the first frame: then launcher option 2 (launch = 'screen') opens the panel directly
 
@@ -899,7 +900,7 @@ function showScreenBinds(b) {
 /** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
 /** Highlights the current mode in the top-bar switch. */
 function markMode(mode) {
-  const on = screenWanted ? 'screen' : isTraining(mode) ? 'train' : mode === 'play' ? 'fight' : null;
+  const on = screenWanted ? 'screen' : isTraining(mode) ? 'train' : mode === 'match' ? 'match' : mode === 'play' ? 'fight' : null;
   document.querySelectorAll('[data-go]').forEach((b) => {
     b.classList.toggle('on', b.dataset.go === on);
     b.setAttribute('aria-pressed', String(b.dataset.go === on));
@@ -921,11 +922,11 @@ function openFight() {
 function updateView(fr) {
   const idle = fr.mode === 'idle';
   $('boot').hidden = fr.server_ready !== false;
-  for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false;
+  for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false; // a match on another server needs no PaperMC
   if (screenWanted === null) screenWanted = fr.launch === 'screen' || fr.mode === 'screen';
   if (!idle) everStarted = true;
   const kind = isTraining(fr.mode) ? 'train' : fr.mode; // a stage change inside training is not a new mode
-  if (kind !== lastViewMode && (kind === 'train' || kind === 'play')) screenWanted = false; // a training / fight just started
+  if (kind !== lastViewMode && ['train', 'play', 'match'].includes(kind)) screenWanted = false; // a training / match / fight just started
   lastViewMode = kind;
   if (fr.mode === 'screen') screenWanted = true;
   setScreenView(!!screenWanted);
@@ -954,6 +955,74 @@ document.querySelectorAll('.modal').forEach((m) =>
   }),
 );
 
+// ---- 1v1 Match (no training): server target + Red / Blue Team Brain ---------------------------------------------------
+const eloText = (e) => (e === null || e === undefined ? '--' : Math.round(e));
+function openMatch() {
+  setScreenView((screenWanted = false));
+  setDrawer(true);
+  showDrawerTab('match');
+  loadBrains().catch((e) => status('match-status', e.message, 'err'));
+}
+/** Both selectors list every brain in models/ plus the built-in baselines; the saved choice (config/settings.json "match") is kept. */
+function fillMatchForm(d) {
+  const f = $('match-form');
+  const saved = d.match || {};
+  for (const [side, el] of [['red', $('match-red')], ['blue', $('match-blue')]]) {
+    const keep = el.dataset.touched ? el.value : saved[`${side}_brain`] ?? '';
+    const brains = document.createElement('optgroup');
+    brains.label = 'Brains in models/';
+    brains.append(new Option(`Active brain (${d.active || 'none yet'})`, ''), ...d.models.map((m) => new Option(`${m.display_name || m.name} (Elo ${eloText(m.elo)})`, m.name)));
+    const base = document.createElement('optgroup');
+    base.label = 'Built-in baselines';
+    base.append(...(d.baselines || ['standing_dummy', 'random']).map((b) => new Option(b === 'standing_dummy' ? 'standing_dummy (stands still)' : 'random (random buttons)', b)));
+    el.replaceChildren(brains, base);
+    el.value = [...el.options].some((o) => o.value === keep) ? keep : '';
+  }
+  if (!f.dataset.loaded) {
+    f.dataset.loaded = '1';
+    const target = saved.target === 'server' ? 'server' : 'local';
+    f.querySelector(`[name="target"][value="${target}"]`).checked = true;
+    if (saved.host) f.elements.host.value = saved.host;
+    if (saved.port) f.elements.port.value = saved.port;
+    if (saved.team_size) f.elements.team_size.value = String(Math.min(2, saved.team_size));
+    showMatchTarget();
+  }
+}
+function showMatchTarget() {
+  $('match-server').hidden = $('match-form').elements.target.value !== 'server';
+}
+$('match-form').addEventListener('change', (e) => {
+  if (e.target.name === 'target') showMatchTarget();
+  if (e.target.tagName === 'SELECT') e.target.dataset.touched = '1';
+});
+$('match-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = { mode: 'match', target: f.get('target'), host: f.get('host'), port: f.get('port'), team_size: Number(f.get('team_size')),
+    red_brain: f.get('red_brain'), blue_brain: f.get('blue_brain'), kit: f.get('kit') };
+  if (body.target === 'server' && !String(body.host || '').trim()) return status('match-status', 'Enter the Server Host / IP (or pick Localhost Only)', 'err');
+  screenWanted = false;
+  startMode(body, 'Starting the match (no training)', 'match-status');
+});
+$('match-stop').addEventListener('click', async () => {
+  try {
+    await post('/api/stop', {});
+    status('match-status', 'Match stopped - nothing was learned or saved', 'ok');
+  } catch (err) {
+    status('match-status', err.message, 'err');
+  }
+});
+/** HUD while a match runs: both team brains with their Elo, and the score. */
+function showMatchHud(mt) {
+  document.body.classList.toggle('match-mode', !!mt);
+  $('team-a-title').textContent = mt ? `RED: ${mt.red.brain} (Elo ${eloText(mt.red.elo)})` : 'TEAM A';
+  $('team-b-title').textContent = mt ? `BLUE: ${mt.blue.brain} (Elo ${eloText(mt.blue.elo)})` : 'TEAM B';
+  $('match-score').hidden = !mt;
+  if (mt) {
+    $('match-score').textContent = `${mt.team_size}v${mt.team_size} MATCH on ${mt.where} | Red ${mt.score.red} : ${mt.score.blue} Blue${mt.score.draws ? ` | draws ${mt.score.draws}` : ''} | no training`;
+  }
+}
+
 async function startMode(body, label, where = 'quick-status') {
   status(where, `${label}...`);
   $('banner').hidden = true;
@@ -973,6 +1042,7 @@ const startLearning = () => {
 };
 $('go-train').addEventListener('click', () => (isTraining(run.mode) ? setScreenView((screenWanted = false)) : startLearning()));
 $('go-fight').addEventListener('click', openFight);
+$('go-match').addEventListener('click', openMatch);
 $('go-screen').addEventListener('click', () => setScreenView((screenWanted = true)));
 $('screen-close').addEventListener('click', () => setScreenView((screenWanted = false)));
 $('fight-form').addEventListener('submit', (e) => {
@@ -1373,6 +1443,7 @@ async function fetchBrains() {
 async function loadBrains() {
   const d = await fetchBrains();
   fillBrainSelect(d);
+  fillMatchForm(d);
   const list = $('brain-list');
   list.replaceChildren();
   if (!d.models.length) list.innerHTML = '<li><span class="meta">No brains yet. Create one above, or press Start and the first one is saved automatically.</span></li>';

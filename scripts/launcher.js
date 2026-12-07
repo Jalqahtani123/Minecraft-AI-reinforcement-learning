@@ -206,11 +206,13 @@ function openWhenReady(port, tries = 120) {
   attempt(tries);
 }
 
-/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / Fight Bot is chosen later.
- *  --launch tells the dashboard which view to open directly (option 1: training, option 2: the Screen Control panel), no chooser. */
+/** Screen Control (mode 'screen') runs standalone: dashboard + worker only; PaperMC starts only if Training / a match is chosen later.
+ *  The menu choice goes to the bot server as --mode train (option 1) / --mode screen (option 2): the dashboard opens that view
+ *  directly, with no welcome or mode question. */
 function supervisorCommand(request) {
   const standalone = request.mode === 'screen';
-  const bot = `--mode idle${standalone ? ' --standalone' : ''} --launch ${request.mode || 'idle'}`;
+  const view = ['train', 'screen'].includes(request.mode) ? request.mode : 'idle';
+  const bot = `--mode ${view}${standalone ? ' --standalone' : ''}`;
   return [
     process.execPath,
     [path.join('scripts', 'supervisor.js'), ...(standalone ? ['--lazy-server'] : ['--local-server']), '--bot-early', '--bot', bot, '--bot-log', path.join('logs', 'bot.log'), '--', findPython(), '-m', 'rl.hub', '--request', JSON.stringify(request)],

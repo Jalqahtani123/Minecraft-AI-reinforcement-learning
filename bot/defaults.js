@@ -152,6 +152,14 @@ const CANONICAL_SETTINGS = deepFreeze({
   "play": {
     "skill": 10
   },
+  "match": {
+    "target": "local",
+    "host": "",
+    "port": 25565,
+    "team_size": 1,
+    "red_brain": "",
+    "blue_brain": "standing_dummy"
+  },
   "screen": {
     "fps": 30,
     "detect_width": 320,

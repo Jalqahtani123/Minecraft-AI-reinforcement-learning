@@ -20,12 +20,12 @@ const launcher = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'scripts
 test('option 2 plans a standalone run: no PaperMC (--lazy-server); training, duel and the dashboard menu still start it', () => {
   const [, screenArgs] = supervisorCommand(buildPlan(2, {}, { server: { port: 25565 } }).request);
   assert.ok(screenArgs.includes('--lazy-server') && !screenArgs.includes('--local-server'), screenArgs.join(' '));
-  assert.ok(screenArgs.includes('--mode idle --standalone --launch screen'), screenArgs.join(' '));
+  assert.ok(screenArgs.includes('--mode screen --standalone'), screenArgs.join(' '));
   for (const request of [{ mode: 'train' }, { mode: 'play' }, { mode: 'idle' }]) {
     const args = supervisorCommand(request)[1];
     assert.ok(args.includes('--local-server') && !args.includes('--lazy-server'), request.mode);
     assert.ok(!args.join(' ').includes('--standalone'));
-    assert.ok(args.includes(`--mode idle --launch ${request.mode}`), 'the dashboard opens this view directly');
+    assert.ok(args.includes(`--mode ${request.mode === 'train' ? 'train' : 'idle'}`), 'the dashboard opens this view directly');
   }
   const out = launcher('--choice', '2');
   assert.strictEqual(out.status, 0, out.stderr);

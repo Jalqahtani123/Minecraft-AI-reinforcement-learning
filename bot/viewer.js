@@ -24,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
-const { ROOT, persistRequireNameplate } = require('./config');
+const { ROOT, persistRequireNameplate, updateSettings } = require('./config');
 const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { runPython } = require('./python');
@@ -101,8 +101,28 @@ function parseServer(text) {
   return { host, port };
 }
 
+/** Built-in sparring baselines a match team can use instead of a brain folder (they never load or change anything on disk). */
+const BASELINES = ['standing_dummy', 'random'];
+
+/** 1v1 Match form -> validated settings: {target, host, port, team_size, red_brain, blue_brain}. `brains` = folders in models/. */
+function parseMatch(body = {}, brains = []) {
+  const target = String(body.target || 'local').toLowerCase();
+  if (target !== 'local' && target !== 'server') throw new Error('target must be local (Localhost Only) or server (Connect to Server)');
+  let host = String(body.host || '').trim();
+  let port = 25565;
+  if (target === 'server' && !host) throw new Error('enter the Server Host / IP to connect to (or pick Localhost Only)');
+  if (host) ({ host, port } = parseServer(`${host}:${body.port === undefined || body.port === '' ? 25565 : body.port}`)); // kept for next time
+  const teamSize = validateTeamSize(parseInt(String(body.team_size || body.team || 1).split('v')[0], 10));
+  const pick = (v, side) => {
+    const name = String(v === undefined || v === null ? '' : v).trim();
+    if (name && !BASELINES.includes(name) && !brains.includes(name)) throw new Error(`${side} Team Brain "${name}" is not in models/ (and not a built-in baseline: ${BASELINES.join(', ')})`);
+    return name; // "" = the active brain
+  };
+  return { target, host, port, team_size: teamSize, red_brain: pick(body.red_brain, 'Red'), blue_brain: pick(body.blue_brain, 'Blue') };
+}
+
 /** Wizard card -> mode request for Python (pushed over the bridge). Throws on bad input. */
-function buildStartRequest(body = {}) {
+function buildStartRequest(body = {}, brains = []) {
   const mode = String(body.mode || '').toLowerCase();
   if (mode === 'train') {
     // No stage: resume the 6-stage learning cycle where the saved brain left off (stage 1 on a fresh install).
@@ -123,11 +143,17 @@ function buildStartRequest(body = {}) {
     }
     return req;
   }
+  if (mode === 'match') {
+    // 1v1 Match (no training): inference only, deterministic; each team runs its own brain (or a baseline).
+    const kit = String(body.kit || 'sword').toLowerCase();
+    presetName(kit);
+    return { type: 'mode', mode: 'match', ...parseMatch(body, brains), kit, source: 'dashboard' };
+  }
   if (mode === 'screen') {
     // Client-side screen capture: no server, no host / port and no player name (the opponent is found on screen).
     return { type: 'mode', mode: 'screen', source: 'dashboard' };
   }
-  throw new Error('mode must be train, fight or screen');
+  throw new Error('mode must be train, match, fight or screen');
 }
 
 class Viewer {
@@ -332,7 +358,7 @@ class Viewer {
       fighters = arena.telemetry();
       center = arena.center;
     } else {
-      const solo = m.mode === 'play' ? m.play : null;
+      const solo = m.mode === 'play' || m.mode === 'match' ? m.play : null;
       if (solo && solo.active) {
         fighters = solo.telemetry();
         const first = fighters[0];
@@ -477,7 +503,7 @@ class Viewer {
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
-        return send(res, 200, this.models.list());
+        return send(res, 200, { ...this.models.list(), baselines: BASELINES, match: this.cfg.match || null });
       }
       return res.writeHead(404).end();
     }
@@ -608,11 +634,23 @@ class Viewer {
         await m.watch(parseInt(body.arena, 10));
         return {};
       case '/api/start': {
-        const msg = buildStartRequest(body);
+        const msg = buildStartRequest(body, this.models.names());
         if (msg.mode === 'screen' && !this._isThisPc(req)) {
           throw fail(403, 'Screen control moves the mouse and keyboard of this PC, so it can only be started from this PC (http://localhost:3001).');
         }
-        if (m.standalone && m.localServer === 'off' && msg.mode !== 'screen') {
+        if (msg.mode === 'match') {
+          const { type, mode, source, kit, ...match } = msg; // remembered for the next match (config/settings.json "match")
+          if (!match.host) {
+            delete match.host; // Localhost Only without a host keeps the saved Connect to Server host / port
+            delete match.port;
+          }
+          updateSettings(this.settingsFile, (st) => {
+            st.match = { ...(st.match || {}), ...match };
+          });
+          this.cfg.match = { ...(this.cfg.match || {}), ...match };
+        }
+        const needsLocal = msg.mode !== 'screen' && !(msg.mode === 'match' && msg.target === 'server');
+        if (m.standalone && m.localServer === 'off' && needsLocal) {
           try {
             m.ensureLocalServer().catch((e) => m.report(`could not start the local server: ${e.message}`));
           } catch (e) {
@@ -621,7 +659,13 @@ class Viewer {
         }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         m.notice = null;
-        const label = { train: 'Starting the learning cycle', play: `Sending ${msg.bots} MC-RL-bot bot(s) to ${msg.host}:${msg.port}`, screen: 'Starting Screen Control' }[msg.mode];
+        const where = msg.target === 'server' ? `${msg.host}:${msg.port}` : 'localhost (join 127.0.0.1:25565 to watch)';
+        const label = {
+          train: 'Starting the learning cycle',
+          match: `Starting a ${msg.team_size}v${msg.team_size} match on ${where}: Red ${msg.red_brain || 'active brain'} vs Blue ${msg.blue_brain || 'active brain'} (no training)`,
+          play: `Sending ${msg.bots} MC-RL-bot bot(s) to ${msg.host}:${msg.port}`,
+          screen: 'Starting Screen Control',
+        }[msg.mode];
         return { message: `${label}...` };
       }
       case '/api/screen/target': {
@@ -653,4 +697,4 @@ class Viewer {
   }
 }
 
-module.exports = { Viewer, lanAddresses, parseServer, buildStartRequest };
+module.exports = { Viewer, lanAddresses, parseServer, parseMatch, buildStartRequest, BASELINES };

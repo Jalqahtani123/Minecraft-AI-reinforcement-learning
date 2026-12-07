@@ -37,6 +37,7 @@ module.exports = String.raw`<!doctype html>
     <div class="actions">
       <div class="modeswitch go" id="mode-go" role="group" aria-label="Switch mode">
         <button type="button" id="go-train" data-go="train" data-control title="Start (or resume) the learning cycle">Training</button>
+        <button type="button" id="go-match" data-go="match" data-control title="Red Team Brain vs Blue Team Brain: deterministic, inference only, nothing is learned or saved">1v1 Match</button>
         <button type="button" id="go-fight" data-go="fight" data-control title="Send the bot to a Minecraft server or your Open-to-LAN world (1v1 - 10v10)">Fight Bot</button>
         <button type="button" id="go-screen" data-go="screen" data-thispc title="Let the brain play through your own Minecraft window (F8 / F9 start / stop)">Screen Control</button>
       </div>
@@ -133,8 +134,9 @@ module.exports = String.raw`<!doctype html>
 
     <div id="hud-left">
       <section id="teams">
-        <div class="team a"><h4>TEAM A</h4><div id="team-a"></div></div>
-        <div class="team b"><h4>TEAM B</h4><div id="team-b"></div></div>
+        <div id="match-score" class="matchscore" hidden></div>
+        <div class="team a"><h4 id="team-a-title">TEAM A</h4><div id="team-a"></div></div>
+        <div class="team b"><h4 id="team-b-title">TEAM B</h4><div id="team-b"></div></div>
       </section>
       <div id="keys" aria-label="Live keystrokes">
         <div class="row"><kbd data-key="w">W</kbd></div>
@@ -153,6 +155,7 @@ module.exports = String.raw`<!doctype html>
       <div class="tabs" role="tablist">
         <button type="button" id="drawer-close" class="ghost" aria-label="Collapse the control hub" title="Collapse">&times;</button>
         <button role="tab" data-tab="deploy" class="on">Deploy</button>
+        <button role="tab" data-tab="match">1v1 Match</button>
         <button role="tab" data-tab="brains">Brains &amp; Skills</button>
         <button role="tab" data-tab="tuning" class="adv">Tuning</button>
         <button role="tab" data-tab="telemetry" class="adv">Telemetry</button>
@@ -172,6 +175,28 @@ module.exports = String.raw`<!doctype html>
           </form>
         </section>
 
+        <section class="tab" data-pane="match" data-locked hidden>
+          <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
+          <h3>1v1 Match (No Training) <small>Red Team Brain vs Blue Team Brain: deterministic, inference only. No weights, Elo or files are changed and no learning stage runs.</small></h3>
+          <form id="match-form" class="stack" autocomplete="off">
+            <fieldset id="match-target" class="targets">
+              <legend>Server</legend>
+              <label class="check"><input type="radio" name="target" value="local" checked> <b>Localhost Only (Test)</b> <small>One arena on the local PaperMC server (127.0.0.1:25565, started if needed). Join localhost in Minecraft to watch or test.</small></label>
+              <label class="check"><input type="radio" name="target" value="server"> <b>Connect to Server</b> <small>The Red and Blue bots join your server or LAN world directly; no local PaperMC is started.</small></label>
+            </fieldset>
+            <div id="match-server" class="pair" hidden>
+              <label class="field">Server Host / IP <input name="host" spellcheck="false" placeholder="play.example.net or 192.168.1.20" aria-label="Server host or IP"></label>
+              <label class="field">Port <input name="port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
+            </div>
+            <label class="field">Team Size <select name="team_size" aria-label="Team size"><option value="1">1v1</option><option value="2">2v2</option></select></label>
+            <label class="field team-red">Red Team Brain <select name="red_brain" id="match-red" aria-label="Red Team Brain"></select></label>
+            <label class="field team-blue">Blue Team Brain <select name="blue_brain" id="match-blue" aria-label="Blue Team Brain"></select></label>
+            <label class="field">Kit <select name="kit" aria-label="Match kit"><option value="sword">Sword</option><option value="axe">Axe + Shield</option><option value="utility">Full Utility</option></select></label>
+            <button type="submit" class="primary" id="match-start">Start Match</button>
+            <button type="button" id="match-stop">Stop Match</button>
+            <span id="match-status" class="status" role="status"></span>
+          </form>
+        </section>
         <section class="tab" data-pane="brains" data-locked hidden>
           <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
 <h3>AI Brains &amp; Skills</h3>

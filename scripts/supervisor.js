@@ -239,7 +239,7 @@ async function main() {
       const onBotMessage = opts.lazyServer
         ? (m) => {
             if (m && m.type === 'start-local-server' && !server && !state.aborting) {
-              log('Training / Fight Bot requested the local Minecraft server: starting PaperMC');
+              log('Training / 1v1 Match / Fight Bot requested the local Minecraft server: starting PaperMC');
               startLocalServer(true, (child) => {
                 server = child;
               })

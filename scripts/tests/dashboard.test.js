@@ -297,6 +297,6 @@ test('no startup mode chooser: option 1 opens in Training, option 2 straight int
   assert.match(view, /fr\.launch === 'screen'/);
   assert.match(app, /\$\('go-fight'\)\.addEventListener\('click', openFight\)/);
   assert.match(read('bot', 'viewer.js'), /launch: m\.launch \|\| 'idle'/);
-  assert.match(read('bot', 'index.js'), /LAUNCH_VIEWS\.includes\(arg\('launch'\)\)/);
+  assert.match(read('bot', 'index.js'), /LAUNCH_VIEWS\.includes\(requested\)/);
   assert.match(require('../../bot/ui/style'), /body\.screen-view #scene/);
 });

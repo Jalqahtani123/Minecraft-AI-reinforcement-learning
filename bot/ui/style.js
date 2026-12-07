@@ -298,6 +298,23 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
 .modeswitch.go button { padding: 5px 11px; }
 .modeswitch.go button.on { background: var(--green, #22c55e); color: #03121a; font-weight: 700; }
 .modeswitch.go button:disabled { opacity: .45; }
+/* 1v1 Match (no training): server target, Red / Blue Team Brain, score in the HUD */
+.targets { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px 8px; margin: 0; min-width: 0; }
+.targets legend { color: var(--dim); font-size: 12px; padding: 0 4px; }
+.targets label.check { align-items: flex-start; flex-wrap: wrap; margin: 4px 0; }
+.targets label.check small { flex-basis: 100%; padding-left: 20px; }
+.pair { display: grid; grid-template-columns: 1fr 96px; gap: 8px; }
+.pair[hidden] { display: none; }
+label.team-red { color: #f87171; font-weight: 700; }
+label.team-blue { color: #60a5fa; font-weight: 700; }
+.matchscore { position: absolute; top: -26px; left: 0; white-space: nowrap; font-weight: 700; font-size: 12px; letter-spacing: .04em; color: var(--text, #e5e7eb); }
+.matchscore[hidden] { display: none; }
+body.match-mode #teams { position: relative; margin-top: 26px; }
+body.match-mode .team.a h4 { color: #f87171; }
+body.match-mode .team.b h4 { color: #60a5fa; }
+body.match-mode .slider:has(#brain-select) { display: none; }
+/* a match learns and saves nothing: hide the training-only controls (Save Brain, arena count, reward preset, skill train / freeze) */
+body.match-mode #btn-save, body.match-mode .slider:has(#arena-range), body.match-mode .slider:has(#preset-select), body.match-mode #core-skills { display: none; }
 /* Screen Control panel: takes the place of the 3D view (the arena canvas and its HUD are hidden, never covered) */
 body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left { display: none; }
 #screen-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
