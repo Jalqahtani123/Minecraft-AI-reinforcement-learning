@@ -450,4 +450,44 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   #topbar .pills { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
   .conn span { max-width: 62vw; }
 }
+
+/* Compact HUD (desktop, 1280 px windows and 125-150 % Windows display scaling): the KPI cards sit 8 px under the top bar and
+   the arena strip 8 px under the hero, with no empty band; every button and select keeps its whole text (wraps, never clips). */
+@media (min-width: 761px) {
+  #topbar { min-height: 46px; padding: 5px 10px; gap: 8px; row-gap: 5px; }
+  .brand { font-size: 14px; letter-spacing: .14em; }
+  #topbar .modeswitch button { padding: 4px 10px; font-size: 12px; }
+  .pill { padding: 1px 8px; min-width: 0; }
+  .pill b { font-size: 12px; }
+  .conn { height: 26px; padding: 0 10px; font-size: 11px; }
+  .actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; min-width: 0; }
+  .actions > button { padding: 5px 10px; font-size: 12px; }
+  #mode-go { flex-wrap: wrap; }
+
+  #hero { display: grid; grid-template-columns: minmax(330px, 3fr) minmax(0, 8fr); grid-template-areas: "kpis quick" "kpis core";
+    align-items: start; gap: 8px 10px; padding: 8px 10px; max-height: none; overflow: visible; }
+  #hero > .kpis { grid-area: kpis; align-self: stretch; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 6px 8px; } /* 2 x 2 beside the controls */
+  #hero > .quick { grid-area: quick; }
+  #hero > .coreline { grid-area: core; margin-top: 0; gap: 8px; }
+  .kpi { padding: 5px 10px; display: flex; flex-direction: column; justify-content: center; }
+  .kpi label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi b { font-size: 20px; line-height: 1.2; }
+  .quick { gap: 6px; align-items: center; }
+  .quick > * { flex: none; }
+  .quick button, .seg button { padding: 4px 10px; font-size: 12px; }
+  label.slider, .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
+  label.slider input[type="range"] { width: 90px; }
+  .quick select, .coreskill select { field-sizing: content; min-width: 6em; max-width: 30ch; padding: 3px 6px; font-size: 12px; }
+  .coreskill { padding: 2px 4px 2px 10px; }
+  .savechip { padding: 3px 10px; font-size: 11px; }
+
+  #arenas { height: 34px; padding: 0 10px; }
+  #app { grid-template-rows: auto auto 34px minmax(0, 1fr); }
+}
+/* below ~1180 px of CSS width (a 1280 px window at 125-150 %): one full-width row each, controls flow on as many lines as needed */
+@media (min-width: 761px) and (max-width: 1180px) {
+  #hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "kpis" "quick" "core"; }
+  #hero > .kpis { align-self: start; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: auto; }
+  .kpi small { font-size: 10px; }
+}
 `;

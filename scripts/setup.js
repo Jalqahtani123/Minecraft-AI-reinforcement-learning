@@ -12,6 +12,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { npmCommand } = require('../bot/python');
 
 const isWin = process.platform === 'win32';
 
@@ -32,7 +33,8 @@ const MESSAGES = {
 
 /** Runs a command without ever throwing; stdout and stderr are merged because `java -version` writes to stderr. */
 function probe(cmd, args) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 20000, windowsHide: true, shell: isWin && /^(npm|npx)$/i.test(cmd) });
+  const [c, a] = cmd === 'npm' ? npmCommand(args) : [cmd, args]; // never `shell: true` with an args array (Node DEP0190)
+  const r = spawnSync(c, a, { encoding: 'utf8', timeout: 20000, windowsHide: true });
   return { ok: !r.error && r.status === 0, status: r.status, text: `${r.stdout || ''}\n${r.stderr || ''}`.trim() };
 }
 

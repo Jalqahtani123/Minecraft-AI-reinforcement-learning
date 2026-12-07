@@ -11,7 +11,8 @@
 //
 //   1 Start Training   2 Screen Control Mode   3 Setup / Repair Environment   4 Update Repository
 //   Brains, sparring opponents, arena count, skills, duels and rewards are all managed live on the dashboard
-//   (http://localhost:3001), so the menu stays at these four. Hidden aliases for scripts: --choice 5 (duel), 6 (dashboard only).
+//   (http://localhost:3001), so the menu stays at these four and never asks for a brain (the saved active one is used;
+//   default_brain is started only when models/ is empty). Only option 1 asks one question: the parallel-arena count. Hidden aliases for scripts: --choice 5 (duel), 6 (dashboard only).
 //
 // Runs the upfront prerequisite check (Java 21+, Python 3.10+, Node.js 18+) first, guides through setup on a first run,
 // migrates legacy .zip checkpoints into brain folders and hands over to scripts/supervisor.js (Paper server + bot server
@@ -95,8 +96,6 @@ function migrateLegacy(models) {
   if (r.status !== 0 && zips.length) console.log('(could not convert the old checkpoints now; training will retry when it starts)');
 }
 
-const fmtBrain = (b, i) => `  ${String(i + 1).padStart(2)}) ${b.name.padEnd(24)} Elo ${b.elo === null ? '--' : Math.round(b.elo)}  ${Number(b.total_steps).toLocaleString()} steps`;
-
 function makeAsk() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   let closed = false;
@@ -110,42 +109,6 @@ function makeAsk() {
       rl.once('close', () => resolve(fallback));
     });
   return { ask, close: () => rl.close() };
-}
-
-/** "3", "default_brain" or "" -> brain name (or the fallback). */
-function resolveBrain(models, answer, fallback) {
-  const brains = models.names();
-  if (!answer) return fallback;
-  if (/^\d+$/.test(answer)) return brains[Number(answer) - 1] || null;
-  return brains.includes(answer) ? answer : null;
-}
-
-async function pickBrain(models, ask, label, { allowNew = false, allowNone = false } = {}) {
-  const brains = models.brains();
-  const sel = models.selection();
-  if (brains.length) {
-    console.log('\nBrains in models/ (no size or count limit):');
-    brains.forEach((b, i) => console.log(fmtBrain(b, i)));
-  } else console.log('\nNo brains yet - a new one is created automatically.');
-  const hint = ['number or name', allowNew ? 'N = new brain' : '', allowNone ? 'Enter = none' : `Enter = ${sel.active}`].filter(Boolean).join(', ');
-  for (;;) {
-    const a = await ask(`${label} (${hint}): `, allowNone ? '' : sel.active);
-    if (allowNew && /^n$/i.test(a)) return { create: await newName(models, ask) };
-    if (allowNone && !a) return { name: null };
-    const name = resolveBrain(models, a, sel.active);
-    if (name) return { name };
-    console.log('  not a brain in the list, try again');
-  }
-}
-
-async function newName(models, ask) {
-  for (;;) {
-    const name = await ask('Name for the new brain (letters, digits, _ - .): ', 'my_brain');
-    if (validName(name) && !['trash_backups', 'backup_pre_refactor', 'backups'].includes(name.toLowerCase())) {
-      if (models.has(name)) console.log('  that brain already exists - pick it from the list instead');
-      else return name;
-    } else console.log('  use letters, digits, _ - . (max 64 characters)');
-  }
 }
 
 function parseArenas(value) {
@@ -225,27 +188,35 @@ function shouldOpenBrowser(opts = {}, env = process.env, settings = {}) {
   return !(settings.viewer && settings.viewer.open_browser === false);
 }
 
-/** Brain selection for the menu entries that use one (flags in scripts, prompts when interactive, else the remembered brain). */
-async function chooseBrain(choice, opts, models, ask, interactive) {
-  let pick = { name: opts.brain || models.selection().active };
-  if (opts.newBrain) pick = { create: opts.newBrain };
-  else if (!opts.brain && !models.names().length && !interactive) pick = { create: pick.name || 'default_brain' }; // fresh install: start a new brain
-  else if (interactive) {
-    // Brains are created / renamed / switched on the dashboard; here only the remembered one is offered (Enter = keep it).
-    pick = await pickBrain(models, ask, choice === 1 ? 'Brain to train' : choice === 2 ? 'Brain for Screen Control' : 'Brain to fight', { allowNew: choice === 1 });
-  }
+/**
+ * Brain for the menu entries that use one, chosen WITHOUT any terminal prompt: brains are picked, created, renamed and switched
+ * on the dashboard (http://localhost:3001: the BRAIN dropdown and Brains & Skills). --brain / --new-brain still work for scripts.
+ * Otherwise: the saved active brain (models/.active.json), else default_brain, else the first brain in models/; a new
+ * `default_brain` is started only when models/ has no brain at all.
+ */
+function autoBrain(opts, models) {
+  if (opts.newBrain) return { create: opts.newBrain };
+  if (opts.brain) return { name: opts.brain };
+  const sel = models.selection();
+  if (models.names().length) return { name: sel.active };
+  return { create: sel.new ? sel.active : 'default_brain' }; // a brain still pending from an earlier start keeps its name
+}
+
+function chooseBrain(choice, opts, models) {
+  const pick = autoBrain(opts, models);
   if (pick.create) {
     if (!validName(pick.create)) throw new Error(`"${pick.create}" is not a valid brain name (letters, digits, _ - .)`);
     if (models.has(pick.create)) throw new Error(`brain "${pick.create}" already exists - pick it instead of creating it`);
-    if (opts.dryRun) return; // a dry run never touches models/
+    if (opts.dryRun) return pick; // a dry run never touches models/
     // Pending brain: the trainer starts it from scratch (random weights) and saves models/<name>/ on the first checkpoint.
     fs.writeFileSync(path.join(models.dir, '.active.json'), `${JSON.stringify({ active: pick.create, opponent: null, new: true }, null, 2)}\n`);
   } else {
-    if (opts.dryRun) return;
+    if (opts.dryRun) return pick;
     if (!models.has(pick.name)) throw new Error(`brain "${pick.name}" not found in models/ (create it with --new-brain, or train once first)`);
     models.select({ active: pick.name });
     new SkillStore({ models }).syncFromBrain(pick.name); // the brain's own skill set becomes the session's
   }
+  return pick;
 }
 
 async function main() {
@@ -300,7 +271,10 @@ async function main() {
   fs.mkdirSync(models.dir, { recursive: true });
   if (!opts.dryRun) migrateLegacy(models);
 
-  if (choice === 1 || choice === 2 || choice === 5) await chooseBrain(choice, opts, models, ask, interactive);
+  if (choice === 1 || choice === 2 || choice === 5) {
+    const pick = chooseBrain(choice, opts, models);
+    console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
+  }
   if (choice === 1) {
     // --arenas wins; otherwise ask (Enter = 20). The choice is saved to config/settings.json so nobody edits it by hand.
     const n = opts.arenas !== undefined ? parseArenas(opts.arenas) : interactive ? await promptArenas(ask) : undefined;
@@ -345,4 +319,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, CHOICES };
+module.exports = { checkPrerequisites, openWhenReady, shouldOpenBrowser, parseArgs, buildPlan, parseArenas, promptArenas, supervisorCommand, autoBrain, CHOICES };

@@ -22,12 +22,14 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT, CONFIG_DIR } = require('../bot/config');
 const { ensureConfig, describe } = require('../bot/defaults');
-const { findPython, venvPython } = require('../bot/python');
+const { findPython, venvPython, npmCommand } = require('../bot/python');
 
-const isWin = process.platform === 'win32';
 const opts = { dryRun: process.argv.includes('--dry-run'), noPull: process.argv.includes('--no-pull'), force: process.argv.includes('--force') };
 const say = (m) => console.log(`[update] ${m}`);
-const run = (cmd, args, extra = {}) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', shell: isWin && cmd === 'npm', ...extra });
+const run = (cmd, args, extra = {}) => {
+  const [c, a] = cmd === 'npm' ? npmCommand(args) : [cmd, args]; // no `shell: true` with an args array (Node DEP0190)
+  return spawnSync(c, a, { cwd: ROOT, encoding: 'utf8', ...extra });
+};
 const git = (...args) => run('git', args);
 
 const SKIP_DIRS = new Set(['trash_backups', 'backup_pre_refactor']);

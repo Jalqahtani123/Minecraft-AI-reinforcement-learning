@@ -39,4 +39,16 @@ function runPython(args, { timeoutMs = 180000 } = {}) {
   });
 }
 
-module.exports = { venvPython, findPython, runPython };
+/**
+ * [cmd, args] that runs npm WITHOUT a shell. Passing an argument array together with `shell: true` is deprecated (Node DEP0190)
+ * and lets arguments slip past escaping, so it is never done here. On Windows npm is only a .cmd shim: run its npm-cli.js with
+ * this very Node when it sits next to node.exe (the standard install), otherwise cmd.exe /d /s /c npm ... (still no shell option).
+ */
+function npmCommand(args = [], platform = process.platform, execPath = process.execPath, env = process.env) {
+  if (platform !== 'win32') return ['npm', [...args]];
+  const cli = path.join(path.dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (fs.existsSync(cli)) return [execPath, [cli, ...args]];
+  return [env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', ...args]];
+}
+
+module.exports = { venvPython, findPython, runPython, npmCommand };
