@@ -105,7 +105,7 @@ const RULES = [
   {
     test: /stopped with f8/i,
     title: 'Screen control stopped',
-    help: 'F8 released every key and mouse button, so you have manual control. Press F8 in Minecraft or click Start Screen Control to hand over control again.',
+    help: 'F8 / F9 released every key and mouse button, so you have manual control. Press F8 or F9 in Minecraft or click Start Screen Control to hand over control again.',
   },
 ];
 

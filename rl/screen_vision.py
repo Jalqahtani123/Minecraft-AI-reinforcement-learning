@@ -63,6 +63,44 @@ def ensure_dependencies(install: bool = True) -> None:
         raise VisionError(f"Could not install {' '.join(pkgs)} automatically ({(r.stderr or r.stdout).strip()[-200:]}). Run: pip install {' '.join(pkgs)}")
 
 
+def enable_dpi_awareness(windll=None) -> str:
+    """Make this process per-monitor DPI aware BEFORE any GetWindowRect / GetClientRect call, so window rectangles are in
+    physical pixels (what mss captures) at 125 % - 200 % display scaling. -> 'shcore', 'user32' or 'none'."""
+    if windll is None:
+        import ctypes
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return "none"
+    try:
+        hr = windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+        if hr in (0, 0x80070005, -2147024891):  # S_OK, or E_ACCESSDENIED = already set (manifest / earlier call)
+            return "shcore"
+    except Exception:
+        pass
+    try:
+        windll.user32.SetProcessDPIAware()
+        return "user32"
+    except Exception:
+        return "none"
+
+
+def client_area(user32, hwnd, ct=None):
+    """(left, top, width, height) of a window's client area in physical screen pixels, or None.
+    GetWindowRect is read as well: a minimised / zero-size window and a client area that is not inside it are rejected."""
+    if ct is None:
+        import ctypes as ct
+    from ctypes import wintypes
+    if not hwnd:
+        return None
+    win, cli, pt = wintypes.RECT(), wintypes.RECT(), wintypes.POINT(0, 0)
+    if not user32.GetWindowRect(hwnd, ct.byref(win)) or not user32.GetClientRect(hwnd, ct.byref(cli)) or not user32.ClientToScreen(hwnd, ct.byref(pt)):
+        return None
+    w, h = cli.right - cli.left, cli.bottom - cli.top
+    if w <= 0 or h <= 0 or win.right - win.left <= 0 or win.left < -32000:  # minimised windows sit at -32000
+        return None
+    return (pt.x, pt.y, w, h)
+
+
 def _cv2():
     try:
         import cv2
@@ -117,23 +155,62 @@ def _nameplate_above(gray: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> in
     return int(top + rows.max()) if rows.size >= 2 else None
 
 
-def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320) -> Detection | None:
-    """Best humanoid silhouette in a BGR frame (H x W x 3, uint8), or None. Boxes are in the frame's own pixels."""
+HAND_X, HAND_Y = 0.68, 0.58  # first-person hand / weapon lives in the bottom-right: never evidence
+CENTRE_X0, CENTRE_X1 = 0.2, 0.8  # the central 60 % of the field of view (weak vertical-edge cue)
+
+
+def _evidence(small: np.ndarray, prev_small: np.ndarray | None):
+    """Per-pixel cues (uint8 0/255 masks, all at the detection resolution) that a humanoid may be here."""
+    cv2 = _cv2()
+    h, w = small.shape[:2]
+    blurred = cv2.GaussianBlur(small, (3, 3), 0)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    strong = cv2.Canny(blurred, 40, 120) | cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 40, 120)
+    # long horizontal lines (horizon, terrain steps) would glue a figure to the landscape: remove them first
+    long_h = cv2.morphologyEx(strong, cv2.MORPH_OPEN, np.ones((1, max(5, int(w * 0.22))), np.uint8))
+    strong[cv2.dilate(long_h, np.ones((3, 1), np.uint8)) > 0] = 0
+    # weak vertical gradients in the centre 60 %: a green shirt on green grass still has a faint left / right edge
+    gx = np.abs(cv2.Sobel(blurred, cv2.CV_16S, 1, 0, ksize=3)).max(axis=2)
+    weak = np.zeros((h, w), np.uint8)
+    c0, c1 = int(w * CENTRE_X0), int(w * CENTRE_X1)
+    weak[:, c0:c1] = (gx[:, c0:c1] > 28) * 255
+    # skin / face colour patches (Steve / Alex skin tones; grass, sky, stone and water are far outside this hue range)
+    hsv = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)
+    skin = cv2.inRange(hsv, (0, 40, 110), (25, 190, 255))
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    # frame-to-frame foreground motion (ignored when most of the picture moves = we turned the camera)
+    motion = np.zeros((h, w), np.uint8)
+    if prev_small is not None and prev_small.shape == small.shape:
+        diff = cv2.absdiff(gray, cv2.cvtColor(prev_small, cv2.COLOR_BGR2GRAY))
+        m = (diff > 22).astype(np.uint8) * 255
+        if 0.002 < float((m > 0).mean()) < 0.3:
+            motion = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    hud = int(h * (1 - HUD_BOTTOM_FRAC))
+    for m in (strong, weak, skin, motion):
+        m[hud:, :] = 0
+        m[int(h * HAND_Y):, int(w * HAND_X):] = 0  # own hand / weapon overlay
+    return {"strong": strong, "weak": weak, "skin": skin, "motion": motion, "gray": gray}
+
+
+def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320,
+                  prev_frame: np.ndarray | None = None) -> Detection | None:
+    """Best humanoid silhouette in a BGR frame (H x W x 3, uint8), or None. Boxes are in the frame's own pixels.
+    Cues: strong edges, weak vertical gradients, skin colour and motion against `prev_frame` (any subset may be missing)."""
     cv2 = _cv2()
     fh, fw = frame.shape[:2]
     scale = min(1.0, detect_width / float(fw))
-    small = cv2.resize(frame, (max(8, int(fw * scale)), max(8, int(fh * scale))), interpolation=cv2.INTER_AREA) if scale < 1.0 else frame
+
+    def shrink(f):
+        return cv2.resize(f, (max(8, int(fw * scale)), max(8, int(fh * scale))), interpolation=cv2.INTER_AREA) if scale < 1.0 else f
+
+    small = shrink(frame)
     h, w = small.shape[:2]
-    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(small, (3, 3), 0)
-    edges = cv2.Canny(blurred, 40, 120)  # all three colour channels: skin vs sky is nearly the same grey
-    edges |= cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 40, 120)
-    edges[int(h * (1 - HUD_BOTTOM_FRAC)):, :] = 0
-    # long horizontal lines (horizon, terrain steps) would glue a figure to the landscape: remove them first
-    long_h = cv2.morphologyEx(edges, cv2.MORPH_OPEN, np.ones((1, max(5, int(w * 0.22))), np.uint8))
-    edges[cv2.dilate(long_h, np.ones((3, 1), np.uint8)) > 0] = 0
+    ev = _evidence(small, None if prev_frame is None else shrink(prev_frame))
+    gray = ev["gray"]
+    combined = ev["strong"] | ev["weak"] | ev["skin"] | ev["motion"]
     k = max(3, int(h * 0.025) | 1)
-    closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    closed = cv2.morphologyEx(combined, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    closed = cv2.morphologyEx(closed, cv2.MORPH_CLOSE, np.ones((k * 3, max(3, k - 2)), np.uint8))  # bridge vertical gaps (flat shirt)
     contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     best, best_score = None, 0.0
     for c in contours:
@@ -161,7 +238,13 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
         plate = plate_row is not None
         if require_nameplate and not plate:
             continue
-        score = 0.30 * aspect_score + 0.25 * contrast + 0.2 * shape + 0.1 * fill_score + 0.15 * centre + (0.15 if plate else 0.0)
+        box = (slice(y, y + bh), slice(x, x + bw))
+        skin_top = float((ev["skin"][y:y + int(bh * 0.45), x:x + bw] > 0).mean())  # face / hair / arms colour in the upper body
+        skin_any = float((ev["skin"][box] > 0).mean())
+        moving = float((ev["motion"][box] > 0).mean())
+        vert = float((ev["weak"][box] > 0).mean())
+        cue = (0.12 if skin_top >= 0.03 or skin_any >= 0.04 else 0.0) + (0.10 if moving >= 0.05 else 0.0) + (0.06 if vert >= 0.04 else 0.0)
+        score = 0.30 * aspect_score + 0.25 * contrast + 0.2 * shape + 0.1 * fill_score + 0.15 * centre + (0.15 if plate else 0.0) + cue
         if score > best_score:
             best, best_score = (x, y, bw, bh, plate, plate_row), score
     if best is None or best_score < MIN_SCORE:
@@ -297,6 +380,7 @@ class MssCapture:
         except ImportError:
             self.error = "Screen Control needs mss: run Setup / Repair (pip install mss opencv-python-headless)"
             return
+        enable_dpi_awareness()
         period = 1.0 / self.fps
         with mss.mss() as sct:  # mss objects belong to the thread that made them
             while not self._stop.is_set():
@@ -353,6 +437,7 @@ class Pipeline:
         self.require_nameplate, self.detect_width = bool(require_nameplate), int(detect_width)
         self.status = "Waiting for the Minecraft window"
         self.detection = None
+        self._prev = None  # previous frame (motion cue)
 
     def start(self):
         self.source.start()
@@ -369,12 +454,20 @@ class Pipeline:
             self.detection = None
             self.status = getattr(self.source, "error", None) or "No Minecraft frame - click into the Minecraft window"
         else:
-            self.detection = detect_target(frame, self.require_nameplate, self.detect_width)
-            self.status = NO_TARGET if self.detection is None else (
-                f"Target locked ({measure(self.detection, self.observer.vfov)['dist']:.1f} blocks{', nameplate' if self.detection.nameplate else ''})")
+            self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
+            self._prev = frame
+            if self.detection is None:
+                self.status = NO_TARGET
+            else:
+                m = measure(self.detection, self.observer.vfov)
+                self.status = (f"Target locked: {m['dist']:.1f} blocks, yaw {m['yaw_offset']:+.2f}, confidence {self.detection.score:.0%}"
+                               f"{', nameplate' if self.detection.nameplate else ''}")
         return self.observer.observation(self.detection, now, own_turn_rad, own_pitch_rad), self.detection is not None
 
     def info(self) -> dict:
         d = self.detection
+        m = None if d is None else measure(d, self.observer.vfov)
         return {"status": self.status, "fps": round(self.source.measured_fps(), 1), "require_nameplate": self.require_nameplate,
+                "target_found": d is not None, "confidence": None if d is None else round(d.score, 2),
+                "yaw_offset": None if m is None else round(m["yaw_offset"], 3), "distance": None if m is None else round(m["dist"], 1),
                 "box": None if d is None else [round(d.x0), round(d.y0), round(d.x1), round(d.y1), d.frame_w, d.frame_h]}

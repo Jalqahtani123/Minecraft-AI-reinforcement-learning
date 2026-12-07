@@ -133,5 +133,47 @@ class TestMove(unittest.TestCase):
         self.assertIn("privilege", msg)
 
 
+class Hotkeys(unittest.TestCase):
+    def windows_input(self, down):
+        """A WindowsInput whose GetAsyncKeyState reports the virtual keys in `down` (no real Windows needed)."""
+        from rl.screen_control import VK_F8, VK_F9, WindowsInput
+        self.assertEqual((VK_F8, VK_F9), (0x77, 0x78))
+        w = WindowsInput.__new__(WindowsInput)
+
+        class U:
+            polled = []
+
+            def GetAsyncKeyState(self, vk):
+                U.polled.append(vk)
+                return 0x8001 if vk in down else 0
+
+        w.user32 = U()
+        return w, U
+
+    def test_f8_and_f9_are_both_polled_globally(self):
+        w, U = self.windows_input({0x78})
+        self.assertTrue(w.hotkey_pressed(), "F9 alone toggles")
+        self.assertEqual(sorted(U.polled), [0x77, 0x78], "both keys read every poll, so neither stays latched")
+        self.assertTrue(self.windows_input({0x77})[0].hotkey_pressed())
+        self.assertFalse(self.windows_input(set())[0].hotkey_pressed())
+        self.assertTrue(self.windows_input({0x77})[0].f8_pressed(), "old name still works")
+
+    def test_either_key_starts_and_stops_and_releases_everything(self):
+        for key in ("F8", "F9"):
+            b = Backend()
+            presses = [True, False, True]
+            b.hotkey_pressed = lambda: presses.pop(0) if presses else False
+            km = build_keymap()
+            km.update(found=False, path=None, player=None)
+            c = ScreenController(settings(), b, clock=lambda: 1000.0, countdown_s=0, keymap=km, active=False)
+            self.assertEqual(c.poll_hotkey(), "started", key)
+            c.apply([1, 0, 0, 0, 1, 0, 0, 0, 0])
+            self.assertTrue(any(e[0] == "key" and e[2] for e in b.events))
+            self.assertIsNone(c.poll_hotkey())
+            self.assertEqual(c.poll_hotkey(), "stopped", key)
+            self.assertFalse(c.active)
+            self.assertFalse(c.held, "every held key was released")
+
+
 if __name__ == "__main__":
     unittest.main()

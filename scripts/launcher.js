@@ -179,7 +179,7 @@ function buildPlan(choice, opts, settings) {
     // Start Screen Control button starts it, F8 / Stop hands control back.
     return {
       request: { mode: 'screen', standby: true },
-      text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC, no server, no observer bot).\nIt captures your Minecraft window (Singleplayer or any server) and drives your own keybinds from options.txt.\nFocus Minecraft and press F8 to start (or click Start Screen Control at the dashboard); press F8 again, or Stop, to release every key and take over.\nTraining / Fight Bot in the dashboard start PaperMC on request.',
+      text: 'Screen Control runs standalone: only the dashboard and the Screen Control worker start (no PaperMC, no server, no observer bot).\nIt captures your Minecraft window (Singleplayer or any server) and drives your own keybinds from options.txt.\nFocus Minecraft and press F8 (or F9) to start (or click Start Screen Control at the dashboard); press it again, or Stop, to release every key and take over.\nTraining / Fight Bot in the dashboard start PaperMC on request.',
     };
   }
   return { request: { mode: 'idle' }, text: 'Open the dashboard and use Brains & Skills / Start to pick brains and modes live.' };

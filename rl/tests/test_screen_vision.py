@@ -35,11 +35,146 @@ def scene(target=None, plate=False, noise=True):
     return f
 
 
+def alex(x=427, top=170, h=190, shirt=(62, 148, 72), grass=(60, 150, 70)):
+    """Alex in a green shirt standing on green grass (no horizon, no nameplate): skin, hair and dark trousers are the only contrast."""
+    f = np.zeros((H, W, 3), np.uint8)
+    f[:] = grass
+    f = np.clip(f.astype(np.int16) + np.random.default_rng(2).integers(-4, 5, f.shape), 0, 255).astype(np.uint8)
+    u = h / 32.0
+
+    def box(x0, y0, x1, y1, color):
+        f[int(y0):int(y1), int(x0):int(x1)] = color
+    box(x - 4 * u, top, x + 4 * u, top + 8 * u, (130, 160, 210))  # face
+    box(x - 4 * u, top, x + 4 * u, top + 2.5 * u, (30, 50, 90))  # hair
+    box(x - 4 * u, top + 8 * u, x + 4 * u, top + 20 * u, shirt)  # green shirt = grass colour
+    box(x - 7 * u, top + 8 * u, x - 4 * u, top + 20 * u, (130, 160, 210))  # arms (Alex: 3 px wide)
+    box(x + 4 * u, top + 8 * u, x + 7 * u, top + 20 * u, (130, 160, 210))
+    box(x - 4 * u, top + 20 * u, x + 4 * u, top + 32 * u, (90, 60, 50))  # trousers
+    return f
+
+
+def with_hand(f):
+    """First-person hand / weapon in the bottom-right corner (skin coloured arm + a dark sword)."""
+    f = f.copy()
+    f[int(H * 0.62):, int(W * 0.72):] = (120, 150, 200)
+    f[int(H * 0.55):int(H * 0.9), int(W * 0.86):int(W * 0.93)] = (50, 50, 60)
+    return f
+
+
+class LowContrast(unittest.TestCase):
+    def test_green_shirt_on_green_grass_without_a_nameplate_is_found(self):
+        det = detect_target(alex())
+        self.assertIsNotNone(det, "skin / hair / trousers cues must be enough")
+        self.assertAlmostEqual(det.cx, 427, delta=40)
+        self.assertAlmostEqual(det.h, 190, delta=45)
+        self.assertFalse(det.nameplate)
+
+    def test_the_players_own_hand_overlay_is_never_a_target(self):
+        empty = np.clip(np.full((H, W, 3), (60, 150, 70), np.int16) + np.random.default_rng(3).integers(-4, 5, (H, W, 3)), 0, 255).astype(np.uint8)
+        self.assertIsNone(detect_target(with_hand(empty)))
+        det = detect_target(with_hand(alex()))
+        self.assertIsNotNone(det, "a real target is still found with the hand on screen")
+        self.assertLess(det.cx, W * 0.68)
+
+    def test_motion_against_the_previous_frame_helps(self):
+        prev = alex(x=400, shirt=(62, 148, 72))
+        cur = alex(x=430)
+        det = detect_target(cur, prev_frame=prev)
+        self.assertIsNotNone(det)
+        self.assertAlmostEqual(det.cx, 430, delta=45)
+        # a whole-frame change (we turned the camera) is not "motion of the target": the result must not depend on it
+        shifted = np.roll(cur, 40, axis=1)
+        self.assertIsNone(detect_target(with_hand(np.full((H, W, 3), 90, np.uint8)), prev_frame=shifted))
+
+    def test_pipeline_exposes_target_found_confidence_yaw_and_distance(self):
+        pipe = Pipeline(ListSource([alex(x=500)]), Observer(OBS_DIM))
+        pipe.step(now=1.0)
+        info = pipe.info()
+        self.assertTrue(info["target_found"])
+        self.assertGreater(info["confidence"], 0.5)
+        self.assertLess(info["yaw_offset"], 0.5)
+        self.assertGreater(info["yaw_offset"], 0)
+        self.assertGreater(info["distance"], 0)
+        self.assertIn("confidence", pipe.status)
+        gone = Pipeline(ListSource([scene()]), Observer(OBS_DIM))
+        gone.step(now=1.0)
+        self.assertFalse(gone.info()["target_found"])
+        self.assertIsNone(gone.info()["distance"])
+
+
+class Dpi(unittest.TestCase):
+    class FakeWin:
+        """windll stand-in recording call order; GetWindowRect / GetClientRect return PHYSICAL pixels only if DPI awareness came first."""
+        def __init__(self, scale=1.5, shcore_ok=True):
+            self.calls, self.scale, self.aware = [], scale, False
+            outer = self
+
+            class Shcore:
+                def SetProcessDpiAwareness(self, level):
+                    outer.calls.append(("shcore", level))
+                    if not shcore_ok:
+                        raise OSError("no shcore")
+                    outer.aware = True
+                    return 0
+
+            class User32:
+                def SetProcessDPIAware(self):
+                    outer.calls.append(("user32",))
+                    outer.aware = True
+                    return 1
+
+                def _s(self):
+                    return 1.0 if outer.aware else 1.0 / outer.scale  # unaware: Windows lies with scaled-down (virtualised) numbers
+
+                def GetWindowRect(self, hwnd, ref):
+                    outer.calls.append(("GetWindowRect",))
+                    r, k = ref._obj, self._s()
+                    r.left, r.top, r.right, r.bottom = int(100 * k), int(60 * k), int(1020 * k), int(640 * k)
+                    return 1
+
+                def GetClientRect(self, hwnd, ref):
+                    outer.calls.append(("GetClientRect",))
+                    r, k = ref._obj, self._s()
+                    r.left, r.top, r.right, r.bottom = 0, 0, int(904 * k), int(501 * k)
+                    return 1
+
+                def ClientToScreen(self, hwnd, ref):
+                    p, k = ref._obj, self._s()
+                    p.x, p.y = int(108 * k), int(91 * k)
+                    return 1
+
+            self.shcore, self.user32 = Shcore(), User32()
+
+    def test_per_monitor_awareness_is_requested_first_and_falls_back(self):
+        from rl.screen_vision import enable_dpi_awareness
+        w = self.FakeWin()
+        self.assertEqual(enable_dpi_awareness(w), "shcore")
+        self.assertEqual(w.calls, [("shcore", 2)])
+        w2 = self.FakeWin(shcore_ok=False)
+        self.assertEqual(enable_dpi_awareness(w2), "user32")
+        self.assertEqual(w2.calls, [("shcore", 2), ("user32",)])
+
+    def test_client_rect_is_in_physical_pixels_after_enabling_awareness(self):
+        from rl.screen_vision import client_area, enable_dpi_awareness
+        w = self.FakeWin(scale=1.5)
+        unaware = client_area(w.user32, 1234)
+        self.assertEqual(unaware[2:], (602, 334), "without awareness the rectangle is the 150 % scaled-down lie")
+        enable_dpi_awareness(w)
+        rect = client_area(w.user32, 1234)
+        self.assertEqual(rect, (108, 91, 904, 501), "physical client area of the small, non-maximised window")
+        self.assertIn(("GetWindowRect",), w.calls)
+
+    def test_minimised_or_empty_windows_have_no_rect(self):
+        from rl.screen_vision import client_area
+        w = self.FakeWin()
+        self.assertIsNone(client_area(w.user32, 0))
+
+
 class Detector(unittest.TestCase):
     def test_finds_the_figure_and_the_box_fits_it(self):
-        det = detect_target(scene((600, 150, 200)))
+        det = detect_target(scene((470, 150, 200)))
         self.assertIsNotNone(det)
-        self.assertAlmostEqual(det.cx, 600, delta=25)
+        self.assertAlmostEqual(det.cx, 470, delta=25)
         self.assertAlmostEqual(det.h, 200, delta=30)
         self.assertGreater(det.score, 0.5)
 

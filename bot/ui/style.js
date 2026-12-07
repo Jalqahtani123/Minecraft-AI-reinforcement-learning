@@ -165,6 +165,7 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 .binds td { padding: 2px 6px; }
 .binds kbd { font: 700 12px var(--mono); padding: 1px 6px; border: 1px solid var(--cyan); border-radius: 4px; }
 .f8k { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid var(--amber); border-radius: 4px; }
+#screen-vision.locked { color: var(--green, #3ddc84); font-weight: 700; }
 #wizard-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
 .rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 10px;

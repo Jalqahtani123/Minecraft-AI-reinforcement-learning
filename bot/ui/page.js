@@ -36,7 +36,7 @@ module.exports = String.raw`<!doctype html>
     </div>
     <div class="actions">
       <button id="btn-fight" class="adv" data-control>Fight Bot</button>
-      <button id="btn-screen" class="adv" data-thispc>Screen Control [F8]</button>
+      <button id="btn-screen" class="adv" data-thispc>Screen Control [F8 / F9]</button>
       <button id="btn-stop" data-control hidden>Stop</button>
       <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Deploy to Server, Brains &amp; Skills, tuning, telemetry: one collapsible panel on the right">Control Hub</button>
     </div>
@@ -276,8 +276,8 @@ module.exports = String.raw`<!doctype html>
         <span>The bot joins a Minecraft server or your Open-to-LAN world and fights you and your friends.</span>
       </button>
       <button class="card" id="card-screen" data-card="screen" data-thispc>
-        <b>3. Screen Control [F8 start / stop]</b>
-        <span>The bot plays through your own Minecraft window with your own keybinds. F8 starts it; F8 again hands control back instantly.</span>
+        <b>3. Screen Control [F8 / F9 start / stop]</b>
+        <span>The bot plays through your own Minecraft window with your own keybinds. F8 (or F9, if your laptop uses F8 for Airplane Mode) starts it; press it again to hand control back instantly.</span>
       </button>
     </div>
 
@@ -308,8 +308,8 @@ module.exports = String.raw`<!doctype html>
     <form id="screen-form" class="panel" hidden autocomplete="off">
       <ol class="steps">
         <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Hold a sword in hotbar 1 (axe in 2, shield in your off-hand).</span></li>
-        <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
-        <li><b>3</b><span>Press <kbd class="f8k">F8</kbd> again (or <b>Stop</b>) to release every key and take over.</span></li>
+        <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
+        <li><b>3</b><span>Press <kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> again (or <b>Stop</b>) to release every key and take over.</span></li>
       </ol>
       <div class="binds" id="screen-binds-box">
         <p class="hint" id="screen-binds-src">Reading your Minecraft keybinds...</p>
@@ -321,7 +321,7 @@ module.exports = String.raw`<!doctype html>
       <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
       <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
       <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
-      <p class="f8"><kbd class="f8k">F8</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
+      <p class="f8"><kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
         the Minecraft window also pauses all input.</p>
     </form>
     <div id="wizard-status" class="status"></div>

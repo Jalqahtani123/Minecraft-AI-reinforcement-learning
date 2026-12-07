@@ -2,7 +2,7 @@
 The opponent is found on screen by rl/screen_vision.py (no server, no observer bot, no PaperMC).
 
 Safety first:
-  * F8 starts control (once the Minecraft window is focused) and stops it again: every key and mouse button
+  * F8 (or F9) starts control (once the Minecraft window is focused) and stops it again: every key and mouse button
     is released at once and manual control is yours. Stop in the dashboard does the same.
   * Input is only sent while the focused window's title contains "Minecraft"; alt-tab away and all
     keys are released until you click back in.
@@ -26,6 +26,7 @@ OBS_INDEX = {"cooldown": 12, "busy": 38}
 from rl.keybinds import EXT, build_keymap, load_keybinds
 
 VK_F8 = 0x77
+VK_F9 = 0x78  # laptops often bind F8 to Airplane Mode while Fn Lock is off: F9 toggles as well
 CLICK_GAP_S = 0.1  # never click faster than 10 CPS
 HOLD_KEYS = ("forward", "back", "left", "right", "jump", "sprint")
 
@@ -135,7 +136,7 @@ class ScreenController:
 
     def status(self) -> str:
         if not self.active:
-            return "standby - press F8 in Minecraft or click Start Screen Control"
+            return "standby - press F8 / F9 in Minecraft or click Start Screen Control"
         if self.countdown_left() > 0:
             return f"starting in {self.countdown_left():.0f}s - click into Minecraft"
         if not self.focused:
@@ -189,8 +190,8 @@ class ScreenController:
                       "If Minecraft did not react, make sure the game window (not a menu) was focused with your mouse grabbed.")
 
     def poll_hotkey(self) -> str | None:
-        """F8 toggles control: 'started' (only while Minecraft is focused), 'stopped', or None."""
-        if not self.backend.f8_pressed():
+        """F8 / F9 toggle control: 'started' (only while Minecraft is focused), 'stopped', or None."""
+        if not getattr(self.backend, "hotkey_pressed", self.backend.f8_pressed)():
             return None
         if self.active:
             self.stop()
@@ -343,7 +344,11 @@ class WindowsInput:
         self.user32.GetAsyncKeyState.restype = ctypes.c_short
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
-        self.user32.GetAsyncKeyState(VK_F8)  # clear the "pressed since last call" bit
+        for fn, args in (("GetWindowRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT))), ("GetClientRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT))),
+                         ("ClientToScreen", (wintypes.HWND, ctypes.POINTER(wintypes.POINT)))):
+            getattr(self.user32, fn).argtypes = args  # 64-bit window handles must not be truncated to int
+        for vk in (VK_F8, VK_F9):
+            self.user32.GetAsyncKeyState(vk)  # clear the "pressed since last call" bit
 
     failures = 0
 
@@ -381,8 +386,12 @@ class WindowsInput:
             return True  # cannot tell: do not block
         return not (ci.flags & 1)  # CURSOR_SHOWING
 
-    def f8_pressed(self) -> bool:
-        return bool(self.user32.GetAsyncKeyState(VK_F8) & 0x8001)
+    def hotkey_pressed(self) -> bool:
+        """F8 or F9, polled globally (works while Minecraft has the focus). Both keys are always read so neither stays latched."""
+        hits = [bool(self.user32.GetAsyncKeyState(vk) & 0x8001) for vk in (VK_F8, VK_F9)]
+        return any(hits)
+
+    f8_pressed = hotkey_pressed
 
     def foreground_title(self) -> str:
         hwnd = self.user32.GetForegroundWindow()
@@ -394,14 +403,8 @@ class WindowsInput:
 
     def client_rect(self):
         """(left, top, width, height) of the focused window's client area in physical screen pixels (what mss captures)."""
-        from ctypes import wintypes
-        hwnd = self.user32.GetForegroundWindow()
-        if not hwnd:
-            return None
-        rect, pt = wintypes.RECT(), wintypes.POINT(0, 0)
-        if not self.user32.GetClientRect(hwnd, self.ct.byref(rect)) or not self.user32.ClientToScreen(hwnd, self.ct.byref(pt)):
-            return None
-        return (pt.x, pt.y, rect.right - rect.left, rect.bottom - rect.top)
+        from rl.screen_vision import client_area
+        return client_area(self.user32, self.user32.GetForegroundWindow(), self.ct)
 
 
 def make_screen_controller(settings: dict, active: bool = True, source=None) -> ScreenController:
@@ -413,10 +416,8 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
     if os.name != "nt":
         backend = _NullInput()  # MCPVP_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:
-        try:  # physical pixels everywhere: the capture rectangle and the SendInput deltas must agree with the real screen
-            __import__("ctypes").windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
+        from rl.screen_vision import enable_dpi_awareness
+        enable_dpi_awareness()  # physical pixels everywhere: the capture rectangle and the SendInput deltas must agree
         backend = WindowsInput()
     sc = settings.get("screen", {})
     keymap = load_keybinds(settings)

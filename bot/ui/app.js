@@ -597,7 +597,11 @@ function updateHud(fr) {
     if (i.screen) $('screen-state').textContent = `Screen Control: ${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
     const v = i.screen_vision;
-    if (v) $('screen-vision').textContent = `Vision: ${v.status} | capture ${v.fps} FPS`;
+    if (v) {
+      const lock = v.target_found ? `TARGET LOCKED | confidence ${Math.round((v.confidence || 0) * 100)}% | yaw ${v.yaw_offset >= 0 ? '+' : ''}${v.yaw_offset} | distance ${v.distance} blocks` : v.status;
+      $('screen-vision').textContent = `Vision: ${lock} | capture ${v.fps} FPS`;
+      $('screen-vision').classList.toggle('locked', !!v.target_found);
+    }
   }
   const badge = gpuText(i);
   $('gpu').textContent = badge;

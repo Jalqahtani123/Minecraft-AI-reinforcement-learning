@@ -145,7 +145,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     if screen is not None:
         km = screen.keymap
         print(f"SCREEN CONTROL (real-time screen capture, no server): keybinds from {km['path'] or 'defaults (options.txt not found)'}. "
-              f"{'Press F8 in Minecraft to start' if not screen.active else 'Running'}; press F8 again to stop and take over.")
+              f"{'Press F8 or F9 in Minecraft to start' if not screen.active else 'Running'}; press F8/F9 again to stop and take over.")
     print(dashboard_banner(settings))
     print(HELP)
     last_print = last_hud = 0.0
@@ -168,11 +168,11 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 _notice(bridge, warn, "info")
         hot = screen.poll_hotkey() if screen is not None else None
         if hot == "stopped":
-            print("\nF8 pressed: every key and mouse button released - you have manual control. Press F8 to start again.")
-            _notice(bridge, "Screen Control stopped with F8 - all keys and mouse buttons were released. Press F8 in Minecraft to start again.", "info")
+            print("\nF8/F9 pressed: every key and mouse button released - you have manual control. Press F8 or F9 to start again.")
+            _notice(bridge, "Screen Control stopped with F8/F9 - all keys and mouse buttons were released. Press F8 or F9 in Minecraft to start again.", "info")
             hud()
         elif hot == "started":
-            print("\nF8 pressed: Screen Control started.")
+            print("\nF8/F9 pressed: Screen Control started.")
             hud()
         cmds, events = terminal.poll(bridge)
         for ev in events:
