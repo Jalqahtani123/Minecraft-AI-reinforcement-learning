@@ -211,6 +211,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "arena_fraction": 0.2,
     "update_steps": 51200
   },
+  "inference": {
+    "temperature": 0
+  },
   "league": {
     "enabled": true,
     "stages": [

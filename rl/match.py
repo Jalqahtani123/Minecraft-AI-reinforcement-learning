@@ -44,6 +44,7 @@ class TeamPolicy:
         self.action_dims = [int(d) for d in env["action_dims"]]
         self.neutral = neutral_action(env)
         self.rng = rng or np.random.default_rng()
+        self.temperature = float(((settings.get("inference") or {}).get("temperature", 0.0)) or 0.0)  # 0 = argmax
         self.policy = None
         self.meta: dict = {}
         self.n_stack = 1
@@ -76,11 +77,9 @@ class TeamPolicy:
             return np.tile(np.asarray(self.neutral, dtype=np.int64), (k, 1))
         if self.name == "random":
             return np.stack([self.rng.integers(0, d, size=k) for d in self.action_dims], axis=1).astype(np.int64)
-        import torch
+        from rl.inference import act
 
-        with torch.inference_mode():
-            act, _ = self.policy.predict(stacked, deterministic=True)
-        return np.asarray(act, dtype=np.int64).reshape(k, -1)
+        return np.asarray(act(self.policy, stacked, True, self.temperature), dtype=np.int64).reshape(k, -1)
 
 
 def resolve_brains(request: dict, settings: dict, store) -> dict:

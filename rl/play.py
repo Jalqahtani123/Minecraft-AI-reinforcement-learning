@@ -32,6 +32,7 @@ from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.screen_vision import VisionError
 from rl.netinfo import dashboard_banner
+from rl.inference import act as infer, temperature_of
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.terminal import HELP, Terminal
@@ -143,7 +144,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     delay = ObsDelay(k, obs_dim, delay_ticks)
     was_ready = np.zeros(k, dtype=bool)
     actions = [list(neutral) for _ in range(k)]
-    deterministic = True
+    deterministic = True  # argmax (or inference.temperature sampling); the `train` command switches to stochastic sampling
+    temperature = temperature_of(settings)
     paused = False
     meta = ckpts.read_meta(ckpt)  # read-only
     gpu = device_label(device)
@@ -169,7 +171,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                        "screen_active": screen.active if screen is not None else None,
                        "screen_warning": (screen.warning or screen_warning) if screen is not None else None,
                        "screen_binds": screen.binds_info() if screen is not None else None,
-                       "screen_vision": screen.pipeline.info() if screen is not None else None, **hud_info(device)})
+                       "screen_vision": screen.pipeline.info() if screen is not None else None,
+                       "screen_profile": {"id": screen.profile, "reaction_ms": screen.reaction_ms(), "temperature": temperature}
+                       if screen is not None else None, **hud_info(device)})
 
     while True:
         if screen is not None:
@@ -178,7 +182,11 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 print(f"\n{warn}")
                 _notice(bridge, warn, "info")
         hot = screen.poll_hotkey() if screen is not None else None
-        if hot == "stopped":
+        if hot == "escaped":
+            print("\nEsc pressed: every key and mouse button released at once - Screen Control is off. Press F8 or F9 to start again.")
+            _notice(bridge, "Esc: Screen Control stopped and every input released. Press F8 or F9 in Minecraft to start again.", "info")
+            hud()
+        elif hot == "stopped":
             print("\nF8/F9 pressed: every key and mouse button released - you have manual control. Press F8 or F9 to start again.")
             _notice(bridge, "Screen Control stopped with F8/F9 - all keys and mouse buttons were released. Press F8 or F9 in Minecraft to start again.", "info")
             hud()
@@ -192,6 +200,10 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 return ev
             if ev.get("type") == "screen_target" and screen is not None:  # Require Nameplate toggle from the dashboard
                 screen.pipeline.require_nameplate = bool(ev.get("require_nameplate"))
+                hud()
+            if ev.get("type") == "screen_profile" and screen is not None:  # Tournament Pro / Human-Like Pro, live
+                name = screen.set_profile(str(ev.get("profile", "tournament")))
+                print(f"\n[screen] profile: {name} (reaction {screen.reaction_ms()} ms)")
                 hud()
             if ev.get("type") == "screen_test" and screen is not None:
                 _notice(bridge, "Test Move: click into the Minecraft window now - the camera nudges in a moment.", "info")
@@ -249,14 +261,14 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
 
         obs = np.zeros((k, obs_dim), dtype=np.float32)
         ready = np.zeros(k, dtype=bool)
+        tick_start = time.monotonic()
         if screen is not None:
-            row, seen, jpg = screen_step(screen)
+            row, seen, jpg = screen_step(screen)  # the newest frame (captured at 30-60 FPS on its own thread)
             if seen:
                 obs[0], ready[0] = row, True
                 screen.patch_obs(obs[0])
             if jpg:
                 bridge.notify({"type": "screen_debug", "jpg": base64.b64encode(jpg).decode("ascii")})
-            time.sleep(0.05)  # the policy runs at the arenas' 20 ticks per second; frames are captured at 30-60 FPS on their own thread
         else:
             res = bridge.request({"type": "step_all", "red": [actions], "blue": None}, timeout=30)["results"]
             bots = res[0]["red"] if res and res[0].get("red") else []
@@ -271,8 +283,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         stacked = stacker.push(delay.push(obs))
         was_ready = ready
         if ready.any() and not paused:
-            with torch.inference_mode():
-                act, _ = policy.predict(stacked, deterministic=deterministic)
+            act = infer(policy, stacked, deterministic, temperature)
         for i in range(k):
             if ready[i] and not paused:
                 actions[i] = skills[i].process(act[i])
@@ -280,8 +291,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 skills[i].reset()
                 actions[i] = list(neutral)
         if screen is not None:
+            extra = screen.input_delay_s()  # Human-Like Pro: 15-35 ms on top of the 1-tick (50 ms) reaction
+            if extra:
+                time.sleep(extra)
             screen.apply(actions[0] if ready[0] and not paused else None,
                          "paused" if paused else None if ready[0] else screen.pipeline.status)
+            time.sleep(max(0.0, 0.05 - (time.monotonic() - tick_start)))  # the policy runs at the arenas' 20 ticks per second
             tick_no += 1
             if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard
                 bridge.notify({"type": "hud", "keys": screen.keys()})

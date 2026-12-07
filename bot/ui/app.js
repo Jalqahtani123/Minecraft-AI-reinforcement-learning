@@ -603,7 +603,12 @@ function updateHud(fr) {
       const lock = v.target_found ? `LOCKED | ${Math.round((v.confidence || 0) * 100)}% | yaw ${v.yaw_offset >= 0 ? '+' : ''}${v.yaw_offset} | ${v.distance} blocks` : v.status;
       $('screen-vision').textContent = `${lock} | ${v.fps} FPS`;
       $('screen-vision').classList.toggle('locked', !!v.target_found);
+      const prof = i.screen_profile || {};
+      const ms = (x) => (x === null || x === undefined ? '--' : `${x} ms`);
+      $('screen-latency').textContent = `react ${prof.reaction_ms || '50'} ms | capture ${ms(v.capture_ms)} | vision ${ms(v.vision_ms)}` +
+        (v.own_hp === null || v.own_hp === undefined ? '' : ` | HP ${v.own_hp}`);
     }
+    if (i.screen_profile && document.activeElement !== $('screen-profile')) $('screen-profile').value = i.screen_profile.id;
   } else if (document.body.classList.contains('screen-view')) {
     $('screen-state').textContent = 'not running - click Start Screen Control, or focus Minecraft and press F8 / F9';
     $('screen-vision').textContent = 'waiting for Minecraft';
@@ -917,6 +922,13 @@ async function loadScreenBinds() {
     $('screen-binds-src').textContent = 'Could not read the Minecraft keybinds (defaults W A S D, Space, Ctrl, Shift, mouse buttons are used).';
   }
 }
+$('screen-profile').addEventListener('change', async (e) => {
+  try {
+    status('screen-status', (await post('/api/screen/profile', { profile: e.target.value })).message, 'ok');
+  } catch (err) {
+    status('screen-status', err.message, 'err');
+  }
+});
 $('screen-nameplate').addEventListener('change', async (e) => {
   try {
     const r = await post('/api/screen/target', { require_nameplate: e.target.checked });
@@ -928,6 +940,7 @@ $('screen-nameplate').addEventListener('change', async (e) => {
 });
 function showScreenBinds(b) {
   if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
+  if (b.profile) $('screen-profile').value = b.profile;
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
   $('screen-rawinput').hidden = b.raw_mouse_input !== true; // options.txt rawMouseInput:true -> "set Raw Input: OFF" banner
   const table = $('screen-binds');

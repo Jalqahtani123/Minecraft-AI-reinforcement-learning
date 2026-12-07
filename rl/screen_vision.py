@@ -352,6 +352,41 @@ def build_obs(f: dict) -> list:
     return [round(x * 10000) / 10000 for x in out]
 
 
+# ----------------------------------------------------------------------------------------------------- HUD parser
+def gui_scale_for(width: int, height: int, setting: int = 0) -> int:
+    """Minecraft's GUI scale: options.txt guiScale, or for Auto (0) the largest scale that keeps 320 x 240 scaled pixels."""
+    auto = max(1, min(int(width) // 320, int(height) // 240))
+    return auto if not setting else max(1, min(int(setting), auto))
+
+
+def parse_hearts(frame: np.ndarray, gui_scale: int = 0):
+    """Own health 0-20 read from the vanilla hearts row above the hotbar (red pixels per half heart), or None when no heart is
+    visible (HUD hidden with F1, a menu, creative / spectator). frame: BGR, the Minecraft client area."""
+    if frame is None or frame.ndim != 3 or frame.shape[0] < 60 or frame.shape[1] < 200:
+        return None
+    h, w = frame.shape[:2]
+    s = gui_scale_for(w, h, gui_scale)
+    left = (w // s) // 2 - 91  # scaled pixels: hearts start at the hotbar's left edge, 39 px above the bottom
+    top = h // s - 39
+    if top < 0 or left < 0:
+        return None
+    hp = 0
+    seen = 0
+    for i in range(10):
+        x0, y0 = (left + 8 * i) * s, top * s
+        cell = frame[y0 + s:y0 + 8 * s, x0 + s:x0 + 8 * s]  # inside the 9 x 9 heart, without the outline
+        if cell.size == 0:
+            return None
+        b, g, r = cell[..., 0].astype(np.int16), cell[..., 1].astype(np.int16), cell[..., 2].astype(np.int16)
+        red = (r > 150) & (g < 100) & (b < 100)
+        half = cell.shape[1] // 2
+        for part in (red[:, :half], red[:, half:]):
+            if part.mean() > 0.25:
+                hp += 1
+                seen += 1
+    return hp if seen else None
+
+
 class Observer:
     """Visual measurements -> the observation vector of the trained policy (same shape as in arenas)."""
 
@@ -360,13 +395,15 @@ class Observer:
             raise VisionError(f"the policy expects {obs_dim} observation values but this build produces {OBS_DIM}")
         self.obs_dim, self.vfov = obs_dim, vfov_deg
         self.prev = None
+        self.own_hp = None  # from the HUD hearts (parse_hearts); None = unknown, the observation then says full health
 
     def reset(self) -> None:
         self.prev = None
 
     def features(self, det: Detection, now: float, own_turn_rad: float = 0.0, own_pitch_rad: float = 0.0) -> dict:
         m = measure(det, self.vfov)
-        feat = {**m, "hp": 20, "on_ground": True, "cooldown": 1, "t_hp": 20, "t_on_ground": True,
+        hp = 20 if self.own_hp is None else self.own_hp
+        feat = {**m, "hp": hp, "on_ground": True, "cooldown": 1, "t_hp": 20, "t_on_ground": True,
                 "enemies_near": 1, "edge_dist": 1, "t_edge_dist": 1}
         if self.prev is not None:
             ticks = max((now - self.prev["t"]) * 20.0, 0.5)
@@ -397,6 +434,7 @@ class MssCapture:
         self._stamp = 0.0
         self._count = 0
         self._started = 0.0
+        self.grab_ms = None  # moving average of one window grab (the dashboard shows it; the goal is < 16 ms)
         self._stop = threading.Event()
         self._thread = None
         self.error = None
@@ -433,8 +471,11 @@ class MssCapture:
                 rect = self.backend.client_rect() if title_matches(self.backend.foreground_title(), self.window_word) else None
                 if rect and rect[2] > 16 and rect[3] > 16:
                     try:
+                        g0 = time.perf_counter()
                         shot = sct.grab({"left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]})
                         self._frame = np.asarray(shot)[:, :, :3]  # BGRA -> BGR
+                        ms = (time.perf_counter() - g0) * 1000.0
+                        self.grab_ms = ms if self.grab_ms is None else 0.9 * self.grab_ms + 0.1 * ms
                         self._stamp = time.monotonic()
                         self._count += 1
                     except Exception as exc:  # a minimised / protected window must not kill the thread
@@ -500,8 +541,10 @@ def render_debug(frame: np.ndarray, det: Detection | None, status: str = "", wid
 class Pipeline:
     """Source -> detector -> observation, with a plain-language status for the dashboard."""
 
-    def __init__(self, source, observer: Observer, require_nameplate: bool = False, detect_width: int = 320):
+    def __init__(self, source, observer: Observer, require_nameplate: bool = False, detect_width: int = 320, gui_scale: int = 0):
         self.source, self.observer = source, observer
+        self.gui_scale = int(gui_scale or 0)
+        self.step_ms = None  # detector + HUD parser time per tick
         self.require_nameplate, self.detect_width = bool(require_nameplate), int(detect_width)
         self.status = "Waiting for the Minecraft window"
         self.detection = None
@@ -525,10 +568,14 @@ class Pipeline:
             self.status = getattr(self.source, "error", None) or "No Minecraft frame - click into the Minecraft window"
         else:
             try:
+                t0 = time.perf_counter()
                 frame = as_bgr(frame)
                 if frame is None:
                     raise VisionError("empty Minecraft frame (is the window minimised?)")
+                self.observer.own_hp = parse_hearts(frame, self.gui_scale)
                 self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
+                ms = (time.perf_counter() - t0) * 1000.0
+                self.step_ms = ms if self.step_ms is None else 0.9 * self.step_ms + 0.1 * ms
             except Exception as exc:  # a bad frame must never end the control loop: report it and keep running
                 self.detection, frame = None, None
                 self.status = f"Vision: skipped a frame ({str(exc).splitlines()[0][:80]})"
@@ -558,7 +605,10 @@ class Pipeline:
     def info(self) -> dict:
         d = self.detection
         m = None if d is None else measure(d, self.observer.vfov)
+        grab = getattr(self.source, "grab_ms", None)
         return {"status": self.status, "fps": round(self.source.measured_fps(), 1), "require_nameplate": self.require_nameplate,
+                "capture_ms": None if grab is None else round(grab, 1), "vision_ms": None if self.step_ms is None else round(self.step_ms, 1),
+                "own_hp": self.observer.own_hp,
                 "target_found": d is not None, "confidence": None if d is None else round(d.score, 2),
                 "yaw_offset": None if m is None else round(m["yaw_offset"], 3), "distance": None if m is None else round(m["dist"], 1),
                 "box": None if d is None else [round(d.x0), round(d.y0), round(d.x1), round(d.y1), d.frame_w, d.frame_h]}

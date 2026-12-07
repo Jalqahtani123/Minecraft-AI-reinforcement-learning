@@ -105,6 +105,7 @@ module.exports = String.raw`<!doctype html>
         <div class="screen-live">
           <div class="pill"><label>F8 / F9</label><b id="screen-state">not running</b></div>
           <div class="pill"><label>Target</label><b id="screen-vision">waiting for Minecraft</b></div>
+          <div class="pill"><label>Latency</label><b id="screen-latency" title="Reaction (1-tick observation delay + profile delay), window capture and detector time per frame, own health read from your hearts">--</b></div>
         </div>
         <button type="button" class="ghost" id="screen-close" title="Back to the 3D arena view (Screen Control keeps its state)">Arena view</button>
       </div>
@@ -127,12 +128,19 @@ module.exports = String.raw`<!doctype html>
             <p class="hint" id="screen-binds-src">Reading your Minecraft keybinds...</p>
             <table id="screen-binds" aria-label="Detected Minecraft keybinds"></table>
           </div>
+          <label class="field">Profile
+            <select id="screen-profile" aria-label="Screen Control profile">
+              <option value="tournament">Tournament Pro (50ms / 1-tick)</option>
+              <option value="human">Human-Like Pro (65-85ms + GCD mouse curve)</option>
+            </select>
+          </label>
           <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
           <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
           <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
           <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
-          <p class="f8"><kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops. Switching away from
-            the Minecraft window also pauses all input.</p>
+          <p class="f8"><kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> = start / stop: every key and mouse button is released instantly and mouse movement stops.
+            <kbd class="f8k">Esc</kbd> is the kill switch: it stops control and releases everything at once (F8 / F9 starts again). Switching away from
+            the Minecraft window also pauses all input. Actions are deterministic (the brain's best move every tick).</p>
         </form>
       </div>
       <div id="screen-status" class="status" role="status"></div>

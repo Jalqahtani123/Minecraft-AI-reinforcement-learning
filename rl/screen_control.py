@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import os
+import random
 import sys
 import time
 
@@ -27,6 +28,18 @@ from rl.keybinds import EXT, build_keymap, load_keybinds
 
 VK_F8 = 0x77
 VK_F9 = 0x78  # laptops often bind F8 to Airplane Mode while Fn Lock is off: F9 toggles as well
+VK_ESCAPE = 0x1B  # kill switch: Esc stops control and releases every input at once (and opens Minecraft's menu as usual)
+
+# Screen Control profiles (screen.profile). Reaction = the policy's 1-tick observation delay (50 ms) + the extra input delay.
+PROFILES = {
+    "tournament": {"label": "Tournament Pro (50ms / 1-tick)", "extra_ms": (0, 0), "accel": None, "jitter": 0.0},
+    "human": {"label": "Human-Like Pro (65-85ms + GCD mouse curve)", "extra_ms": (15, 35), "accel": 0.55, "jitter": 0.04},
+}
+
+
+def profile_of(settings: dict) -> str:
+    p = str((settings.get("screen") or {}).get("profile", "tournament")).lower()
+    return p if p in PROFILES else "tournament"
 CLICK_GAP_S = 0.1  # never click faster than 10 CPS
 
 
@@ -85,6 +98,9 @@ class ScreenController:
         auto = sc.get("use_options_txt", True) and self.keymap.get("found")
         self.cpd = counts_per_degree(self.keymap["sensitivity"] if auto else float(sc.get("mc_sensitivity", aim.get("sensitivity", 0.5))))
         self.accel = float(aim.get("acceleration", 0.8))  # fallbacks = the Snappy (Best Optimization) aim
+        self.base_accel = self.accel
+        self.rng = random.Random()
+        self.set_profile(profile_of(settings))
         self.max_yaw = float(aim.get("max_yaw_snap_deg", 50))
         self.max_pitch = float(aim.get("max_pitch_snap_deg", 35))
         self.window_word = str(sc.get("window_title", "Minecraft")).lower()
@@ -104,6 +120,24 @@ class ScreenController:
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
         self.turn_deg = self.pitch_deg = 0.0  # camera turn we sent since the last take_turn() (vision removes it from d_yaw)
         self.pipeline = None  # rl.screen_vision.Pipeline, set by make_screen_controller (frames come from your own window)
+
+    def set_profile(self, name: str) -> str:
+        """Tournament Pro: 1-tick reaction, Snappy aim. Human-Like Pro: 15-35 ms more per action (65-85 ms in total), a softer
+        mouse acceleration and a small speed-proportional wobble; every movement stays whole mouse counts, so Minecraft's own
+        sensitivity grid (GCD) applies to every rotation."""
+        self.profile = name if name in PROFILES else "tournament"
+        p = PROFILES[self.profile]
+        self.accel = min(self.base_accel, p["accel"]) if p["accel"] else self.base_accel
+        self.jitter = float(p["jitter"])
+        return self.profile
+
+    def input_delay_s(self) -> float:
+        lo, hi = PROFILES[self.profile]["extra_ms"]
+        return 0.0 if hi <= 0 else self.rng.uniform(lo, hi) / 1000.0
+
+    def reaction_ms(self) -> str:
+        lo, hi = PROFILES[self.profile]["extra_ms"]
+        return "50" if hi <= 0 else f"{50 + lo}-{50 + hi}"
 
     def take_turn(self) -> tuple[float, float]:
         """(yaw, pitch) in radians we turned the camera since the last call (+yaw = left, +pitch = up)."""
@@ -195,7 +229,12 @@ class ScreenController:
                       "If Minecraft did not react, make sure the game window (not a menu) was focused with your mouse grabbed.")
 
     def poll_hotkey(self) -> str | None:
-        """F8 / F9 toggle control: 'started' (only while Minecraft is focused), 'stopped', or None."""
+        """F8 / F9 toggle control: 'started' (only while Minecraft is focused), 'stopped', or None. Esc while in control:
+        'escaped' (every input released at once, control stays off until F8 / F9)."""
+        esc = getattr(self.backend, "escape_pressed", None)
+        if esc is not None and esc() and self.active:
+            self.stop()
+            return "escaped"
         if not getattr(self.backend, "hotkey_pressed", self.backend.f8_pressed)():
             return None
         if self.active:
@@ -305,6 +344,9 @@ class ScreenController:
         self.v_pitch += self.accel * (self.pitch_bins[a[6]] - self.v_pitch)
         self.v_yaw = max(-self.max_yaw, min(self.max_yaw, self.v_yaw))
         self.v_pitch = max(-self.max_pitch, min(self.max_pitch, self.v_pitch))
+        if self.jitter:  # Human-Like Pro: a hand is never perfectly steady while it turns
+            self.v_yaw += self.rng.gauss(0.0, self.jitter) * abs(self.v_yaw)
+            self.v_pitch += self.rng.gauss(0.0, self.jitter) * abs(self.v_pitch)
         # mineflayer convention: +yaw turns left, +pitch looks up -> mouse left / up (negative dx / dy)
         fx = -self.v_yaw * self.cpd + self.rest_x
         fy = -self.v_pitch * self.cpd + self.rest_y
@@ -368,7 +410,7 @@ class WindowsInput:
         for fn, args in (("GetWindowRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT))), ("GetClientRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT))),
                          ("ClientToScreen", (wintypes.HWND, ctypes.POINTER(wintypes.POINT)))):
             getattr(self.user32, fn).argtypes = args  # 64-bit window handles must not be truncated to int
-        for vk in (VK_F8, VK_F9):
+        for vk in (VK_F8, VK_F9, VK_ESCAPE):
             self.user32.GetAsyncKeyState(vk)  # clear the "pressed since last call" bit
 
     failures = 0
@@ -406,6 +448,9 @@ class WindowsInput:
         if not self.user32.GetCursorInfo(self.ct.byref(ci)):
             return True  # cannot tell: do not block
         return not (ci.flags & 1)  # CURSOR_SHOWING
+
+    def escape_pressed(self) -> bool:
+        return bool(self.user32.GetAsyncKeyState(VK_ESCAPE) & 0x8001)
 
     def hotkey_pressed(self) -> bool:
         """F8 or F9, polled globally (works while Minecraft has the focus). Both keys are always read so neither stays latched."""
@@ -451,7 +496,7 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
             raise ScreenError("Screen Control needs the Windows screen capture; this dry run has no window to capture.")
         source = MssCapture(backend, float(sc.get("fps", 30)), ctl.window_word)
     ctl.pipeline = Pipeline(source, Observer(settings["env"]["obs_dim"], fov), bool(sc.get("require_nameplate", False)),
-                            int(sc.get("detect_width", 320)))
+                            int(sc.get("detect_width", 320)), int(sc.get("gui_scale") or keymap.get("gui_scale") or 0))
     return ctl
 
 

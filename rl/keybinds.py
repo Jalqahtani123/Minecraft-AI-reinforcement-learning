@@ -90,8 +90,12 @@ def build_keymap(options: dict | None = None) -> dict:
         sens = float(options.get("mouseSensitivity", DEFAULT_SENSITIVITY))
     except ValueError:
         sens = DEFAULT_SENSITIVITY
+    try:
+        gui = max(0, int(float(options.get("guiScale", 0))))  # 0 = Auto
+    except ValueError:
+        gui = 0
     return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens)), "fov": parse_fov(options.get("fov")),
-            "raw_mouse_input": raw_mouse_input(options)}
+            "raw_mouse_input": raw_mouse_input(options), "gui_scale": gui}
 
 
 def raw_mouse_input(options: dict | None) -> bool:

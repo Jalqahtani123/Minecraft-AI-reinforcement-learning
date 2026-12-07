@@ -39,6 +39,7 @@ const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHar
 const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
+const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
 const UI = path.join(__dirname, 'ui');
@@ -534,7 +535,7 @@ class Viewer {
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': img.length });
         return res.end(img);
       }
-      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate) });
+      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament' });
       if (p === '/api/models') {
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         // the 1v1 Match selectors list every brain, the active one (saved or not yet), the baselines and valid preselections
@@ -765,6 +766,16 @@ class Viewer {
         if (this.cfg.screen) this.cfg.screen.require_nameplate = value;
         if (m.mode === 'screen') m.push({ type: 'screen_target', require_nameplate: value, source: 'dashboard' }); // live, no restart
         return { require_nameplate: value, message: value ? 'Screen Control now needs a visible nameplate above the target' : 'Screen Control now tracks any player or humanoid silhouette' };
+      }
+      case '/api/screen/profile': {
+        const profile = String(body.profile || '');
+        if (!SCREEN_PROFILES[profile]) throw fail(400, `profile must be one of: ${Object.keys(SCREEN_PROFILES).join(', ')}`);
+        updateSettings(this.settingsFile, (s) => {
+          s.screen = { ...(s.screen || {}), profile };
+        });
+        if (this.cfg.screen) this.cfg.screen.profile = profile;
+        if (m.mode === 'screen') m.push({ type: 'screen_profile', profile, source: 'dashboard' }); // live, no restart
+        return { profile, message: `Screen Control profile: ${SCREEN_PROFILES[profile]} (saved)` };
       }
       case '/api/screen/test':
         if (!this._isThisPc(req)) throw fail(403, 'Test Move moves the mouse of this PC, so it can only be started from this PC (http://localhost:3001).');
