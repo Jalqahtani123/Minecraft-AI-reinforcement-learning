@@ -1047,4 +1047,161 @@ body.pov-mode #labels, body.pov-mode #flashes { display: none; }
   .rf-items { height: 45px; }
   .sk-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ===== Slow-motion scrubber, Brain X-Ray, Theater / Clean Stage, League Mix, Tale of the Tape, phone layout ===== */
+#app { grid-template-columns: minmax(0, 1fr); }
+#topbar { grid-row: 1; } #hero { grid-row: 2; } #arenas { grid-row: 3; } #stage-area { grid-row: 4; } #dvr { grid-row: 5; }
+
+/* docked scrubber: below the arena view, never over it */
+.dvr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px; background: var(--panel); border-top: 1px solid var(--line);
+  box-sizing: border-box; min-width: 0; position: relative; z-index: var(--z-hud); }
+.dvr button, .dvr select { font-size: 11.5px; padding: 3px 8px; min-width: 0; }
+.dvr-live { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; letter-spacing: .06em; }
+.dvr-live i { color: var(--dim); font-style: normal; font-size: 10px; }
+.dvr-live.on { border-color: #ff4757; color: #ff4757; }
+.dvr-live.on i { color: #ff4757; animation: dvr-pulse 1.4s ease-in-out infinite; }
+@keyframes dvr-pulse { 50% { opacity: .35; } }
+.dvr-btns { display: inline-flex; gap: 3px; }
+.dvr-time { font: 11px var(--mono); color: var(--dim); min-width: 5.5em; text-align: center; }
+.dvr.scrub .dvr-time { color: var(--amber, #ffb020); }
+.dvr-speed button { padding: 3px 7px; }
+.dvr-speed button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.dvr-source { max-width: 180px; }
+.dvr-track { position: relative; flex: 1 1 200px; min-width: 120px; height: 26px; }
+.dvr-track input[type="range"] { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 16px; margin: 0; accent-color: var(--cyan); }
+.dvr-marks { position: absolute; left: 7px; right: 7px; top: 0; height: 10px; pointer-events: none; }
+.dvr-mark { position: absolute; top: 0; width: 8px; height: 10px; padding: 0 !important; transform: translateX(-50%); border-radius: 2px; border: 1px solid #000; pointer-events: auto; cursor: pointer; background: #22d3ee; }
+.dvr-mark.combo { background: #ffb020; }
+.dvr-mark.crit { background: #f97316; }
+.dvr-mark.clutch { background: #2ed573; }
+.dvr-mark.death { background: #ff4757; }
+.dvr-mark:hover, .dvr-mark:focus-visible { outline: 2px solid #fff; z-index: 2; }
+
+/* Brain X-Ray (docked in the feature strip) */
+.xr-btn { padding: 1px 8px; font-size: 11px; pointer-events: auto; }
+.xr-btn.on, .xr-btn[aria-pressed="true"] { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.xray { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; flex: 1 1 100%; min-width: 0; font: 10.5px var(--mono); }
+.xray[hidden] { display: none; }
+.xr-win { display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; }
+.xr-win i, .xr-head i { color: var(--dim); font-style: normal; margin-right: 3px; }
+.xr-bar { display: inline-block; width: 70px; height: 7px; background: #1e293b; border-radius: 4px; overflow: hidden; }
+.xr-bar u { display: block; height: 100%; background: var(--cyan); text-decoration: none; }
+.xr-win[data-tone="good"] .xr-bar u { background: #2ed573; }
+.xr-win[data-tone="bad"] .xr-bar u { background: #ff4757; }
+.xr-win[data-tone="mid"] .xr-bar u { background: #ffb020; }
+.xr-head { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; white-space: nowrap; color: var(--text); }
+.xr-head b { color: var(--cyan); font-weight: 700; }
+.xr-none { color: var(--dim); }
+.pov-pill { display: none; }
+#pov-mirror { display: none; }
+#tk-eye-xray { margin-top: 4px; }
+
+/* layout tools next to the Camera switch */
+.pov-tool { padding: 3px 8px; font-size: 11.5px; }
+.pov-tool.on, .pov-tool[aria-pressed="true"] { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.ctl-toggle { display: none; }
+.league-ctl button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+
+/* Theater Mode: no KPI cards, no reward log, the view fills the screen */
+body.theater #hero, body.theater #reward-feed { display: none; }
+body.theater #app { grid-template-rows: auto 0 40px minmax(0, 1fr) auto; }
+/* Clean Stage: a 16:9 view and nothing else (Esc leaves) */
+body.clean #hero, body.clean #arenas, body.clean #hud-left, body.clean #labels, body.clean #flashes { display: none; }
+body.clean .pov-switch > :not(#theater-btn):not(#clean-btn) { display: none; }
+body.clean #app { grid-template-rows: auto 0 0 minmax(0, 1fr) auto; }
+body.clean #stage-area { container-type: size; display: grid; place-items: center; background: #000; }
+body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cqh); height: auto; aspect-ratio: 16 / 9; }
+
+/* Tale of the Tape */
+.tape { max-width: 420px; }
+.tape-table { width: 100%; border-collapse: collapse; margin: 8px 0; font: 13px var(--mono); }
+.tape-table th, .tape-table td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: center; }
+.tape-table thead th { border-top: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+.tape-table th.red { color: var(--red); } .tape-table th.blue { color: var(--blue); }
+.tape-table tbody th { text-align: left; color: var(--dim); font-weight: 600; }
+.tape-table td.lead { color: #2ed573; font-weight: 700; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Phones: portrait <= 768 px and landscape <= 960 x 520. The Split PiP / Radar boxes are stacked directly under the arena
+   (never over it, so they cannot cover TEAM A / TEAM B, the key strip or the reward log), the controls fold into one thin bar. */
+@media (max-width: 768px), (max-width: 960px) and (max-height: 520px) {
+  #topbar { flex-wrap: wrap; row-gap: 4px; padding: 4px 8px; min-height: 0; max-width: 100vw; box-sizing: border-box; }
+  #topbar > *, #topbar .pills, .actions, #mode-go { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .conn span { max-width: 40vw; }
+  #hero { gap: 4px 6px; padding: 4px 8px; max-height: none; overflow-x: hidden; overflow-y: visible; }
+  .kpi label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kpi small { display: none; }
+  .quick { flex: 1 1 100%; gap: 4px 6px; }
+  .ctl-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 11.5px; flex: 0 0 auto; }
+  body:not(.ctl-open) .ctl-fold, body:not(.ctl-open) #arena-ctl, body:not(.ctl-open) #hero .coreline { display: none !important; }
+  body.ctl-open #hero { max-height: 46vh; overflow-y: auto; }
+  #arenas { height: 30px; }
+  #app { grid-template-rows: auto auto 30px minmax(0, 1fr) auto; }
+  body.theater #app { grid-template-rows: auto 0 30px minmax(0, 1fr) auto; }
+  body.clean #app { grid-template-rows: auto 0 0 minmax(0, 1fr) auto; }
+
+  #stage-area { display: flex; flex-direction: column; }
+  #scene { position: relative; inset: auto; flex: 1 1 auto; min-height: 150px; width: 100%; order: 0; }
+  #labels, #flashes { inset: 0 auto auto 0; width: var(--scene-w, 100%); height: var(--scene-h, 100%); }
+  #hud-left { position: relative; left: auto; bottom: auto; order: 2; flex: 0 1 auto; max-width: 100%; max-height: 38%; overflow-y: auto; padding: 4px 6px; box-sizing: border-box;
+    gap: 4px; pointer-events: auto; background: var(--bg); border-top: 1px solid var(--line); }
+  #stage-area:has(#drawer:not(.closed)) #hud-left { max-width: 100%; }
+  #teams { width: 100%; gap: 4px; }
+  .team { flex: 1 1 0; width: auto; min-width: 0; padding: 4px 6px; }
+  .hp { grid-template-columns: 56px 1fr 30px; }
+  #keys { transform: none; max-width: 100%; box-sizing: border-box; padding: 3px; gap: 2px; }
+  #keys kbd { min-width: 18px; padding: 2px 3px; font-size: 10px; }
+  #keys kbd.wide { min-width: 0; }
+  #keys .keys-pick button { padding: 2px 5px; font-size: 10px; }
+  .pov-switch { max-width: calc(100% - 12px); }
+  .pov-switch .pov-label { display: none; }
+  .pov-switch button { padding: 3px 6px; font-size: 11px; }
+
+  /* Split PiP: a box under the arena, 185 px tall, full width */
+  #pov-frame.pip { position: relative; order: 1; top: auto; right: auto; left: auto; flex: 0 0 185px; width: 100%; height: 185px; border-radius: 0;
+    border-width: 1px 0; background: #090d16; pointer-events: auto; }
+  #stage-area:has(#drawer:not(.closed)) #pov-frame.pip { right: auto; }
+  #pov-frame.pip #pov-view { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; aspect-ratio: auto; }
+  #pov-frame.pip #pov-mirror { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+  #pov-frame.pov .pov-strip { left: 6px; max-width: calc(100% - 12px); }
+  /* the single-line pill replaces the chips + the gate badge */
+  .pov-strip .pov-chips, .pov-strip .pov-gate { display: none; }
+  .pov-pill { display: block; flex: 1 1 0; letter-spacing: -.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border: 1px solid var(--line);
+    border-radius: 999px; font: 700 11px var(--mono); }
+  .pov-pill[data-tone="ok"] { color: #04140b; background: #2ed573; border-color: #2ed573; }
+  .pov-pill[data-tone="warn"] { color: #1b1200; background: #ffb020; border-color: #ffb020; }
+  .pov-pill[data-tone="bad"] { color: #fff; background: #c0283a; border-color: #ff4757; }
+  .pov-pill[data-tone="idle"] { color: var(--dim); }
+  .pov-strip { flex-wrap: wrap; gap: 3px 4px; padding: 3px 4px; }
+  .xr-bar { width: 44px; }
+  .xr-head i { font-size: 9px; margin-right: 2px; }
+  .xr-head { padding: 1px 4px; }
+  .dvr { padding: 3px 6px; gap: 3px 5px; }
+  .dvr-source { max-width: 36vw; }
+  .dvr-track { flex: 1 1 90px; }
+  .dvr-time { min-width: 4em; }
+
+  /* the Server Bot's radar / eye split: one column, each card full width under the other */
+  .tk-spec { grid-template-columns: minmax(0, 1fr); }
+  .tk-spec .tk-eye-card { grid-column: auto; }
+}
+/* landscape phones: arena on the left, PiP + HUD in a column on the right, so nothing is squeezed to nothing */
+@media (max-width: 960px) and (max-height: 520px) {
+  #hero { flex-direction: row; flex-wrap: wrap; align-items: center; overflow: visible; }
+  #hero > .kpis, .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; flex: 1 1 auto; width: auto; max-width: 60%; }
+  .kpi { padding: 2px 5px; border-radius: 8px; }
+  .kpi label { font-size: 8.5px; letter-spacing: .05em; }
+  .kpi b { font-size: 14px; line-height: 1.1; }
+  .quick { flex: 1 1 0; }
+  #stage-area { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 330px); grid-template-rows: auto minmax(0, 1fr); }
+  #scene { grid-column: 1; grid-row: 1 / -1; min-height: 0; height: 100%; }
+  #pov-frame.pip { grid-column: 2; grid-row: 1; flex: none; height: 118px; }
+  #hud-left { grid-column: 2; grid-row: 2; max-height: none; min-height: 0; border-top: 0; border-left: 1px solid var(--line); }
+  #pov-frame[hidden] ~ #hud-left, #stage-area:not(:has(#pov-frame.pip:not([hidden]))) #hud-left { grid-row: 1 / -1; }
+  #teams { flex-direction: column; }
+  .team { flex: none; }
+  #reward-feed { display: none; }
+  body.clean #stage-area { display: grid; grid-template-columns: minmax(0, 1fr); }
+  body.clean #scene { grid-column: 1; grid-row: 1; width: min(100cqw, 177.78cqh); height: auto; }
+}
 `;

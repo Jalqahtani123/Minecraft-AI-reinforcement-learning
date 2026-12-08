@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 
+from rl.xray import XrayStreamer
 from rl.bridge import BridgeError
 from rl.brains import build_inference_model, ensure_brains
 from rl.config import DEFAULT_REACTION_DELAY_TICKS
@@ -110,6 +111,8 @@ class Team:
         self.delay = ObsDelay(k, policy.obs_dim, delay_ticks)
         self.was_ready = np.zeros(k, dtype=bool)
         self.actions = [list(policy.neutral) for _ in range(k)]
+        self.side = "red"
+        self.xray = None  # rl.xray.XrayStreamer (Brain X-Ray of this side's first bot), set by run_match
 
     def reset(self) -> None:
         self.was_ready[:] = False
@@ -137,6 +140,8 @@ class Team:
     def step(self, bots: list, paused: bool) -> None:
         stacked, ready, want = self.prepare(bots, paused)
         self.apply(self.policy.act(stacked) if want else None, ready)
+        if want and self.xray is not None and self.policy.policy is not None and ready[0]:
+            self.xray.push(self.policy.policy, {self.side: stacked[0]}, 0, self.policy.name)
 
 
 def step_teams(teams: list, bots: list, paused: list) -> int:
@@ -210,6 +215,9 @@ def run_match(bridge, settings, device, request=None, terminal=None, store_facto
     size = int(ack.get("team_size") or size)
     delay_ticks = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
     teams = {side: Team(policies[side], size, delay_ticks) for side in SIDES}
+    for side, team in teams.items():  # Brain X-Ray: the critic + action heads of each side's first bot (4 Hz per side)
+        team.side = side
+        team.xray = XrayStreamer(bridge)
     score = {"red": 0, "blue": 0, "draws": 0}
     print(f"1v1 MATCH (no training, deterministic, inference only) on {where}: {size}v{size} | "
           f"Red: {names['red']} (Elo {policies['red'].elo or '--'}) vs Blue: {names['blue']} (Elo {policies['blue'].elo or '--'}). "

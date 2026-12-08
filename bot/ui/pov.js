@@ -124,3 +124,43 @@ export function featureStrip(see) {
 
 /** Eye-view button label: "Red_01" style names are shown as they are, an empty side says what is missing. */
 export const eyeLabel = (name, side) => name || (side === 'blue' ? 'Blue' : 'Red');
+
+/** The single-line status pill of phones (<= 768 px): "2.40m · +1.2° · 100% · SWING READY" (distance, yaw error, charge, gate). */
+export function pillText(see) {
+  if (!see) return 'NO TARGET YET';
+  const gate = see.gate in GATE_TEXT ? see.gate : 'out_of_reach';
+  const num = (v, f) => (finite(v) ? f(v) : '--');
+  const sg = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}°`;
+  return [num(see.dist, (v) => `${v.toFixed(2)}m`), num(see.yaw_err_deg, sg), num(see.charge, (v) => `${Math.round(v * 100)}%`), GATE_TEXT[gate]].join(' · ');
+}
+
+// ---- Brain X-Ray (rl/xray.py): the policy's Win-Confidence + action head probabilities ------------------------------------------
+export const XRAY_HEADS = [
+  { key: 'move', label: 'Move', names: ['idle', 'fwd', 'back'] },
+  { key: 'strafe', label: 'Strafe', names: ['none', 'left', 'right'] },
+  { key: 'sprint', label: 'Sprint', names: ['off', 'on'] },
+  { key: 'jump', label: 'Jump', names: ['off', 'on'] },
+  { key: 'attack', label: 'Attack', names: ['off', 'on'] },
+  { key: 'shield', label: 'Use/Shield', names: ['off', 'on'] },
+];
+
+/**
+ * The strip model of one side of a frame's `xray` message ({arena, brain, sides: {red|blue: {win, value, heads}}, age_ms}).
+ * `win` 0-100 (the critic's value as a Win-Confidence); every head shows its most likely choice and that choice's probability.
+ * null when the policy is not streaming (no trainer, a scripted opponent, a stale message).
+ */
+export function xrayView(xray, side = 'red') {
+  const s = xray && xray.sides ? xray.sides[side] : null;
+  if (!s || !finite(s.win)) return null;
+  const heads = [];
+  for (const h of XRAY_HEADS) {
+    const p = s.heads ? s.heads[h.key] : null;
+    if (!Array.isArray(p) || !p.length) continue;
+    let top = 0;
+    p.forEach((v, i) => {
+      if (v > p[top]) top = i;
+    });
+    heads.push({ key: h.key, label: h.label, choice: h.names[top] || String(top), p: clamp(p[top], 0, 1), pct: Math.round(clamp(p[top], 0, 1) * 100) });
+  }
+  return { win: clamp(Math.round(s.win), 0, 100), value: finite(s.value) ? s.value : null, heads, brain: xray.brain || '' };
+}

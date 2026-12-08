@@ -33,6 +33,7 @@ from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.screen_vision import VisionError
 from rl.netinfo import dashboard_banner
 from rl.inference import act as infer, configure as configure_inference, temperature_of
+from rl.xray import XrayStreamer
 from rl.overlay import make_overlay, overlay_frame
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
@@ -186,6 +187,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     deterministic = True  # argmax (or inference.temperature sampling); the `train` command switches to stochastic sampling
     temperature = temperature_of(settings)
     paused = False
+    xray = XrayStreamer(bridge) if screen is None else None  # Brain X-Ray of Fight Bot / Bot Takeover bot 1 (4 Hz, read-only)
     meta = ckpts.read_meta(ckpt)  # read-only
     gpu = device_label(device)
     print(f"Loaded brain {ckpt} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
@@ -342,6 +344,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         was_ready = ready
         if ready.any() and not paused:
             act = infer(policy, stacked, deterministic, temperature)
+            if xray is not None and ready[0]:
+                xray.push(policy, {"red": stacked[0]}, 0, ckpt)
         for i in range(k):
             if ready[i] and not paused:
                 actions[i] = skills[i].process(act[i])

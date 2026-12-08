@@ -76,6 +76,9 @@ class Bridge {
         case 'hud':
           m.viewer.setInfo(msg);
           break;
+        case 'xray': // Brain X-Ray: the policy's Win-Confidence + action head probabilities (4 Hz, one bot per side)
+          m.viewer.setXray(msg);
+          break;
         case 'screen_debug': // ~5 FPS JPEG of what the vision detector sees (served at /api/screen/debug.jpg)
           m.viewer.setScreenDebug(msg.jpg);
           break;
@@ -86,7 +89,7 @@ class Bridge {
           this._send(ws, { type: 'reset_all_result', results: await m.resetAll() });
           break;
         case 'step_all':
-          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue, msg.blue_ctrl, msg.red_ctrl || null) });
+          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue, msg.blue_ctrl, msg.red_ctrl || null), watch: m.watchIndex });
           break;
         case 'release_all_inputs':
           m.releaseAll();

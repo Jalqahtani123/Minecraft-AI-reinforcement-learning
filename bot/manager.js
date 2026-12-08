@@ -697,6 +697,7 @@ class Manager {
    *  `frames`: the local match arena's replay input captured at step time (else it is read now). */
   _record(results, frames = null) {
     try {
+      if (this.viewer && typeof this.viewer.tapeFeed === 'function') this.viewer.tapeFeed(this.mode, this.evaluating, results); // Tale of the Tape
       if (['selfplay', 'scripted', 'mannequin'].includes(this.mode) && !this.evaluating) {
         this.coach.record(this.arenas, results);
         return;

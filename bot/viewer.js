@@ -39,7 +39,8 @@ const { ROOT, persistRequireNameplate, updateSettings, readSettings } = require(
 const { pinCoachValues } = require('./defaults');
 const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
-const { proPresetList, resolvePro } = require('./pro_presets');
+const { proPresetList, kitStyleList, resolvePro } = require('./pro_presets');
+const { TapeTracker } = require('./tape');
 const { runPython } = require('./python');
 const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = require('./arena_layout');
 const { tournamentOptions, validateParticipants, TOURNAMENT_MAX } = require('./tournament');
@@ -66,7 +67,7 @@ const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v))
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
 const UI = path.join(__dirname, 'ui');
-const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js', '/pov.js': 'pov.js' };
+const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js', '/pov.js': 'pov.js', '/dvr.js': 'dvr.js' };
 const VENDOR = path.join(UI, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
@@ -236,6 +237,8 @@ class Viewer {
     this.screenDebug = null;
     this.screenDebugAt = 0;
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
+    this.xray = null; // Brain X-Ray (setXray)
+    this.tape = new TapeTracker(); // Tale of the Tape: the post-match scorecard (bot/tape.js)
     this.flashes = [];
     this.feed = new RewardFeed(); // 2-column Live Reward & Penalty Feed (TEAM A / TEAM B of the watched arena)
     this.broadcastStats = { full: 0, hud: 0, skipped: 0, bytes: 0 }; // frames sent per kind (broadcastPlan); `skipped` = no dashboard
@@ -442,6 +445,57 @@ class Viewer {
 
   setInfo(partial) {
     for (const [k, v] of Object.entries(partial)) if (k !== 'type' && v !== undefined) this.info[k] = v;
+    try {
+      this.tapeInfo(partial);
+    } catch (_) {
+      /* the scorecard never breaks the HUD */
+    }
+  }
+
+  /** Tale of the Tape bookkeeping from the trainer's HUD messages: who plays (Elo), and when the match / gauntlet is over. */
+  tapeInfo(partial) {
+    const t = this.tape;
+    if ('match' in partial) {
+      const mt = partial.match;
+      if (!mt) {
+        if (t.running && t.cur.kind === 'match') t.finish();
+      } else if (t.running && t.cur.kind === 'match') {
+        const who = (x) => (x ? { brain: x.brain || null, label: x.brain || null, elo: x.elo } : {});
+        t.setMeta({ red: who(mt.red), blue: who(mt.blue) });
+      }
+    }
+    const g = partial.gauntlet;
+    if (g && g.state === 'done' && t.running && t.cur.kind === 'gauntlet') {
+      t.finish({ red: { brain: g.brain || null, label: g.brain || 'Your brain', elo: this.info.elo }, blue: { label: 'Pro archetypes' }, note: `${(g.done | 0) || ''} matches` });
+    }
+  }
+
+  /** Manager._record hook: feed the Tale of the Tape from the per-step arena results of a 1v1 Match / the Pro Gauntlet. */
+  tapeFeed(mode, evaluating, results) {
+    const t = this.tape;
+    const gauntlet = evaluating && this.info.gauntlet && this.info.gauntlet.state === 'running';
+    const kind = gauntlet ? 'gauntlet' : mode === 'match' && !evaluating ? 'match' : null;
+    if (!kind) {
+      if (t.running && !evaluating) t.finish();
+      return;
+    }
+    if (t.running && t.cur.kind !== kind) t.finish();
+    if (!t.running) {
+      const mt = this.info.match;
+      t.start(kind, kind === 'match' && mt ? { red: { brain: mt.red && mt.red.brain, label: mt.red && mt.red.brain, elo: mt.red && mt.red.elo }, blue: { brain: mt.blue && mt.blue.brain, label: mt.blue && mt.blue.brain, elo: mt.blue && mt.blue.elo } } : {});
+    }
+    t.feed(results);
+  }
+
+  /** Brain X-Ray from Python (rl/xray.py): {arena, brain, sides: {red|blue: {win, value, heads}}}; shown while fresh (< 1.5 s). */
+  setXray(msg) {
+    if (!msg || typeof msg.sides !== 'object') return;
+    this.xray = { arena: msg.arena | 0, brain: String(msg.brain || ''), sides: msg.sides, at: Date.now() };
+  }
+
+  xrayNow() {
+    const x = this.xray;
+    return x && Date.now() - x.at < 1500 ? { arena: x.arena, brain: x.brain, sides: x.sides, age_ms: Date.now() - x.at } : null;
   }
 
   /** Called after every batched tick; only the watched arena produces reward flashes. */
@@ -541,6 +595,9 @@ class Viewer {
       reach: this.cfg.combat.reach,
       center,
       info: this.info,
+      xray: this.xrayNow(),
+      league_mix: !!(this.cfg.league && this.cfg.league.mix),
+      tape: this.tape.snapshot(),
       takeover: this.takeoverState(),
       server_ready: m.serverReady !== false || m.localServer === 'off', // standalone: PaperMC starts when Training / Fight Bot is clicked
       local_server: m.localServer,
@@ -683,7 +740,7 @@ class Viewer {
   /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel (`best` = the
    *  Best Optimization values the panel compares against). */
   combatState() {
-    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList() };
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList(), kit_styles: kitStyleList() };
   }
 
   /** "Best Optimization (Recommended)": the shipped, tuned config/rewards.default.json + combat / aim / round values of
@@ -1200,6 +1257,23 @@ class Viewer {
           arena: geo,
           message: `Arena: ${geo.label}, ${geo.width}x${geo.width} floor, ${geo.height} blocks of headroom (saved)` +
             (r.rebuilt ? ` - ${r.rebuilt} running arena(s) rebuilt, a fresh round starts` : ' - used from the next start'),
+        };
+      }
+      case '/api/league/mix': {
+        // League Mix (training bar): saved milestone checkpoints (last_good + prior league snapshots) join the arena opponents
+        // next to the scripted pro archetypes in every self-play stage. Saved (league.mix); a running trainer re-reads it
+        // between rollouts and turns the league on / off for the stage it is in.
+        const on = body.enabled === true || body.enabled === 'true';
+        updateSettings(this.settingsFile, (s) => {
+          s.league = { ...(s.league || {}), mix: on };
+        });
+        this.cfg.league = { ...(this.cfg.league || {}), mix: on };
+        const live = m.push({ type: 'settings', source: 'dashboard' });
+        return {
+          league_mix: on,
+          message: on
+            ? `League Mix on (saved): last_good + prior snapshots join the arena opponents with the pro archetypes${live ? ', from the next rollout' : ' at the next Start Training'}`
+            : 'League Mix off (saved): the league runs only in LEARN 6/6 again',
         };
       }
       case '/api/arenas/auto': {

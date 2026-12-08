@@ -270,6 +270,7 @@ const CANONICAL_SETTINGS = deepFreeze({
   },
   "league": {
     "enabled": true,
+    "mix": false,
     "stages": [
       "team_selfplay"
     ],

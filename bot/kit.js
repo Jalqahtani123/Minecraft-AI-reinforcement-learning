@@ -82,6 +82,18 @@ const PRESETS = {
     offhand: 'minecraft:shield',
     inventory: {},
   },
+  potpvp: {
+    label: 'PotPvP',
+    armor: 'diamond',
+    hotbar: {
+      sword: ['minecraft:diamond_sword', 1],
+      golden_apple: ['minecraft:golden_apple', 6],
+      heal_potion: [potion('strong_healing'), 3],
+      buff_potion: null, // strength or swiftness, chosen per episode
+    },
+    offhand: null, // no shield: pots and gapples decide the fight
+    inventory: {},
+  },
   utility: {
     label: 'Full Utility',
     hotbar: {
@@ -103,12 +115,12 @@ const PRESETS = {
 /** Aliases accepted from the terminal, chat and dashboard. */
 const PRESET_ALIASES = {
   sword: 'sword', axe: 'axe_shield', axe_shield: 'axe_shield', shield: 'axe_shield', utility: 'utility', full: 'utility',
-  uhc: 'uhc', diamond: 'uhc', smp: 'smp', mace: 'mace', wind: 'mace',
+  uhc: 'uhc', diamond: 'uhc', smp: 'smp', mace: 'mace', wind: 'mace', potpvp: 'potpvp', pot: 'potpvp', pots: 'potpvp',
 };
 
 function presetName(name) {
   const key = PRESET_ALIASES[String(name || '').toLowerCase()];
-  if (!key) throw new Error(`kit must be one of: sword, axe, utility, uhc, smp, mace`);
+  if (!key) throw new Error(`kit must be one of: sword, axe, utility, uhc, smp, mace, potpvp`);
   return key;
 }
 

@@ -59,7 +59,8 @@ module.exports = String.raw`<!doctype html>
     <div class="quick" data-control>
       <button id="btn-run" class="primary" disabled>Start</button>
       <button id="btn-save" data-cmd="save">Save Brain</button>
-      <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Local server tick rate. 1x = 20 TPS, 5x = 100 TPS, Max = adaptive Step-Ack pacing (20-200 TPS: climbs while 99 %+ of the arenas keep up, backs off on lag). Bot physics stays at 20 Hz, so more arenas, not more TPS, is what adds steps per second.">
+      <button type="button" id="controls-toggle" class="ctl-toggle" aria-expanded="false" aria-controls="speed" title="Show / hide Speed, Arenas, Stage, Brain and Kit (phones: tucked into one thin bar while you watch)">Controls &#9662;</button>
+      <div class="seg ctl-fold" id="speed" role="group" aria-label="Speed preset" title="Local server tick rate. 1x = 20 TPS, 5x = 100 TPS, Max = adaptive Step-Ack pacing (20-200 TPS: climbs while 99 %+ of the arenas keep up, backs off on lag). Bot physics stays at 20 Hz, so more arenas, not more TPS, is what adds steps per second.">
         <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20" title="Lockstep turbo: the local server toward 400 TPS (2.5 ms ticks), the bots' physics and every combat timer in step with it; throttles itself when the PC cannot keep up">20x</button><button type="button" data-speed="max">Max</button>
       </div>
       <div class="slider arena-ctl" id="arena-ctl" role="group" aria-label="Parallel arenas" title="Parallel arenas, 1-60 (saved to config/settings.json; while training the arenas are resized, the brain is saved first). Picking a number switches Auto off.">Arenas
@@ -68,13 +69,18 @@ module.exports = String.raw`<!doctype html>
         <button type="button" id="arena-inc" class="step" aria-label="One arena more" title="One arena more (max 60)">+</button>
         <button type="button" id="btn-auto-arenas" class="step auto" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-60, never more than are running) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart. Picking a number turns it off.">Auto</button></div>
       <!-- Manual Curriculum Stage Selector: jump straight to LEARN 1/6-6/6 (no 100 rounds at > 75 % first); Auto keeps promoting -->
-      <div class="slider stage-ctl" id="stage-ctl" role="group" aria-label="Curriculum stage" title="Learning stage. Pick 1/6-6/6 to jump there at once (moving targets, the PvP bot, self-play) without waiting for 100 rounds at more than 75 % wins. Auto on: the bot still promotes itself from there; Auto off: the stage is pinned. POST /api/curriculum/stage">Stage
+      <div class="slider stage-ctl ctl-fold" id="stage-ctl" role="group" aria-label="Curriculum stage" title="Learning stage. Pick 1/6-6/6 to jump there at once (moving targets, the PvP bot, self-play) without waiting for 100 rounds at more than 75 % wins. Auto on: the bot still promotes itself from there; Auto off: the stage is pinned. POST /api/curriculum/stage">Stage
         <select id="stage-select" class="stage-select" aria-label="Curriculum stage (1/6-6/6)"><option value="1">1/6 Aim</option><option value="2">2/6 Tracking</option><option value="3">3/6 Jumping</option><option value="4">4/6 PvP bot</option><option value="5">5/6 1v1</option><option value="6">6/6 Teams</option></select>
         <button type="button" id="stage-auto" class="step auto stage-auto on" aria-pressed="true" title="Automatic stage promotion (100 rounds at more than 75 % wins). Off = stay on the picked stage.">Auto</button></div>
-      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
-      <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
-      <label class="slider">Kit
-        <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option><option value="uhc">UHC / Diamond</option><option value="smp">SMP / Utility</option><option value="mace">Mace &amp; Wind</option></select>
+      <div class="slider league-ctl ctl-fold" id="league-ctl" role="group" aria-label="League Mix" title="League Mix: saved milestone checkpoints (last_good + prior league snapshots) join the arena opponents next to the scripted pro archetypes in every self-play stage, so a fresh brain keeps its sharp aim while it adapts to different styles. Saved; a running trainer picks it up at the next rollout.">League
+        <button type="button" id="league-mix" class="step auto" aria-pressed="false">Mix</button></div>
+      <label class="slider ctl-fold" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
+      <label class="slider ctl-fold" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
+      <label class="slider ctl-fold">Kit
+        <select id="kit-select" aria-label="Kit preset" title="Style presets (1.21.11) set the kit, the hotbar loadout, the reward weights and the combat values in one click; the plain kits below only change the items.">
+          <optgroup label="1.21.11 style presets (kit + rewards)" id="kit-styles"><option value="style:sword_classic">Sword Classic</option><option value="style:axe_shield">Axe &amp; Shield</option><option value="style:mace_wind">Mace + Wind Charge</option><option value="style:potpvp">PotPvP</option></optgroup>
+          <optgroup label="Kit only"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option><option value="uhc">UHC / Diamond</option><option value="smp">SMP / Utility</option><option value="mace">Mace &amp; Wind</option><option value="potpvp">PotPvP kit</option></optgroup>
+        </select>
       </label>
       <span id="quick-status" class="status" role="status"></span>
     </div>
@@ -103,9 +109,12 @@ module.exports = String.raw`<!doctype html>
       <span class="pov-eyes" id="pov-eyes" role="group" aria-label="Whose eyes" hidden>
         <button type="button" data-pov-eye="red" class="on" aria-pressed="true">Red_01</button><button type="button" data-pov-eye="blue" aria-pressed="false">Blue_01</button>
       </span>
+      <button type="button" id="theater-btn" class="pov-tool" aria-pressed="false" title="Theater Mode: hides the KPI cards, the controls and the reward log so Orbit or the 1st-Person Bot Eye View fills the screen at 100% zoom (Esc leaves it)"><span aria-hidden="true">&#9974;</span> Theater</button>
+      <button type="button" id="clean-btn" class="pov-tool" aria-pressed="false" title="Clean Stage: a distraction-free 16:9 view without the fighter boxes, keys, labels or reward log (Esc leaves it)">16:9 Clean</button>
     </div>
     <div id="pov-frame" data-reticle="red" hidden>
       <div id="pov-view">
+        <canvas id="pov-mirror" aria-hidden="true"></canvas>
         <svg id="pov-hud" aria-label="What the AI sees: crosshair, aim cone and reach ring">
           <g id="pov-g">
             <circle id="povh-cone" class="povh" r="60" fill="none" stroke-width="1.5" stroke-dasharray="6 5"></circle>
@@ -119,6 +128,9 @@ module.exports = String.raw`<!doctype html>
       </div>
       <div id="pov-strip" class="pov-strip" role="status" aria-label="Live features the policy reacts to">
         <span id="pov-chips" class="pov-chips"></span><b id="pov-gate" class="pov-gate" data-tone="idle">NO TARGET YET</b>
+        <span id="pov-pill" class="pov-pill" data-tone="idle">NO TARGET YET</span>
+        <button type="button" id="xray-btn" class="xr-btn" aria-pressed="true" title="Brain X-Ray: the policy's Win-Confidence (its critic's value estimate) and the most likely choice of each action head (Move, Strafe, Sprint, Jump, Attack, Use/Shield)">X-Ray</button>
+        <div id="pov-xray" class="xray" hidden></div>
       </div>
     </div>
 
@@ -327,6 +339,7 @@ module.exports = String.raw`<!doctype html>
           </div>
           <div class="pov-strip" id="tk-eye-strip" role="status" aria-label="Live features the policy reacts to">
             <span id="tk-eye-chips" class="pov-chips"></span><b id="tk-eye-gate" class="pov-gate" data-tone="idle">NO OPPONENT</b>
+            <div id="tk-eye-xray" class="xray" hidden></div>
           </div>
           <div id="tk-eye-state" class="meta tk-eye-state"></div>
           <div id="tk-eye-hotbar" class="eye-hotbar" role="group" aria-label="Hotbar (the highlighted slot is held)"></div>
@@ -398,12 +411,14 @@ module.exports = String.raw`<!doctype html>
               <label class="chip"><input type="radio" name="kit" value="uhc"><span>UHC</span></label>
               <label class="chip"><input type="radio" name="kit" value="smp"><span>SMP</span></label>
               <label class="chip"><input type="radio" name="kit" value="mace"><span>Mace</span></label>
+              <label class="chip"><input type="radio" name="kit" value="potpvp"><span>PotPvP</span></label>
             </fieldset>
           </div>
         </div>
         <div class="match-actions">
           <button type="submit" class="giant" id="match-start">Start Match</button>
           <button type="button" class="ghost" id="match-stop">Stop Match</button>
+          <button type="button" class="ghost" id="tape-open" hidden title="Tale of the Tape: the scorecard of the last 1v1 Match / Pro Gauntlet">Tale of the Tape</button>
         </div>
         <div id="match-status" class="status" role="status"></div>
       </form>
@@ -725,6 +740,21 @@ module.exports = String.raw`<!doctype html>
       </div>
     </aside>
   </main>
+
+  <!-- Slow-Motion Highlight Scrubber (docked below the arena view, never over it): the last ~90 s of the live view or a recorded replay,
+       0.25x / 0.5x / 1x, in Orbit and in the 1st-Person Bot Eye View; bookmarks: 5+ hit combos, falling-crit kills, low-HP clutches, deaths -->
+  <div id="dvr" class="dvr" role="group" aria-label="Slow-motion highlight scrubber">
+    <button type="button" id="dvr-live" class="dvr-live on" aria-pressed="true" title="Back to the live view"><i aria-hidden="true">&#9679;</i> LIVE</button>
+    <span class="dvr-btns">
+      <button type="button" id="dvr-prev" class="ghost" title="Previous bookmark" aria-label="Previous bookmark">&#9664;&#9664;</button>
+      <button type="button" id="dvr-play" class="ghost" title="Pause / play from here" aria-label="Pause or play">&#10074;&#10074;</button>
+      <button type="button" id="dvr-next" class="ghost" title="Next bookmark" aria-label="Next bookmark">&#9654;&#9654;</button>
+    </span>
+    <span class="dvr-time" id="dvr-time">LIVE</span>
+    <span class="seg dvr-speed" id="dvr-speed" role="group" aria-label="Playback speed"><button type="button" data-dvr-speed="0.25" title="Slow motion: a quarter of real time">0.25x</button><button type="button" data-dvr-speed="0.5">0.5x</button><button type="button" data-dvr-speed="1" class="on">1x</button></span>
+    <select id="dvr-source" class="dvr-source" aria-label="What to scrub" title="The live view (last 90 s) or one of your recorded 1v1 Match / Fight Bot replays"><option value="live">Live (last 90 s)</option></select>
+    <div class="dvr-track"><input type="range" id="dvr-scrub" min="0" max="1000" value="1000" step="1" aria-label="Timeline"><span id="dvr-marks" class="dvr-marks"></span></div>
+  </div>
 </div>
 
 <!-- Fight Bot dialog (opened only from the Fight Bot switch in the top bar; nothing opens by itself) -->
@@ -751,6 +781,7 @@ module.exports = String.raw`<!doctype html>
           <option value="uhc">UHC / Diamond</option>
           <option value="smp">SMP / Utility</option>
           <option value="mace">Mace &amp; Wind</option>
+          <option value="potpvp">PotPvP</option>
         </select>
       </label>
       <label>Bot username <input name="username" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" placeholder="PvpBot" spellcheck="false" title="3-16 letters, digits or _ (Bot Takeover; blank = PvpBot). With a Microsoft login the account's own name is used."></label>
@@ -817,6 +848,21 @@ module.exports = String.raw`<!doctype html>
     <h3 class="cmp-h">Tuning Diff</h3>
     <p class="hint" id="cmp-tuning-note">The rewards and combat values each brain was created / last saved with (metadata.json tuning_snapshot, else rewards_snapshot.json).</p>
     <table class="rbreak cmp cmp-tuning" id="cmp-tuning"><tbody></tbody></table>
+  </div>
+</div>
+
+<!-- Tale of the Tape: the compact post-match scorecard (1v1 Match, 50-Match Pro Gauntlet) -->
+<div id="tape-dialog" class="modal" hidden>
+  <div class="modal-box narrow tape" role="dialog" aria-modal="true" aria-labelledby="tape-title">
+    <button class="modal-close ghost" data-close="tape-dialog" aria-label="Close">&times;</button>
+    <p class="adv-kicker">Tale of the Tape</p>
+    <h2 id="tape-title">1v1 Match</h2>
+    <p id="tape-sub" class="hint"></p>
+    <table class="tape-table" id="tape-table" aria-label="Scorecard">
+      <thead><tr><th scope="col"><span class="sr">Stat</span></th><th scope="col" class="red" id="tape-h-red">Red</th><th scope="col" class="blue" id="tape-h-blue">Blue</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">Hit % = landed / swung melee hits, Crit % = crits among the hits, Win Rate = rounds won. Nothing is saved or learned from a match.</p>
   </div>
 </div>
 

@@ -252,6 +252,7 @@
   },
   "league": {
     "enabled": true,
+    "mix": false,
     "stages": [
       "team_selfplay"
     ],

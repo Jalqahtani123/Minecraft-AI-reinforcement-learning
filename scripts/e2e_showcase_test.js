@@ -21,6 +21,10 @@
  *      beside the orbit view, the "What the AI Sees" reticle (green / amber / red) + feature strip + Smart Swing Gate verdicts,
  *      390 px with no horizontal overflow; and the Standalone Server Bot's 1st-Person Bot Eye View (Radar | Eye | Both) over a
  *      real TakeoverSession: nearby blocks, opponent hitbox + health bar, hotbar, live crosshair HUD.
+ *   I  Phone layout + presets + Brain X-Ray: 390 x 844 portrait and 844 x 390 landscape (zero sideways scroll, no clipped header
+ *      buttons, no overlapping boxes in Orbit / stacked Split PiP / POV / Theater / Clean Stage, the single-line pill, the Controls
+ *      fold), the four KIT style presets (Sword Classic, Axe & Shield, Mace + Wind Charge, PotPvP), the Brain X-Ray meter + action
+ *      heads in the Eye View strip, the docked slow-motion scrubber (bookmarks, 0.25x in Orbit and POV), League Mix and Tale of the Tape.
  *
  * Everything runs in temp folders: the repository's models/, config/, local_server/ and the external backup vault
  * (MCRL_VAULT=off) are never touched, and a final guard proves models/ is byte-for-byte unchanged and holds no .zip.
@@ -69,6 +73,7 @@ const GROUPS = {
   E: 'Training: PPO, rollback, throughput, idle skip',
   F: 'Studio, server bot, exports, Roam / Hunter',
   H: 'Bot Eye View: POV, Split PiP, AI perception HUD, server bot',
+  I: 'Phone layout, KIT presets, Brain X-Ray, 0.25x scrubber, League Mix',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -993,6 +998,199 @@ async function testH() {
   }
 }
 
+// ---- Test I: phone layout (portrait + landscape), KIT style presets, Brain X-Ray, slow-motion scrubber, League Mix --------------
+async function testI() {
+  const root = projectRoot('i');
+  const red = eyeFighter('Red_01', 'TeamA', 0, 3, 0, seeModel({}));
+  const blue = eyeFighter('Blue_01', 'TeamB', 0, -2, Math.PI, seeModel({}), { item: 'axe' });
+  let blueHp = 20;
+  const arena = { telemetry: () => { blue.hp = blueHp; return [red, blue]; }, agents: () => [], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
+  const m = lightManager({ mode: 'selfplay', hasTrainer: () => true, launch: 'train', arenas: [arena], watchIndex: 1, currentArena: () => arena, arenaCount: () => 1, arenaSetting: 1, count: 1 });
+  const d = await startViewer(root, m);
+  const xr = { arena: 1, brain: 'showcase', sides: { red: { win: 72, value: 3.2, heads: { move: [0.05, 0.9, 0.05], strafe: [0.2, 0.5, 0.3], sprint: [0.1, 0.9], jump: [0.8, 0.2], attack: [0.3, 0.7], shield: [0.95, 0.05] } } } };
+  d.viewer.setXray(xr);
+  const xrTimer = setInterval(() => d.viewer.setXray(xr), 250); // the trainer streams at 4 Hz
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    await check('I', 'KIT presets over HTTP: Sword Classic, Axe & Shield, Mace + Wind Charge, PotPvP (kit + rewards, skills/ untouched)', async () => {
+      const kits = { sword_classic: 'sword', axe_shield: 'axe_shield', mace_wind: 'mace', potpvp: 'potpvp' };
+      const seen = [];
+      for (const [id, kit] of Object.entries(kits)) {
+        const r = await d.post('/api/tuning/pro', { id });
+        const settings = readJson(d.settingsFile);
+        seen.push(`${id}:${r.status}:${!!(settings.kit && settings.kit.preset === kit)}${r.status === 200 ? '' : ` ${JSON.stringify(r.json).slice(0, 120)}`}`);
+      }
+      const dirs = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort().join(',');
+      return { ok: seen.every((x) => /:200:true$/.test(x)) && dirs === '_template,axe_pvp,shield_pvp,sword_pvp', detail: `${seen.join(' ')} | skills/ ${dirs}` };
+    });
+    await check('I', 'League Mix over HTTP: saved to config/settings.json (league.mix), off again with one more click', async () => {
+      const on = await d.post('/api/league/mix', { enabled: true });
+      const saved = readJson(d.settingsFile).league.mix;
+      const off = await d.post('/api/league/mix', { enabled: false });
+      return { ok: on.status === 200 && saved === true && off.status === 200 && readJson(d.settingsFile).league.mix === false, detail: `on ${on.status}/${saved}, off ${off.status}` };
+    });
+    if (!chromium) {
+      await check('I', 'Playwright not installed (or --no-browser): phone layout / X-Ray / scrubber browser checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const errors = [];
+    const open = async (viewport) => {
+      const page = await browser.newPage({ viewport });
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+      await page.goto(`http://127.0.0.1:${d.port}/`);
+      await page.waitForFunction(() => document.querySelectorAll('#team-a .hp, #team-b .hp').length >= 2, null, { timeout: 15000 });
+      return page;
+    };
+    // zero horizontal scroll, no clipped header / hero buttons, no overlapping boxes (Split PiP vs teams, keys, reward log, scrubber)
+    const layout = (page) => page.evaluate(() => {
+      const W = document.documentElement.clientWidth;
+      const vis = (el) => el && el.offsetParent !== null && el.getBoundingClientRect().width > 0 && !el.hidden;
+      const clipped = [...document.querySelectorAll('#topbar button, #topbar select, #hero button, #hero select, .pov-switch button, #dvr button')]
+        .filter(vis).map((b) => [b, b.getBoundingClientRect()]).filter(([, r]) => r.left < -1 || r.right > W + 1).map(([b]) => b.id || b.textContent.trim().slice(0, 14));
+      const hud = document.getElementById('hud-left').getBoundingClientRect();
+      const boxes = [['pip', '#pov-frame.pip'], ['team-a', '#teams .team.a'], ['team-b', '#teams .team.b'], ['keys', '#keys'], ['feed', '#reward-feed'], ['dvr', '#dvr']].map(([n, sel]) => {
+        const el = document.querySelector(sel);
+        if (!vis(el)) return null;
+        let r = el.getBoundingClientRect();
+        const clip = n === 'dvr' ? null : n === 'pip' ? document.getElementById('stage-area').getBoundingClientRect() : hud; // the stage and the scrolling HUD clip what does not fit
+        if (clip) r = { left: Math.max(r.left, clip.left), right: Math.min(r.right, clip.right), top: Math.max(r.top, clip.top), bottom: Math.min(r.bottom, clip.bottom) };
+        return r.right - r.left > 1 && r.bottom - r.top > 1 ? { n, r } : null;
+      }).filter(Boolean);
+      const overlaps = [];
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i].r; const b = boxes[j].r;
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 2 && h > 2) overlaps.push(`${boxes[i].n}x${boxes[j].n}`);
+      }
+      return { scroll: document.documentElement.scrollWidth, W, clipped, overlaps, boxes: boxes.map((b) => b.n).join('+') };
+    });
+    for (const [label, vp] of [['portrait 390x844', { width: 390, height: 844 }], ['landscape 844x390', { width: 844, height: 390 }]]) {
+      await check('I', `${label}: Orbit / Split PiP / POV / Theater / Clean Stage: no sideways scroll, no clipped buttons, no overlapping boxes`, async () => {
+        const page = await open(vp);
+        const bad = [];
+        const probe = async (tag) => {
+          await page.waitForTimeout(250);
+          const g = await layout(page);
+          if (g.scroll > g.W) bad.push(`${tag}: scrollWidth ${g.scroll} > ${g.W}`);
+          if (g.clipped.length) bad.push(`${tag}: clipped ${g.clipped.join(',')}`);
+          if (g.overlaps.length) bad.push(`${tag}: overlap ${g.overlaps.join(',')}`);
+          return g;
+        };
+        await probe('orbit');
+        await page.click('[data-pov-mode="pip"]');
+        const pip = await probe('pip');
+        const stacked = await page.evaluate(() => {
+          const p = document.getElementById('pov-frame'); const s = document.getElementById('scene').getBoundingClientRect(); const r = p.getBoundingClientRect(); const cs = getComputedStyle(p);
+          return { position: cs.position, h: Math.round(r.height), below: r.top >= s.bottom - 1, beside: r.left >= s.right - 1 };
+        });
+        if (stacked.position !== 'relative' || !(stacked.below || stacked.beside)) bad.push(`pip is ${stacked.position}, below ${stacked.below}, beside ${stacked.beside}`);
+        if (vp.width <= 768 && stacked.h !== 185) bad.push(`pip height ${stacked.h} != 185`);
+        const pill = await page.evaluate(() => { const e = document.getElementById('pov-pill'); return { shown: getComputedStyle(e).display !== 'none', text: e.textContent, chips: getComputedStyle(document.getElementById('pov-chips')).display }; });
+        if (!pill.shown || !/^\d\.\d\dm · [+-]\d+\.\d° · \d+% · SWING READY$/.test(pill.text) || pill.chips !== 'none') bad.push(`pill ${JSON.stringify(pill)}`);
+        await page.click('[data-pov-mode="pov"]');
+        await probe('pov');
+        await page.click('[data-pov-mode="pip"]');
+        await page.click('#theater-btn');
+        await probe('theater');
+        const theater = await page.evaluate(() => ({ hero: getComputedStyle(document.getElementById('hero')).display, feed: getComputedStyle(document.getElementById('reward-feed')).display }));
+        if (theater.hero !== 'none' || theater.feed !== 'none') bad.push(`theater keeps ${JSON.stringify(theater)}`);
+        await page.keyboard.press('Escape');
+        if (await page.evaluate(() => document.body.classList.contains('theater'))) bad.push('Esc does not leave Theater');
+        await page.click('#clean-btn');
+        await probe('clean');
+        const clean = await page.evaluate(() => { const r = document.getElementById('scene').getBoundingClientRect(); return Math.abs(r.width / r.height - 16 / 9) < 0.05; });
+        if (!clean) bad.push('Clean Stage is not 16:9');
+        await page.click('#clean-btn');
+        await page.click('#controls-toggle');
+        await probe('controls open');
+        await page.close();
+        return { ok: !bad.length, detail: bad.slice(0, 3).join(' | ') || `${pip.boxes}: no overlap` };
+      });
+    }
+    await check('I', '390 px: Controls fold is closed while spectating and tucks Speed / Arenas / Stage / Brain / Kit into one bar', async () => {
+      const page = await open({ width: 390, height: 844 });
+      const closed = await page.evaluate(() => ['speed', 'arena-ctl', 'stage-ctl', 'kit-select', 'brain-select'].map((id) => { const e = document.getElementById(id); return e && e.offsetParent !== null; }));
+      await page.click('#controls-toggle');
+      const opened = await page.evaluate(() => ['speed', 'arena-ctl', 'stage-ctl', 'kit-select', 'brain-select'].map((id) => { const e = document.getElementById(id); return e && e.offsetParent !== null; }));
+      await page.close();
+      return { ok: closed.every((v) => !v) && opened.every(Boolean), detail: `closed ${closed.join('/')}, open ${opened.join('/')}` };
+    });
+    const page = await open({ width: 1400, height: 900 });
+    await check('I', 'KIT selector: the four style presets are one-click options and PotPvP saves its kit', async () => {
+      const opts = await page.evaluate(() => [...document.querySelectorAll('#kit-styles option')].map((o) => o.textContent));
+      await page.selectOption('#kit-select', 'style:potpvp');
+      await page.click('#confirm-ok');
+      await page.waitForFunction(() => /PotPvP applied/.test(document.getElementById('quick-status').textContent), null, { timeout: 8000 });
+      return { ok: opts.join('|') === 'Sword Classic|Axe & Shield|Mace + Wind Charge|PotPvP' && readJson(d.settingsFile).kit.preset === 'potpvp', detail: opts.join(' | ') };
+    });
+    await check('I', 'Brain X-Ray: Win-Confidence meter + Move / Strafe / Sprint / Jump / Attack / Use heads dock in the Eye View strip, toggle hides it', async () => {
+      await page.click('[data-pov-mode="pip"]');
+      await page.waitForSelector('#pov-xray:not([hidden]) .xr-win', { timeout: 8000 });
+      const txt = await page.evaluate(() => document.getElementById('pov-xray').innerText.replace(/\s+/g, ' '));
+      const docked = await page.evaluate(() => document.getElementById('pov-strip').contains(document.getElementById('pov-xray')));
+      await page.click('#xray-btn');
+      const hidden = await page.evaluate(() => document.getElementById('pov-xray').hidden);
+      await page.click('#xray-btn');
+      const ok = ['Win', '72%', 'Move', 'Strafe', 'Sprint', 'Jump', 'Attack', 'Use/Shield'].every((w) => txt.includes(w));
+      return { ok: ok && docked && hidden, detail: txt.slice(0, 90) };
+    });
+    await check('I', 'Slow-mo scrubber: a 6-hit combo and a death are bookmarked; 0.25x scrubs the last seconds in Orbit and in the 1st-Person view', async () => {
+      for (let i = 0; i < 6; i++) { blueHp -= 2; await page.waitForTimeout(220); }
+      blueHp = 0;
+      await page.waitForFunction(() => document.querySelectorAll('.dvr-mark.combo').length >= 1 && document.querySelectorAll('.dvr-mark.death').length >= 1, null, { timeout: 8000 });
+      const bad = [];
+      for (const mode of ['orbit', 'pov']) {
+        await page.click(`[data-pov-mode="${mode}"]`);
+        await page.click('#dvr-live');
+        await page.click('#dvr-speed [data-dvr-speed="0.25"]');
+        await page.waitForTimeout(450);
+        const st = await page.evaluate(() => ({ time: document.getElementById('dvr-time').textContent, live: document.getElementById('dvr-live').classList.contains('on'), speed: document.body.dataset.dvrSpeed, scrub: document.body.classList.contains('dvr-scrub') }));
+        if (st.live || !st.scrub || st.speed !== '0.25' || !/^-\d/.test(st.time)) bad.push(`${mode}: ${JSON.stringify(st)}`);
+        await page.click('.dvr-mark.combo');
+        await page.waitForTimeout(300);
+        if (await page.evaluate(() => document.getElementById('dvr-live').classList.contains('on'))) bad.push(`${mode}: a bookmark click left the live view`);
+        await page.click('#dvr-live');
+        if (!(await page.evaluate(() => document.getElementById('dvr-time').textContent === 'LIVE'))) bad.push(`${mode}: LIVE does not return`);
+      }
+      const docked = await page.evaluate(() => { const a = document.getElementById('dvr').getBoundingClientRect(); const b = document.getElementById('stage-area').getBoundingClientRect(); return a.top >= b.bottom - 1; });
+      if (!docked) bad.push('the scrubber overlaps the arena view');
+      return { ok: !bad.length, detail: bad.join(' | ') || 'combo + death marks, 0.25x in Orbit and POV, docked below the view' };
+    });
+    await check('I', 'League Mix button on the training bar saves league.mix; Clean Stage is 16:9; Tale of the Tape dialog lists the 5 stats', async () => {
+      await page.click('#league-mix');
+      await page.waitForFunction(() => document.getElementById('league-mix').getAttribute('aria-pressed') === 'true');
+      const saved = readJson(d.settingsFile).league.mix === true;
+      await page.click('#league-mix');
+      await page.waitForFunction(() => document.getElementById('league-mix').getAttribute('aria-pressed') === 'false');
+      // the scorecard of a finished match arrives as a frame field; show it through the same renderer
+      d.viewer.tape.start('match', { red: { brain: 'alpha', elo: 1500 }, blue: { brain: 'beta', elo: 1400 } });
+      d.viewer.tape.feed([{ ready: true, red: [{ ready: true, events: { swing: true, hit: true, crit: true, combo: 3 } }], blue: [{ ready: true, events: { swing: true } }], done: true, winner: 'red' }]);
+      d.viewer.tape.finish();
+      await page.waitForSelector('#tape-dialog:not([hidden])', { timeout: 8000 });
+      const rows = await page.evaluate(() => [...document.querySelectorAll('#tape-table tbody th')].map((t) => t.textContent));
+      return { ok: saved && rows.join('|') === 'Elo|Hit %|Max Combo|Crit %|Win Rate', detail: rows.join(' | ') };
+    });
+    await page.close();
+    await check('I', 'no page errors on the phone / desktop runs', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    clearInterval(xrTimer);
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -1003,7 +1201,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;

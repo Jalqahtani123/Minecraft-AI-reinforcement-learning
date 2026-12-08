@@ -41,8 +41,11 @@ ARCHETYPE_LABELS = {
     "Pro_Utility_Duelist": "Utility Duelist",
     "Pro_Adaptive_Hybrid": "Adaptive Hybrid",
 }
+MIX_STAGES = ("parallel_selfplay", "team_selfplay")  # League Mix: every self-play stage
+LAST_GOOD_ID = "last_good"  # the anti-forgetting checkpoint joins the pool as ckpt:last_good while League Mix is on
 DEFAULTS = {
     "enabled": True,
+    "mix": False,
     "stages": ["team_selfplay"],
     "self_play_share": 0.35,
     "archetype_share": 0.35,
@@ -209,7 +212,11 @@ class League:
 def active_for(settings: dict, stage: str, pinned: bool = False) -> bool:
     """The league runs in the configured self-play stages (LEARN 6/6 by default) unless a sparring brain is pinned."""
     cfg = {**DEFAULTS, **(settings.get("league") or {})}
-    return bool(cfg.get("enabled")) and not pinned and stage in set(cfg.get("stages") or [])
+    if pinned:
+        return False
+    if cfg.get("mix"):  # League Mix (training bar toggle): the league runs in every self-play stage, not only LEARN 6/6
+        return stage in MIX_STAGES or stage in set(cfg.get("stages") or [])
+    return bool(cfg.get("enabled")) and stage in set(cfg.get("stages") or [])
 
 
 class Snapshots:
@@ -277,6 +284,21 @@ class Snapshots:
         if not isinstance(data, dict) or "policy_state_dict" not in data:
             raise ValueError(f"league checkpoint {cid} is not a policy file")
         return data["policy_state_dict"]
+
+    def load_last_good(self):
+        """(policy state dict, elo) of models/<brain>/last_good/weights.pt (read only), or None when the brain has none yet."""
+        import torch
+
+        from rl.config import read_json
+
+        folder = self.store.path(self.brain) / LAST_GOOD_ID
+        if not self._on_disk() or not (folder / "weights.pt").is_file():
+            return None
+        data = torch.load(folder / "weights.pt", map_location="cpu", weights_only=True)
+        if not isinstance(data, dict) or "policy_state_dict" not in data:
+            return None
+        meta = read_json(folder / "metadata.json", None) or {}
+        return data["policy_state_dict"], meta.get("elo")
 
     def save_stats(self, stats: dict) -> None:
         if not self._on_disk() or not self.dir.is_dir():

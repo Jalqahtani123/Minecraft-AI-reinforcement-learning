@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { translateError, describeNotice } from '/errors.js';
-import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel } from '/pov.js';
+import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel, pillText, xrayView } from '/pov.js';
+import { SPEEDS, LiveBuffer, speedOf, advancePlayhead, bookmarkJump, replayFrames, KINDS as DVR_KINDS } from '/dvr.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -45,6 +46,7 @@ controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 // renderer.setSize() wipes the WebGL drawing buffer. A ResizeObserver callback runs AFTER the animation-frame render and
 // BEFORE the browser paints, so every layout change (drawer, hero row, tab switch) used to paint one blank grey frame.
 // Fix: resize only when the size really changed, and redraw the scene in the same task so the cleared buffer is never shown.
+const stackedMq = window.matchMedia('(max-width: 768px), (max-width: 960px) and (max-height: 520px)'); // phones: portrait and landscape
 let povReady = false; // set once the Bot Eye View state below exists (resize() runs before it)
 let sizeW = 0;
 let sizeH = 0;
@@ -56,6 +58,8 @@ function resize() {
   if (w === sizeW && h === sizeH && dpr === sizeDpr) return;
   sizeW = w;
   sizeH = h;
+  document.documentElement.style.setProperty('--scene-h', `${h}px`);
+  document.documentElement.style.setProperty('--scene-w', `${w}px`);
   if (dpr !== sizeDpr) renderer.setPixelRatio(dpr);
   sizeDpr = dpr;
   renderer.setSize(w, h);
@@ -339,6 +343,7 @@ function reportView(force = false) {
 }
 document.addEventListener('visibilitychange', () => reportView());
 
+let lastFrame = null; // the newest frame shown (live or scrubbed): the X-Ray strips read it
 function applyFrame(fr) {
   if (wantArena !== null) {
     if (fr.arena !== wantArena) return; // a late frame of the previous arena must not repopulate the scene
@@ -349,6 +354,7 @@ function applyFrame(fr) {
     clearArenaView(); // arena changed (tab click in another window, server restart...)
     shownArena = fr.arena;
     center = { x: 0, y: 0, z: 0 };
+    dvrArenaChanged();
   }
   updateView(fr);
   reportView();
@@ -356,6 +362,16 @@ function applyFrame(fr) {
     updateHud(fr); // HUD-only frame: nothing for the (hidden) 3D view; fighters keep their last state
     return;
   }
+  dvrRecord(fr); // the last ~90 s for the docked scrubber (every full frame, live or not)
+  if (dvr.live) applyScene(fr);
+  updateHud(fr);
+  renderFeed(fr.reward_feed);
+  if (dvr.live) for (const fl of fr.flashes || []) spawnFlash(fl);
+}
+
+/** The 3D part of a frame: arena geometry, fighter meshes and the first-person eye. A scrubbed (past) frame goes through here too. */
+function applyScene(fr) {
+  lastFrame = fr;
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
   const geoKey = `${fr.radius}|${fr.arena_geo ? `${fr.arena_geo.height}|${fr.arena_geo.layout}` : ''}`;
@@ -381,10 +397,357 @@ function applyFrame(fr) {
   }
   for (const [name, v] of fighters) if (now - v.seen > 3000) removeFighter(name);
   povFrame(fr);
-  updateHud(fr);
-  renderFeed(fr.reward_feed);
-  for (const fl of fr.flashes || []) spawnFlash(fl);
 }
+
+// ---- Slow-Motion Highlight Scrubber (docked below the arena view; Orbit and 1st-Person Bot Eye View) -------------------------------
+// The page keeps the last ~90 s of the frames it received (LiveBuffer) and detects bookmarks in them: 5+ hit combos, falling-crit
+// kills, low-HP clutches and deaths. The docked timeline plays that buffer, or one of the recorded replays (the same detector runs
+// over their frames), back at 0.25x / 0.5x / 1x through the very same scene code as the live view. Nothing goes to the server.
+const dvr = { buf: new LiveBuffer(), live: true, speed: 1, playing: false, pos: 0, src: 'live', rep: null, last: 0, marksKey: '', uiAt: 0, replays: [] };
+const dvrBuf = () => (dvr.src === 'live' ? dvr.buf : dvr.rep);
+function dvrRecord(fr) {
+  if (!fr.replay) dvr.buf.push(performance.now(), fr);
+}
+function dvrArenaChanged() {
+  dvr.buf.clear();
+  dvr.marksKey = '';
+  if (dvr.src === 'live' && !dvr.live) dvrGoLive(false);
+}
+function dvrSpeedUi() {
+  document.querySelectorAll('#dvr-speed [data-dvr-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.dvrSpeed) === dvr.speed));
+}
+function dvrGoLive(redraw = true) {
+  const wasScrub = !dvr.live;
+  dvr.live = true;
+  dvr.playing = false;
+  if (dvr.src !== 'live') {
+    dvr.src = 'live';
+    dvr.rep = null;
+    $('dvr-source').value = 'live';
+    clearArenaView();
+  }
+  document.body.classList.remove('dvr-scrub');
+  if (wasScrub && redraw) {
+    const f = dvr.buf.frames[dvr.buf.frames.length - 1];
+    if (f) {
+      applyScene(f.fr);
+      renderTeams(f.fr);
+    }
+  }
+  dvr.marksKey = '';
+  dvrSync();
+}
+/** Jump the playhead to pos (ms on the buffer's clock); `play` keeps it running at the chosen speed. Reaching the live edge = LIVE. */
+function dvrSeek(pos, play = false) {
+  const b = dvrBuf();
+  if (!b || !b.frames.length) return;
+  const start = b.frames[0].t;
+  const end = b.frames[b.frames.length - 1].t;
+  dvr.pos = clamp(pos, start, end);
+  if (dvr.src === 'live' && dvr.pos >= end - 1) {
+    dvrGoLive();
+    return;
+  }
+  if (dvr.live) {
+    dvr.live = false;
+    document.body.classList.add('dvr-scrub');
+  }
+  dvr.playing = !!play;
+  dvr.last = performance.now();
+  dvrShow();
+  dvrSync();
+}
+function dvrShow() {
+  const b = dvrBuf();
+  if (!b || !b.frames.length) return;
+  const f = b.frames[b.indexAt(dvr.pos)];
+  applyScene(f.fr);
+  renderTeams(f.fr);
+}
+function dvrSetSpeed(v) {
+  dvr.speed = speedOf(v);
+  dvrSpeedUi();
+}
+function dvrSync() {
+  const b = dvrBuf();
+  const n = b ? b.frames.length : 0;
+  const start = n ? b.frames[0].t : 0;
+  const end = n ? b.frames[n - 1].t : 0;
+  const span = Math.max(1, end - start);
+  const live = dvr.live;
+  $('dvr-live').classList.toggle('on', live);
+  $('dvr-live').setAttribute('aria-pressed', String(live));
+  $('dvr-play').innerHTML = live || !dvr.playing ? '&#9654;' : '&#10074;&#10074;';
+  $('dvr-play').title = live ? 'Pause the live view here' : dvr.playing ? 'Pause' : 'Play';
+  $('dvr-scrub').value = String(live ? 1000 : Math.round(((dvr.pos - start) / span) * 1000));
+  $('dvr').classList.toggle('scrub', !live);
+  $('dvr-time').textContent = live ? 'LIVE' : dvr.src === 'live' ? `-${Math.max(0, (end - dvr.pos) / 1000).toFixed(1)} s` : `${((dvr.pos - start) / 1000).toFixed(1)} / ${(span / 1000).toFixed(1)} s`;
+  document.body.dataset.dvrSpeed = String(dvr.speed);
+  dvrMarks();
+}
+function dvrMarks() {
+  const b = dvrBuf();
+  const n = b ? b.frames.length : 0;
+  const box = $('dvr-marks');
+  if (!n) {
+    if (box.childElementCount) box.replaceChildren();
+    return;
+  }
+  const start = b.frames[0].t;
+  const end = b.frames[n - 1].t;
+  const span = Math.max(1, end - start);
+  const evs = b.events.filter((e) => e.t >= start - 1000);
+  const key = `${dvr.src}|${Math.round(start / 400)}|${Math.round(end / 400)}|${evs.map((e) => `${e.id}:${e.hits || 0}`).join(',')}`;
+  if (key === dvr.marksKey) return;
+  dvr.marksKey = key;
+  box.innerHTML = evs.map((e) => {
+    const k = DVR_KINDS[e.kind] || { label: e.kind, tone: 'combo' };
+    const left = clamp(((e.t - start) / span) * 100, 0, 100);
+    const ago = dvr.src === 'live' ? `${Math.max(0, (end - e.t) / 1000).toFixed(0)} s ago` : `at ${((e.t - start) / 1000).toFixed(1)} s`;
+    return `<button type="button" class="dvr-mark ${esc(k.tone)}" data-ev="${e.id}" style="left:${left.toFixed(2)}%" title="${esc(`${k.label}: ${e.label || ''} (${e.who || ''}), ${ago}. Click to replay it in slow motion`)}" aria-label="${esc(`${k.label}, ${ago}`)}"></button>`;
+  }).join('');
+}
+async function dvrLoadReplays() {
+  try {
+    const d = await (await fetch('/api/replays', { cache: 'no-store' })).json();
+    dvr.replays = d.replays || [];
+  } catch (_) {
+    return;
+  }
+  const sel = $('dvr-source');
+  const keep = sel.value;
+  sel.replaceChildren(new Option('Live (last 90 s)', 'live'), ...dvr.replays.map((r) => new Option(`Replay: ${r.title || r.id}`, r.id)));
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : 'live';
+}
+async function dvrOpenReplay(id) {
+  const res = await fetch(`/api/replays/${encodeURIComponent(id)}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`replay ${id}: HTTP ${res.status}`);
+  const rep = await res.json();
+  if (!rep.frames || !rep.frames.length) throw new Error('that replay has no frames');
+  const rf = replayFrames(rep, {});
+  const b = new LiveBuffer({ maxFrames: 1e7, maxSpanMs: 1e12, minGapMs: 0 });
+  b.frames = rf.frames;
+  b.detector.events = rf.events;
+  dvr.src = id;
+  dvr.rep = b;
+  dvr.live = false;
+  document.body.classList.add('dvr-scrub');
+  clearArenaView();
+  dvr.marksKey = '';
+  dvrSeek(b.frames[0].t, true);
+  document.body.classList.remove('dvr-scrub-hidden');
+}
+function dvrTick() {
+  requestAnimationFrame(dvrTick);
+  const now = performance.now();
+  if (!dvr.live) {
+    const b = dvrBuf();
+    if (!b || !b.frames.length) {
+      dvrGoLive();
+      return;
+    }
+    const start = b.frames[0].t;
+    const end = b.frames[b.frames.length - 1].t;
+    if (dvr.pos < start) dvr.pos = start;
+    if (dvr.playing) {
+      const r = advancePlayhead(dvr.pos, now - dvr.last, dvr.speed, end);
+      dvr.pos = r.pos;
+      if (r.live) {
+        if (dvr.src === 'live') {
+          dvrGoLive();
+          return;
+        }
+        dvr.playing = false;
+      }
+    }
+    dvr.last = now;
+    dvrShow();
+  }
+  if (now - dvr.uiAt > 250) {
+    dvr.uiAt = now;
+    dvrSync();
+  }
+}
+requestAnimationFrame(dvrTick);
+$('dvr-live').addEventListener('click', () => dvrGoLive());
+$('dvr-scrub').addEventListener('input', () => {
+  const b = dvrBuf();
+  if (!b || !b.frames.length) return;
+  const start = b.frames[0].t;
+  const end = b.frames[b.frames.length - 1].t;
+  dvrSeek(start + ((end - start) * Number($('dvr-scrub').value)) / 1000, false);
+});
+$('dvr-play').addEventListener('click', () => {
+  const b = dvrBuf();
+  if (!b || !b.frames.length) return;
+  if (dvr.live) {
+    dvrSeek(b.frames[b.frames.length - 1].t - 150, false); // pause the live view where it is
+    return;
+  }
+  if (!dvr.playing && dvr.src !== 'live' && dvr.pos >= b.frames[b.frames.length - 1].t - 1) dvr.pos = b.frames[0].t; // replay it again
+  dvr.playing = !dvr.playing;
+  dvr.last = performance.now();
+  dvrSync();
+});
+function dvrStep(dir) {
+  const b = dvrBuf();
+  if (!b || !b.frames.length) return;
+  const start = b.frames[0].t;
+  const at = dvr.live ? b.frames[b.frames.length - 1].t : dvr.pos;
+  const evs = [...b.events].sort((x, y) => x.t - y.t);
+  if (dir < 0) {
+    const prev = evs.filter((e) => bookmarkJump(e, start) < at - 400).pop();
+    dvrSeek(prev ? bookmarkJump(prev, start) : start, true);
+  } else {
+    const next = evs.find((e) => bookmarkJump(e, start) > at + 400);
+    if (next) dvrSeek(bookmarkJump(next, start), true);
+    else if (dvr.src === 'live') dvrGoLive();
+  }
+}
+$('dvr-prev').addEventListener('click', () => dvrStep(-1));
+$('dvr-next').addEventListener('click', () => dvrStep(1));
+$('dvr-speed').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-dvr-speed]');
+  if (!btn) return;
+  dvrSetSpeed(btn.dataset.dvrSpeed);
+  const b = dvrBuf();
+  if (dvr.live && dvr.speed < 1 && b && b.frames.length > 1) dvrSeek(b.frames[b.frames.length - 1].t - 3000, true); // slow motion of the moment that just happened
+  else if (!dvr.live) {
+    dvr.playing = true;
+    dvr.last = performance.now();
+  }
+  dvrSync();
+});
+$('dvr-marks').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ev]');
+  const b = dvrBuf();
+  if (!btn || !b || !b.frames.length) return;
+  const ev = b.events.find((x) => String(x.id) === btn.dataset.ev);
+  if (!ev) return;
+  dvrSetSpeed(0.25); // a bookmark replays at 0.25x
+  dvrSeek(bookmarkJump(ev, b.frames[0].t), true);
+});
+$('dvr-source').addEventListener('mousedown', () => dvrLoadReplays());
+$('dvr-source').addEventListener('focus', () => dvrLoadReplays());
+$('dvr-source').addEventListener('change', async () => {
+  const v = $('dvr-source').value;
+  if (v === 'live') {
+    dvrGoLive();
+    return;
+  }
+  try {
+    await dvrOpenReplay(v);
+  } catch (err) {
+    showError(err.message);
+    $('dvr-source').value = dvr.src;
+  }
+});
+dvrSpeedUi();
+dvrLoadReplays();
+
+// ---- Theater Mode, Clean Stage, the Controls fold (phones) -------------------------------------------------------------------
+function setLayoutFlag(cls, on, btnId) {
+  document.body.classList.toggle(cls, !!on);
+  const b = $(btnId);
+  b.setAttribute('aria-pressed', String(!!on));
+  b.classList.toggle('on', !!on);
+  requestAnimationFrame(() => {
+    resize();
+    povLayout();
+  });
+}
+const setTheater = (on) => {
+  if (on) setLayoutFlag('clean', false, 'clean-btn');
+  setLayoutFlag('theater', on, 'theater-btn');
+};
+const setClean = (on) => {
+  if (on) setLayoutFlag('theater', false, 'theater-btn');
+  setLayoutFlag('clean', on, 'clean-btn');
+};
+$('theater-btn').addEventListener('click', () => setTheater(!document.body.classList.contains('theater')));
+$('clean-btn').addEventListener('click', () => setClean(!document.body.classList.contains('clean')));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.querySelector('.modal:not([hidden])')) return;
+  if (document.body.classList.contains('theater')) setTheater(false);
+  else if (document.body.classList.contains('clean')) setClean(false);
+});
+// Controls (phones, <= 768 px): Speed / Arenas / Stage / League / Brain / Behavior / Kit fold into one thin bar. Closed by default
+// while spectating a running mode, open while idle; the first tap on the toggle wins from then on.
+const ctl = { open: null, mode: 'idle' };
+function syncControls() {
+  const open = ctl.open === null ? ctl.mode === 'idle' : ctl.open;
+  document.body.classList.toggle('ctl-open', open);
+  const b = $('controls-toggle');
+  b.setAttribute('aria-expanded', String(open));
+  b.innerHTML = `Controls ${open ? '&#9652;' : '&#9662;'}`;
+}
+$('controls-toggle').addEventListener('click', () => {
+  ctl.open = !document.body.classList.contains('ctl-open');
+  syncControls();
+  requestAnimationFrame(resize);
+});
+syncControls();
+
+// ---- League Mix (training bar) and Tale of the Tape ----------------------------------------------------------------------------
+let leagueMixOn = false;
+function showLeagueMix(on) {
+  leagueMixOn = !!on;
+  const b = $('league-mix');
+  b.setAttribute('aria-pressed', String(leagueMixOn));
+  b.classList.toggle('on', leagueMixOn);
+  b.textContent = leagueMixOn ? 'Mix: on' : 'Mix';
+}
+$('league-mix').addEventListener('click', async () => {
+  const want = !leagueMixOn;
+  showLeagueMix(want);
+  try {
+    const r = await post('/api/league/mix', { enabled: want });
+    showLeagueMix(r.league_mix);
+    status('quick-status', r.message, 'ok');
+  } catch (e) {
+    showLeagueMix(!want);
+    showError(e.message);
+  }
+});
+let tapeSeen = 0;
+let tapeData = null;
+const TAPE_ROWS = [
+  ['Elo', (r) => (r.elo === null ? '--' : String(r.elo))],
+  ['Hit %', (r) => (r.hit_pct === null ? '--' : `${r.hit_pct}%`)],
+  ['Max Combo', (r) => String(r.max_combo)],
+  ['Crit %', (r) => (r.crit_pct === null ? '--' : `${r.crit_pct}%`)],
+  ['Win Rate', (r) => (r.win_rate === null ? '--' : `${r.win_rate}%`)],
+];
+function renderTape(t) {
+  $('tape-title').textContent = t.title;
+  $('tape-sub').textContent = `${t.rounds} round${t.rounds === 1 ? '' : 's'}${t.draws ? ` (${t.draws} draw${t.draws === 1 ? '' : 's'})` : ''}${t.note ? ` | ${t.note}` : ''}${t.final ? '' : ' | still running'}`;
+  const [a, b] = t.sides;
+  $('tape-h-red').textContent = a.label;
+  $('tape-h-blue').textContent = b.label;
+  const best = (fn, hi = true) => {
+    const x = fn(a);
+    const y = fn(b);
+    return x === null || y === null || x === y ? '' : (x > y) === hi ? 'a' : 'b';
+  };
+  const win = { Elo: best((r) => r.elo), 'Hit %': best((r) => r.hit_pct), 'Max Combo': best((r) => r.max_combo), 'Crit %': best((r) => r.crit_pct), 'Win Rate': best((r) => r.win_rate) };
+  $('tape-table').querySelector('tbody').innerHTML = TAPE_ROWS.map(([label, fn]) =>
+    `<tr><th scope="row">${esc(label)}</th><td class="${win[label] === 'a' ? 'lead' : ''}">${esc(fn(a))}</td><td class="${win[label] === 'b' ? 'lead' : ''}">${esc(fn(b))}</td></tr>`).join('');
+}
+function showTape(t) {
+  tapeData = t || null;
+  $('tape-open').hidden = !tapeData;
+  if (tapeData && tapeData.final && tapeData.id !== tapeSeen) {
+    tapeSeen = tapeData.id;
+    renderTape(tapeData);
+    $('tape-dialog').hidden = false; // once, when a match / gauntlet ends; the button reopens it
+  }
+}
+$('tape-open').addEventListener('click', () => {
+  if (!tapeData) return;
+  renderTape(tapeData);
+  $('tape-dialog').hidden = false;
+});
+$('xray-btn').addEventListener('click', () => setXray(!xrayOn()));
 
 const tmp = new THREE.Vector3();
 const lerpAngle = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
@@ -392,7 +755,7 @@ const SWING_S = 0.24;
 
 function updateFighters(dt) {
   const t = performance.now();
-  const k = 1 - Math.exp(-dt * 14); // smooth 10 Hz telemetry to 60 fps
+  const k = 1 - Math.exp(-dt * 14 * (dvr.live ? 1 : dvr.speed)); // smooth 10 Hz telemetry to 60 fps (slower while scrubbing in slow motion)
   for (const v of fighters.values()) {
     const f = v.data;
     if (!f) continue;
@@ -671,10 +1034,11 @@ function drawReticle(ids, see, w, h) {
   $(ids.cross).setAttribute('transform', `scale(${sc.toFixed(2)})`);
 }
 
-/** Fill a feature strip (chips + Smart Swing Gate badge); returns the featureStrip() model. Skips the DOM when nothing changed. */
-function drawStrip(chipsEl, gateEl, see, hostEl, memo) {
+/** Fill a feature strip (chips + Smart Swing Gate badge + the phone pill); returns the featureStrip() model. Skips the DOM when nothing changed. */
+function drawStrip(chipsEl, gateEl, see, hostEl, memo, pillEl = null) {
   const strip = featureStrip(see);
-  const key = JSON.stringify([strip.chips.map((c) => c.text), strip.gate.text, strip.reticle]);
+  const pill = pillText(see);
+  const key = JSON.stringify([strip.chips.map((c) => c.text), strip.gate.text, strip.reticle, pill]);
   if (key !== memo.key) {
     memo.key = key;
     chipsEl.innerHTML = strip.chips.map((c) => `<span class="pov-chip" data-key="${esc(c.key)}" title="${esc(c.title)}"><i>${esc(c.label)}</i>${esc(c.text)}</span>`).join('');
@@ -682,17 +1046,58 @@ function drawStrip(chipsEl, gateEl, see, hostEl, memo) {
     gateEl.dataset.tone = strip.gate.tone;
     gateEl.dataset.gate = strip.gate.gate || '';
     hostEl.dataset.reticle = strip.reticle;
+    if (pillEl) {
+      pillEl.textContent = pill; // one compact line on phones: 2.40m · +1.2° · 100% · SWING READY
+      pillEl.dataset.tone = strip.gate.tone;
+    }
   }
   return strip;
+}
+
+// ---- Brain X-Ray (rl/xray.py): Win-Confidence meter + the most likely choice of each action head, docked in the strip ----------
+const xr = { on: null, memo: { pov: '', tk: '' } };
+const phoneMq = window.matchMedia('(max-width: 768px), (max-width: 960px) and (max-height: 520px)');
+function xrayOn() {
+  if (xr.on === null) {
+    const saved = localStorage.getItem('pvprl.xray');
+    xr.on = saved === null ? !phoneMq.matches : saved === '1'; // phones: off until you ask for it (the strip stays uncluttered)
+  }
+  return xr.on;
+}
+function drawXray(el, xray, side, memoKey) {
+  const on = xrayOn();
+  el.hidden = !on;
+  if (!on) return;
+  const v = xrayView(xray, side);
+  const key = v ? `${v.win}|${v.heads.map((h) => h.choice + h.pct).join(',')}` : 'none';
+  if (xr.memo[memoKey] === key) return;
+  xr.memo[memoKey] = key;
+  if (!v) {
+    el.innerHTML = '<span class="xr-none" title="The policy only streams for the learner bot (Training) and for each brain of a 1v1 Match / Fight Bot">X-Ray: no policy data for this bot</span>';
+    return;
+  }
+  const tone = v.win >= 60 ? 'good' : v.win <= 40 ? 'bad' : 'mid';
+  el.innerHTML = `<span class="xr-win" data-tone="${tone}" title="Win-Confidence: the critic's value estimate${v.value === null ? '' : ` (${v.value.toFixed(2)})`} as 0-100 %"><i>Win</i><span class="xr-bar"><u style="width:${v.win}%"></u></span><b>${v.win}%</b></span>` +
+    v.heads.map((h) => `<span class="xr-head" data-key="${esc(h.key)}" title="${esc(h.label)}: most likely ${esc(h.choice)} (${h.pct}%)"><i>${esc(h.label)}</i>${esc(h.choice)} <b>${h.pct}%</b></span>`).join('');
+}
+function setXray(on) {
+  xr.on = !!on;
+  localStorage.setItem('pvprl.xray', on ? '1' : '0');
+  xr.memo = { pov: '', tk: '' };
+  $('xray-btn').setAttribute('aria-pressed', String(!!on));
+  $('xray-btn').classList.toggle('on', !!on);
+  drawXray($('pov-xray'), lastFrame && lastFrame.xray, pov.side, 'pov');
+  drawXray($('tk-eye-xray'), lastFrame && lastFrame.xray, 'red', 'tk');
 }
 
 /** The reticle, the feature strip and the Smart Swing Gate verdict of the arena POV. */
 function povHud(f) {
   const see = f && f.see ? f.see : null;
   const memo = { key: pov.hudKey };
-  drawStrip($('pov-chips'), $('pov-gate'), see, $('pov-frame'), memo);
+  drawStrip($('pov-chips'), $('pov-gate'), see, $('pov-frame'), memo, $('pov-pill'));
   pov.hudKey = memo.key;
   drawReticle(RET_POV, see, pov.vw || 1, pov.vh || 1);
+  drawXray($('pov-xray'), lastFrame && lastFrame.xray, pov.side, 'pov');
 }
 
 /** Rectangle of the eye view inside the WebGL canvas (CSS px, top-left origin): the whole canvas for POV, the inset for PiP. */
@@ -700,6 +1105,7 @@ function povLayout() {
   if (pov.mode === 'orbit') return null;
   const r = $('pov-view').getBoundingClientRect();
   const s = view.getBoundingClientRect();
+  pov.stacked = pov.mode === 'pip' && stackedMq.matches; // phones: the inset is a box under the arena, not a corner overlay
   pov.rect = { x: r.left - s.left, y: r.top - s.top, w: Math.max(1, r.width), h: Math.max(1, r.height) };
   pov.vw = pov.rect.w;
   pov.vh = pov.rect.h;
@@ -783,8 +1189,32 @@ function renderView(dt) {
     drawEye(v, 0, 0, sizeW, sizeH, false, dt);
     return;
   }
+  if (r && pov.stacked) {
+    // Stacked (phones): the eye view is drawn into a spare corner of the canvas, copied into the box under the arena, and the
+    // orbit view then paints over that corner, so the two never overlap on screen.
+    const w = Math.min(sizeW, Math.round(r.w));
+    const h = Math.min(sizeH, Math.round(r.h));
+    drawEye(v, 0, sizeH - h, w, h, true, dt);
+    mirrorEye(w, h);
+    renderer.render(scene, camera);
+    return;
+  }
   renderer.render(scene, camera);
   if (r) drawEye(v, r.x, r.y, r.w, r.h, true, dt);
+}
+
+/** Copy the eye view just rendered in the canvas' bottom-left w x h CSS-pixel corner into the 2D canvas of the stacked box. */
+function mirrorEye(w, h) {
+  const cv = $('pov-mirror');
+  const dpr = sizeDpr || 1;
+  const pw = Math.max(1, Math.round(w * dpr));
+  const ph = Math.max(1, Math.round(h * dpr));
+  if (cv.width !== pw || cv.height !== ph) {
+    cv.width = pw;
+    cv.height = ph;
+  }
+  const g = cv.getContext('2d');
+  g.drawImage(renderer.domElement, 0, renderer.domElement.height - ph, pw, ph, 0, 0, pw, ph);
 }
 
 document.querySelectorAll('[data-pov-mode]').forEach((b) => b.addEventListener('click', () => setPovMode(b.dataset.povMode)));
@@ -1001,6 +1431,10 @@ function updateHud(fr) {
   updateHero(fr);
   updateTelemetry(fr);
   updateKeys(fr);
+  ctl.mode = fr.mode;
+  syncControls();
+  showLeagueMix(fr.league_mix);
+  showTape(fr.tape);
 
   const nav = $('arenas');
   if (nav.dataset.n !== String(fr.arenas)) {
@@ -1016,7 +1450,12 @@ function updateHud(fr) {
   }
   [...nav.querySelectorAll('button')].forEach((b, k) => b.classList.toggle('on', k + 1 === fr.arena));
 
-  for (const [team, el] of fr.hud ? [] : [['TeamA', $('team-a')], ['TeamB', $('team-b')]]) {
+  if (!fr.hud && dvr.live) renderTeams(fr);
+}
+
+/** The TEAM A / TEAM B health boxes of one frame (the live one, or the scrubbed one). */
+function renderTeams(fr) {
+  for (const [team, el] of [['TeamA', $('team-a')], ['TeamB', $('team-b')]]) {
     el.innerHTML = fr.fighters
       .filter((f) => f.team === team)
       .map((f) => {
@@ -1216,12 +1655,35 @@ $('btn-auto-arenas').addEventListener('click', async () => {
     status('quick-status', err.message, 'err');
   }
 });
+/** The plain kit of the KIT selector ("style:<id>" options are 1-click style presets, not kits). */
+const kitValue = () => {
+  const v = $('kit-select').value;
+  if (!v.startsWith('style:')) return v;
+  const o = KIT_STYLE_KITS[v.slice(6)];
+  return o || 'sword';
+};
+const KIT_STYLE_KITS = { sword_classic: 'sword', axe_shield: 'axe_shield', mace_wind: 'mace', potpvp: 'potpvp' };
 $('kit-select').addEventListener('change', async () => {
+  const sel = $('kit-select');
+  const v = sel.value;
   try {
-    const kit = $('kit-select').value;
-    const r = await post('/api/combat', { 'kit.preset': kit }); // saved to config/settings.json, applied live, trainer told
+    if (v.startsWith('style:')) {
+      // 1.21.11 style preset: kit + hotbar loadout + reward weights + combat values in one save (POST /api/tuning/pro)
+      const id = v.slice(6);
+      const label = sel.selectedOptions[0].textContent;
+      if (!(await confirmDialog(`${label} sets the kit (hotbar loadout), the reward weights and the combat values together and saves them; your brain is not changed. Your current reward values are replaced by the style's.`, `Apply ${label}`, `Apply ${label}?`))) {
+        sel.value = KIT_STYLE_KITS[id] || 'sword';
+        return;
+      }
+      const r = await post('/api/tuning/pro', { id });
+      if (typeof loadTuning === 'function') await loadTuning();
+      sel.value = KIT_STYLE_KITS[id] || 'sword';
+      status('quick-status', `${label} applied: kit, rewards and combat saved (from the next round)`, 'ok');
+      return r;
+    }
+    const r = await post('/api/combat', { 'kit.preset': v }); // saved to config/settings.json, applied live, trainer told
     adoptSaved('combat', r.values || {});
-    status('quick-status', `Kit set to ${KITS[kit] || kit} (from the next round)`, 'ok');
+    status('quick-status', `Kit set to ${KITS[v] || v} (from the next round)`, 'ok');
   } catch (e) {
     status('quick-status', e.message, 'err');
   }
@@ -1920,7 +2382,7 @@ function fillMatchForm(d) {
     if (saved.host) f.elements.host.value = saved.host;
     if (saved.port) f.elements.port.value = saved.port;
     f.elements.team_size.value = String(Math.min(2, Math.max(1, Number(saved.team_size) || 1)));
-    const kit = $('kit-select').value;
+    const kit = kitValue();
     f.elements.kit.value = kit === 'axe_shield' ? 'axe' : Object.keys(KITS).includes(kit) ? kit : 'utility';
     showMatchTarget();
   }
@@ -2347,6 +2809,7 @@ function tkeUpdate(st) {
   $('tk-eye-sub').textContent = eye ? `${st.bot} · eye ${eye.eye_height} · ${eye.held || 'hand'}` : 'waiting for the bot';
   const see = eye && eye.see ? eye.see : null;
   drawStrip($('tk-eye-chips'), $('tk-eye-gate'), see, card, tke.memo);
+  drawXray($('tk-eye-xray'), lastFrame && lastFrame.xray, 'red', 'tk');
   if (!see) $('tk-eye-gate').textContent = eye ? 'NO OPPONENT' : 'NO TARGET YET';
   drawReticle(RET_TK, see, tke.w || 1, tke.h || 1);
   $('tk-eye-state').textContent = st ? [st.controller === 'brain' ? 'AI brain (PPO policy) drives' : 'You drive', huntText(st)].filter(Boolean).join(' · ') : '';
@@ -3278,7 +3741,7 @@ $('btn-best').addEventListener('click', async () => {
 
 // ---- Brains folder manager: self-contained folders in models/ + recoverable trash --------------------------------
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility', uhc: 'UHC / Diamond', smp: 'SMP / Utility', mace: 'Mace & Wind' };
+const KITS = { sword: 'Sword', axe_shield: 'Axe + Shield', utility: 'Full Utility', uhc: 'UHC / Diamond', smp: 'SMP / Utility', mace: 'Mace & Wind', potpvp: 'PotPvP' };
 const ENUM_LABELS = { wtap: 'W-tap (release W 1 tick)', stap: 'S-tap (tap S 1 tick)', off: 'Off (brain only)' };
 const cancelled = (message) => Object.assign(new Error(message), { cancelled: true }); // a dismissed prompt is not an error
 function brainButton(label, title, run) {

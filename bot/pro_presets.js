@@ -16,7 +16,7 @@ const PRO_PRESETS = {
   axe_shield: {
     label: 'Axe & Shield (1.21 Duel)',
     about: 'Sword + axe + shield: 22.22-tick axe cooldown, axe swap to break a raised shield (5 s stun), then back to the sword.',
-    rewards: { shield_disable_bonus: 2.0, shield_block_bonus: 0.45, hit_select_bonus: 0.7, forward_pressure_bonus: 0.85 },
+    rewards: { shield_disable_bonus: 2.0, shield_block_bonus: 0.45, hit_select_bonus: 0.7, forward_pressure_bonus: 0.85, on_target_hit_bonus: 1.0 },
     combat: { 'kit.preset': 'axe_shield', 'combat.axe_cooldown_ticks': 22.22, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap' },
   },
   uhc: {
@@ -34,10 +34,27 @@ const PRO_PRESETS = {
   mace: {
     label: 'Mace & Wind Charge (Experimental)',
     about: 'Mace in the axe slot + 32 wind charges: launch up, fall onto the enemy for a smash (falling crit), sword in between.',
-    rewards: { falling_crit_bonus: 2.0, wind_charge_play_bonus: 0.7, empty_jump_penalty: -0.08 },
+    rewards: { falling_crit_bonus: 2.0, wind_charge_play_bonus: 0.7, empty_jump_penalty: -0.08, crosshair_lock_per_tick: 0.06 },
     combat: { 'kit.preset': 'mace', 'combat.auto_axe': false, 'combat.sprint_reset': 'wtap' },
   },
+  potpvp: {
+    label: 'PotPvP (Pots & Gapples)',
+    about: 'Diamond sword + golden apples + splash healing: constant forward / strafe pressure, heal below 10 HP (never when healthy), trade long combos.',
+    rewards: { forward_pressure_bonus: 0.9, strafe_switch_bonus: 0.12, smart_heal_bonus: 1.2, wasted_heal_penalty: -0.6, combo_2_bonus: 0.95, combo_3_bonus: 1.4, hit_select_bonus: 0.5 },
+    combat: { 'kit.preset': 'potpvp', 'combat.heal_threshold_hp': 10, 'combat.auto_axe': false, 'combat.sprint_reset': 'wtap', 'episode.stalemate_s': 20 },
+  },
 };
+
+/**
+ * The four 1.21.11 combat styles of the top-bar KIT selector (1-click: kit + hotbar loadout + reward weights + combat values,
+ * i.e. the Pro preset of the same name below). `value` is what the <select> option carries.
+ */
+const KIT_STYLES = [
+  { id: 'sword_classic', label: 'Sword Classic', preset: 'sword_pure', about: 'Standard sword spacing, W-tap combos and falling crits.' },
+  { id: 'axe_shield', label: 'Axe & Shield', preset: 'axe_shield', about: 'Shield-stun timing, axe cooldown discipline and counter-swing (on-target hit) rewards.' },
+  { id: 'mace_wind', label: 'Mace + Wind Charge', preset: 'mace', about: 'Vertical fall-velocity smash bonus (falling crit), wind-charge launch spacing and air-tracking (crosshair lock) rewards.' },
+  { id: 'potpvp', label: 'PotPvP', preset: 'potpvp', about: 'Aggression and strafe pressure, heal-threshold discipline (pots / golden apples) and sustained combo trading.' },
+];
 
 /** id -> {label, about, kit} for the dashboard. */
 function proPresetList() {
@@ -46,9 +63,15 @@ function proPresetList() {
 
 /** Full values of one preset: {rewards (all keys), combat (best combat values + the preset's)}. Throws on an unknown id. */
 function resolvePro(id, defaults) {
-  const p = PRO_PRESETS[String(id || '')];
+  const style = KIT_STYLES.find((k) => k.id === String(id || ''));
+  const p = PRO_PRESETS[String(id || '')] || (style && PRO_PRESETS[style.preset]); // a KIT style id resolves to its Pro preset
   if (!p) throw new Error(`unknown preset "${id}" (one of: ${Object.keys(PRO_PRESETS).join(', ')})`);
   return { label: p.label, rewards: { ...defaults.rewards, ...p.rewards }, combat: { ...defaults.combat, ...p.combat } };
 }
 
-module.exports = { PRO_PRESETS, proPresetList, resolvePro };
+/** KIT_STYLES with the kit each one loads, for the dashboard. */
+function kitStyleList() {
+  return KIT_STYLES.map((k) => ({ ...k, kit: PRO_PRESETS[k.preset].combat['kit.preset'] }));
+}
+
+module.exports = { PRO_PRESETS, KIT_STYLES, proPresetList, kitStyleList, resolvePro };

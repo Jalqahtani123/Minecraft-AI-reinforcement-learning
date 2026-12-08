@@ -71,6 +71,7 @@ class ArenaVecEnv(VecEnv):
         self.active = 0
         self.mode = ""
         self.watch = None
+        self.watch_index = 1  # 1-based, as in Node
 
     # ---- helpers ---------------------------------------------------------------------------
     def set_reaction_delay(self, ticks: int) -> None:
@@ -206,7 +207,9 @@ class ArenaVecEnv(VecEnv):
 
     def step_wait(self):
         msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions(), "blue_ctrl": self._blue_ctrl()}
-        res = self._results(self.bridge.request(msg, timeout=120))
+        reply = self.bridge.request(msg, timeout=120)
+        res = self._results(reply)
+        self.watch_index = reply.get("watch", self.watch_index)  # the arena the dashboard watches (Brain X-Ray follows it)
         self._ticks += 1  # (reward weights are reloaded between rollouts only: never in the middle of one)
         red_obs, blue_obs, bots, blues = self._split(res)
 

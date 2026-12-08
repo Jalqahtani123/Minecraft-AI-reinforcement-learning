@@ -19,12 +19,12 @@ import sys
 import threading
 
 KITS = {"sword": "sword", "axe": "axe", "axe_shield": "axe", "shield": "axe", "utility": "utility", "full": "utility",
-        "uhc": "uhc", "diamond": "uhc", "smp": "smp", "mace": "mace", "wind": "mace"}
+        "uhc": "uhc", "diamond": "uhc", "smp": "smp", "mace": "mace", "wind": "mace", "potpvp": "potpvp", "pot": "potpvp"}
 ALIASES = {"exit": "quit", "q": "quit", "stop": "quit", "deterministic": "duel", "eval": "duel", "stochastic": "train", "?": "help"}
 COMMANDS = ("save", "pause", "resume", "duel", "train", "watch", "kit", "team", "status", "help", "quit")
 HELP = (
     "commands: save [tag] | pause | resume | duel (deterministic) | train (stochastic) | watch N "
-    "| kit <sword|axe|utility|uhc|smp|mace> | team <1-10> | status | help | quit   (Ctrl+C = save & quit, twice = force)"
+    "| kit <sword|axe|utility|uhc|smp|mace|potpvp> | team <1-10> | status | help | quit   (Ctrl+C = save & quit, twice = force)"
 )
 
 

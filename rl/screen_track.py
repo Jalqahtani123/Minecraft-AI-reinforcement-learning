@@ -25,10 +25,11 @@ KIT_ITEMS = {
     "uhc": ({"sword", "axe", "bow", "golden_apple"}, True),
     "smp": ({"sword", "axe", "wind_charge", "ender_pearl", "golden_apple"}, True),
     "mace": ({"sword", "axe", "wind_charge", "golden_apple"}, True),
+    "potpvp": ({"sword", "golden_apple", "heal_potion", "buff_potion"}, False),
     "utility": ({"sword", "axe", "bow", "wind_charge", "ender_pearl", "cobweb", "golden_apple", "heal_potion", "buff_potion"}, True),
 }
 KIT_ALIASES = {"sword": "sword", "axe": "axe_shield", "axe_shield": "axe_shield", "shield": "axe_shield", "utility": "utility",
-               "full": "utility", "uhc": "uhc", "diamond": "uhc", "smp": "smp", "mace": "mace", "wind": "mace"}
+               "full": "utility", "uhc": "uhc", "diamond": "uhc", "smp": "smp", "mace": "mace", "wind": "mace", "potpvp": "potpvp", "pot": "potpvp", "pots": "potpvp"}
 # seconds an item stays "not ready" after it was used (vanilla cooldowns / use times; counts are unknown on screen)
 ITEM_COOLDOWN_S = {"wind_charge": 0.5, "ender_pearl": 1.0, "cobweb": 0.5, "golden_apple": 2.0, "heal_potion": 1.0,
                    "buff_potion": 30.0, "bow": 1.0}

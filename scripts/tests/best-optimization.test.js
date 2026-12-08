@@ -126,11 +126,11 @@ function exploitFree(id, r) {
   }
 }
 
-test('Pro Kit & Balance Presets: 5 formats, each the defaults + its overrides, exploit-free, with a kit that exists', () => {
+test('Pro Kit & Balance Presets: 6 formats, each the defaults + its overrides, exploit-free, with a kit that exists', () => {
   const { PRO_PRESETS, proPresetList, resolvePro } = require('../../bot/pro_presets');
   const { PRESETS } = require('../../bot/kit');
-  assert.deepStrictEqual(Object.keys(PRO_PRESETS), ['sword_pure', 'axe_shield', 'uhc', 'smp', 'mace']);
-  assert.deepStrictEqual(proPresetList().map((p) => p.label), ['Sword Pure (Tournament)', 'Axe & Shield (1.21 Duel)', 'UHC / Diamond Classic', 'SMP / Utility Chaos', 'Mace & Wind Charge (Experimental)']);
+  assert.deepStrictEqual(Object.keys(PRO_PRESETS), ['sword_pure', 'axe_shield', 'uhc', 'smp', 'mace', 'potpvp']);
+  assert.deepStrictEqual(proPresetList().map((p) => p.label), ['Sword Pure (Tournament)', 'Axe & Shield (1.21 Duel)', 'UHC / Diamond Classic', 'SMP / Utility Chaos', 'Mace & Wind Charge (Experimental)', 'PotPvP (Pots & Gapples)']);
   const defaults = { rewards: DEFAULT_REWARDS, combat: combat.bestCombat(CONFIG) };
   for (const id of Object.keys(PRO_PRESETS)) {
     const p = resolvePro(id, defaults);

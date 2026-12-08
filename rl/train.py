@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import time
 
+import numpy as np
 import torch
 
 from rl.frozen import FrozenGuard, GuardedPPO, MaskedRolloutBuffer
@@ -26,9 +27,10 @@ from rl.brains import clean_name, ensure_brains, read_json
 from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
 from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, resolve_stage, team_size_for, warmup_done
 from rl.dashboard import Dashboard
+from rl.xray import XrayStreamer
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
-from rl.league import League, Snapshots, active_for, ckpt_key, due_milestones, prune_choice
+from rl.league import LAST_GOOD_ID, League, Snapshots, active_for, ckpt_key, due_milestones, prune_choice
 from rl.netinfo import dashboard_banner
 from rl.opponent import OpponentPool
 from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
@@ -174,7 +176,8 @@ class Session:
             if self.league is not None:
                 self.close_league()
             return
-        if self.league is None:
+        created = self.league is None
+        if created:
             self.league = League(self.league_cfg())
             self.snaps = Snapshots(self.ckpts, self.loaded_name)
             loaded = 0
@@ -192,7 +195,31 @@ class Session:
                 self.league_snapshot("start")
             n_arch = len(self.league.of_kind("archetype"))
             print(f"[league] Pro League on: self-play, {len(self.league.of_kind('checkpoint'))} checkpoint(s), {n_arch} pro archetypes (PFSP)")
-        self.venv.set_league(self.league)
+        self.sync_last_good()
+        if created:  # (a settings reload only syncs last_good: the arenas keep their running opponents)
+            self.venv.set_league(self.league)
+
+    def sync_last_good(self) -> None:
+        """League Mix: the brain's anti-forgetting last_good checkpoint is one more opponent of the league (read only); off again
+        when League Mix is turned off. Its weights are never written here."""
+        if self.league is None or self.snaps is None:
+            return
+        key = ckpt_key(LAST_GOOD_ID)
+        have = key in self.league.members
+        if bool(self.league_cfg().get("mix")) and not have:
+            try:
+                got = self.snaps.load_last_good()
+                if got is not None:
+                    sd, elo = got
+                    self.pool.add_net(key, sd)
+                    self.league.add_checkpoint(LAST_GOOD_ID, float(elo if elo is not None else self.stats.elo))
+                    print("[league] League Mix: last_good joins the arena opponents")
+            except Exception as exc:  # an unreadable checkpoint is skipped, never deleted
+                print(f"[league] last_good skipped: {exc}")
+        elif have and not self.league_cfg().get("mix"):
+            self.league.remove_checkpoint(LAST_GOOD_ID)
+            self.pool.drop_net(key)
+            self.venv.arena_opp = [self.league.pick() if k == key else k for k in self.venv.arena_opp]
 
     def close_league(self) -> None:
         self.save_league_stats()
@@ -223,7 +250,7 @@ class Session:
             return
         self.pool.add_net(ckpt_key(entry["id"]), sd)
         self.league.add_checkpoint(entry["id"], entry["elo"])
-        snaps = [{"id": m.key[5:], "elo": m.elo} for m in self.league.of_kind("checkpoint")]
+        snaps = [{"id": m.key[5:], "elo": m.elo} for m in self.league.of_kind("checkpoint") if m.key[5:] != LAST_GOOD_ID]  # last_good is never pruned
         while len(snaps) > max(1, int(cfg["max_snapshots"])):
             victim = prune_choice(snaps)
             snaps = [x for x in snaps if x["id"] != victim]
@@ -403,6 +430,11 @@ class Session:
         self.venv.set_reaction_delay(int(fresh.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS)))
         if getattr(self, "league", None) is not None and isinstance(fresh.get("league"), dict):
             self.league.cfg.update(fresh["league"])  # e.g. the Coach's Anti-Overfit fix (league.archetype_share)
+        try:  # League Mix (training bar): turn the league on / off for the current stage, add / drop last_good
+            self.setup_league()
+            self.apply_sparring()
+        except Exception as exc:  # noqa: BLE001 - a settings reload never stops training
+            print(f"\n[league] League Mix change skipped: {exc}")
         print("\n[settings] config/settings.json reloaded - new combat settings apply from this rollout")
 
     def apply_pending_device(self) -> None:
@@ -636,6 +668,7 @@ class TrainCallback(BaseCallback):
         self.opp_every = st["opponent_pool"]["update_steps"]
         self._last_ckpt = self._last_opp = None
         self._last_hud = 0.0
+        self.xray = XrayStreamer(sess.bridge)
         self.stop_reason = None
 
     def _on_training_start(self) -> None:
@@ -692,7 +725,23 @@ class TrainCallback(BaseCallback):
                 s.apply_stage("selfplay", "stand", s.cur.stage)
             s.notify_hud()
         s.dash.tick(self.num_timesteps)
+        self._xray()
         return True
+
+    def _xray(self) -> None:
+        """Brain X-Ray (Bot Eye View): the critic's Win-Confidence + action head probabilities of the watched arena's learner
+        (Red bot 1), on the observation the policy acts on next. 4 Hz, one row, read-only (rl/xray.py)."""
+        if not self.xray.due():
+            return
+        try:
+            s = self.sess
+            obs = self.locals.get("new_obs")
+            arena = max(0, min(int(getattr(s.venv, "watch_index", 1) or 1) - 1, s.venv.n_arenas - 1))  # Node's watch index is 1-based
+            row = arena * s.venv.team_size
+            self.xray.kill_win = float(s.venv.rewards.values.get("kill_win", 15))
+            self.xray.push(self.model.policy, {"red": np.asarray(obs)[row]}, arena, getattr(s, "loaded_name", ""))
+        except Exception:  # noqa: BLE001 - never interrupts training
+            pass
 
     def _on_rollout_end(self) -> None:
         s = self.sess
@@ -898,7 +947,7 @@ def main(argv=None) -> None:
     p.add_argument("--mode", choices=["train", "mannequin", "selfplay"], default="train")
     p.add_argument("--variant", choices=["stand", "strafe", "jump"], default="stand")
     p.add_argument("--stage", choices=list(STAGE_NODE), default=None, help="curriculum stage to start from")
-    p.add_argument("--kit", choices=["sword", "axe", "utility", "uhc", "smp", "mace"], default=None, help="kit preset")
+    p.add_argument("--kit", choices=["sword", "axe", "utility", "uhc", "smp", "mace", "potpvp"], default=None, help="kit preset")
     p.add_argument("--no-curriculum", action="store_true", help="stay on the chosen stage")
     p.add_argument("--no-resume", action="store_true", help="ignore the saved brain and start fresh")
     p.add_argument("--n-steps", type=int, default=None,
