@@ -190,14 +190,14 @@ function isEarlySwing(cooldownProgress, minCooldown = MIN_SWING_CHARGE) {
 /**
  * Smart Swing Gate (combat.smart_swing_gate, default on): a melee click only becomes a swing when it can land, so the weapon
  * keeps its full charge for the tick the enemy steps into reach instead of being reset by an air swing 5-12 blocks away.
- *   out_of_reach  the enemy is farther than combat.max_swing_reach (3.35 blocks), measured now and one tick ahead (both
+ *   out_of_reach  the enemy is farther than combat.max_swing_reach (3.65 blocks), measured now and one tick ahead (both
  *                 players' velocity: a sprinting closer is allowed to swing on the tick it arrives)
- *   off_aim       the crosshair is more than combat.swing_aim_cone_deg (38) off the enemy, sideways or up / down
- *   charging      the attack charge is below combat.min_attack_charge (0.90), unless the swing breaks a raised shield with an axe
+ *   off_aim       the crosshair is more than combat.swing_aim_cone_deg (52) off the enemy, sideways or up / down
+ *   charging      the attack charge is below combat.min_attack_charge (0.85), unless the swing breaks a raised shield with an axe
  * Inside reach, on aim and charged, every click swings at once: a full-charge sword hit every ~0.625 s, chained with the
  * W-tap sprint reset. state: {dist, leadDist, yawErrDeg, pitchErrDeg, charge, shieldBreak}. Pure: unit-tested.
  */
-const SWING_GATE_DEFAULTS = { max_swing_reach: 3.35, swing_aim_cone_deg: 38, min_attack_charge: MIN_SWING_CHARGE };
+const SWING_GATE_DEFAULTS = { max_swing_reach: 3.65, swing_aim_cone_deg: 52, min_attack_charge: 0.85 };
 
 function swingGate(state, combat = {}) {
   if (!combat || combat.smart_swing_gate === false) return { allow: true, reason: null };

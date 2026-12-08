@@ -333,6 +333,10 @@ function applyFrame(fr) {
     syncArenaForm(fr.arena_geo);
   }
   const now = performance.now();
+  if (fr.view3d === false) {
+    updateHud(fr); // a light frame (3D view hidden): KPIs only, the scene is left as it was
+    return;
+  }
   for (const f of fr.fighters) {
     const v = fighters.get(f.name) || makeFighter(f);
     v.data = f;
@@ -508,9 +512,12 @@ document.querySelectorAll('[data-layer]').forEach((cb) => {
   });
 });
 
+let sock = null; // the telemetry WebSocket (connect()); declared early: sendView() can run before connect()
+
 // ---- styled confirmation dialog (replaces window.confirm) ------------------------------------------
 function confirmDialog(text, okLabel = 'Confirm', title = 'Are you sure?') {
   const d = $('confirm-dialog');
+  $('confirm-input').hidden = true;
   $('confirm-title').textContent = title;
   $('confirm-text').textContent = text;
   $('confirm-ok').textContent = okLabel;
@@ -524,6 +531,40 @@ function confirmDialog(text, okLabel = 'Confirm', title = 'Are you sure?') {
     d.oncancel = () => resolve(false);
     d.showModal();
     $('confirm-cancel').focus();
+  });
+}
+
+/** Styled text prompt (replaces window.prompt): resolves to the trimmed text, or null when cancelled. */
+function promptDialog(text, value = '', okLabel = 'OK', title = 'Enter a name') {
+  const d = $('confirm-dialog');
+  const input = $('confirm-input');
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('confirm-ok').textContent = okLabel;
+  input.hidden = false;
+  input.value = value;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      input.onkeydown = null;
+      d.close();
+      input.hidden = true;
+      resolve(v);
+    };
+    $('confirm-ok').onclick = () => done(input.value.trim() || null);
+    $('confirm-cancel').onclick = () => done(null);
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        done(input.value.trim() || null);
+      }
+    };
+    d.oncancel = () => {
+      input.hidden = true;
+      resolve(null);
+    };
+    d.showModal();
+    input.focus();
+    input.select();
   });
 }
 
@@ -1186,6 +1227,7 @@ function setScreenView(on) {
   if (document.body.classList.contains('screen-view') === on) return;
   document.body.classList.toggle('screen-view', on);
   $('screen-panel').hidden = !on;
+  sendView();
   if (on) loadScreenBinds();
   requestAnimationFrame(resize);
 }
@@ -1197,6 +1239,7 @@ function setMatchView(on) {
   if (document.body.classList.contains('match-view') === on) return;
   document.body.classList.toggle('match-view', on);
   $('match-panel').hidden = !on;
+  sendView();
   requestAnimationFrame(resize);
 }
 function openFight() {
@@ -1621,6 +1664,129 @@ function edit(kind, key, value) {
   inputs[kind][key].set(value);
   markDirty(kind, key, value);
 }
+// ---- "?" help popovers beside every reward / combat-gate slider: What it does / Recommended / If too low / If too high ----
+// Desktop: hover or keyboard focus opens it. Touch / remote screens: a tap opens it, tapping the same "?" again, tapping
+// outside or Escape closes it. One popover at a time; it is clamped (and flipped above / left) to stay inside the viewport.
+// The "?" is its own button outside the range input, and pointerdown is swallowed, so a tap never drags a slider.
+const HELP_FIELDS = [['description', 'What it does'], ['recommended', 'Recommended'], ['tooLow', 'If too low'], ['tooHigh', 'If too high']];
+const helpPop = { el: null, btn: null, pinned: false };
+function helpPopEl() {
+  if (helpPop.el) return helpPop.el;
+  const el = document.createElement('div');
+  el.id = 'help-pop';
+  el.className = 'help-pop';
+  el.setAttribute('role', 'tooltip');
+  el.hidden = true;
+  document.body.appendChild(el);
+  helpPop.el = el;
+  return el;
+}
+function placeHelp(btn, el) {
+  const pad = 8;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = document.documentElement.clientHeight || window.innerHeight;
+  el.style.maxWidth = `${Math.max(160, Math.min(320, vw - pad * 2))}px`;
+  el.style.left = '0px';
+  el.style.top = '0px';
+  const b = btn.getBoundingClientRect();
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  let left = b.left + b.width / 2 - w / 2; // centred under the "?", then clamped left / right
+  left = Math.min(Math.max(pad, left), vw - w - pad);
+  let top = b.bottom + 6; // below, or flipped above when it would leave the bottom edge
+  let side = 'below';
+  if (top + h > vh - pad && b.top - 6 - h >= pad) {
+    top = b.top - 6 - h;
+    side = 'above';
+  }
+  top = Math.min(Math.max(pad, top), Math.max(pad, vh - h - pad));
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+  el.dataset.side = side;
+}
+function openHelp(btn, pinned) {
+  const el = helpPopEl();
+  if (helpPop.btn && helpPop.btn !== btn) helpPop.btn.setAttribute('aria-expanded', 'false');
+  el.replaceChildren();
+  const h = document.createElement('b');
+  h.className = 'help-title';
+  h.textContent = btn.dataset.title || '';
+  el.appendChild(h);
+  const help = btn._help || {};
+  for (const [k, title] of HELP_FIELDS) {
+    if (!help[k]) continue;
+    const p = document.createElement('p');
+    p.className = `help-${k}`;
+    const t = document.createElement('b');
+    t.textContent = `${title}: `;
+    p.append(t, String(help[k]));
+    el.appendChild(p);
+  }
+  el.hidden = false;
+  helpPop.btn = btn;
+  helpPop.pinned = !!pinned;
+  btn.setAttribute('aria-expanded', 'true');
+  el.id = 'help-pop';
+  btn.setAttribute('aria-describedby', 'help-pop');
+  placeHelp(btn, el);
+}
+function closeHelp() {
+  if (!helpPop.el || helpPop.el.hidden) return false;
+  helpPop.el.hidden = true;
+  if (helpPop.btn) {
+    helpPop.btn.setAttribute('aria-expanded', 'false');
+    helpPop.btn.removeAttribute('aria-describedby');
+  }
+  helpPop.btn = null;
+  helpPop.pinned = false;
+  return true;
+}
+function helpButton(title, help) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'help-q';
+  b.textContent = '?';
+  b.dataset.title = title;
+  b.setAttribute('aria-label', `Help for ${title}`);
+  b.setAttribute('aria-expanded', 'false');
+  b._help = help;
+  const stop = (e) => e.stopPropagation(); // never reaches the slider / label: no accidental drag or checkbox toggle
+  b.addEventListener('pointerdown', stop);
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (helpPop.btn === b && helpPop.pinned) closeHelp(); // tapping the same "?" closes it
+    else openHelp(b, true);
+  });
+  b.addEventListener('mouseenter', (e) => {
+    if (e.pointerType === 'touch' || !matchMedia('(hover: hover)').matches) return;
+    if (!helpPop.pinned) openHelp(b, false);
+  });
+  b.addEventListener('mouseleave', () => {
+    if (helpPop.btn === b && !helpPop.pinned) closeHelp();
+  });
+  b.addEventListener('focus', () => {
+    if (!helpPop.pinned || helpPop.btn !== b) openHelp(b, helpPop.pinned && helpPop.btn === b);
+  });
+  b.addEventListener('blur', () => {
+    if (helpPop.btn === b && !helpPop.pinned) closeHelp();
+  });
+  return b;
+}
+document.addEventListener('pointerdown', (e) => {
+  if (helpPop.btn && !e.target.closest('.help-q, #help-pop')) closeHelp(); // tapping outside closes it
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && closeHelp()) e.stopImmediatePropagation(); // Escape closes the tooltip first, then modals / drawer
+}, true);
+window.addEventListener('resize', () => closeHelp());
+document.addEventListener('scroll', (e) => {
+  if (helpPop.btn && !(e.target && e.target.id === 'help-pop')) placeHelp(helpPop.btn, helpPop.el);
+}, true);
+function addHelp(row, label, help) {
+  if (!help) return;
+  row.querySelector('span').appendChild(helpButton(label, help));
+}
 function rangeRow(kind, key, m, label, className) {
   const row = document.createElement('div');
   row.className = className;
@@ -1629,6 +1795,7 @@ function rangeRow(kind, key, m, label, className) {
     <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">
     <input type="number" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">`;
   row.querySelector('span').textContent = label;
+  addHelp(row, label, m.help);
   const [range, num] = row.querySelectorAll('input');
   const clampTo = (v) => Math.min(Number(m.max), Math.max(Number(m.min), Number(v)));
   range.addEventListener('input', () => edit(kind, key, Number(range.value)));
@@ -1654,6 +1821,7 @@ function renderCombat(values, meta, presets) {
         row.className = 'cb wide';
         row.innerHTML = '<span></span><input type="checkbox">';
         row.querySelector('span').textContent = m.label;
+        addHelp(row, m.label, m.help);
         const cb = row.querySelector('input');
         cb.checked = !!values[key];
         cb.addEventListener('change', () => edit('combat', key, cb.checked));
@@ -1663,6 +1831,7 @@ function renderCombat(values, meta, presets) {
         row.className = 'cb wide';
         row.innerHTML = '<span></span><select></select>';
         row.querySelector('span').textContent = m.label;
+        addHelp(row, m.label, m.help);
         const sel = row.querySelector('select');
         for (const o of m.options) sel.add(new Option(KITS[o] || ENUM_LABELS[o] || o, o));
         sel.value = values[key];
@@ -1688,6 +1857,7 @@ function renderCombat(values, meta, presets) {
   }
 }
 function renderRewards(values, meta, presets, groups) {
+  closeHelp(); // the rows (and their "?" buttons) are rebuilt
   rewardMeta = meta;
   rewardPresets = presets || {};
   const row = $('presets');
@@ -1793,6 +1963,23 @@ async function applyBest(where) {
   status('rewards-status', r.message, 'ok');
   if (where !== 'rewards-status') status(where, 'Best Optimization applied and saved - used from the next round', 'ok');
 }
+/** Relentless Rush: the inside-reach rush rewards + the 3.65 / 52 deg / 0.85 swing gate in one save (POST /api/tuning/relentless). */
+let relentless = null;
+$('btn-relentless').addEventListener('click', async () => {
+  const n = Object.keys(dirty.rewards).length + Object.keys(dirty.combat).length;
+  const about = relentless ? relentless.about : 'Attack on cooldown inside reach.';
+  const msg = `${about}${n ? ` Your ${n} unsaved edit${n === 1 ? '' : 's'} in Tuning will be replaced.` : ''} Other rewards, the kit and the aim are kept; the brain is not changed.`;
+  if (!(await confirmDialog(msg, 'Apply Relentless Rush', 'Apply Relentless Rush?'))) return;
+  $('btn-relentless').disabled = true;
+  try {
+    const r = await post('/api/tuning/relentless', {});
+    await loadTuning();
+    status('rewards-status', r.message, 'ok');
+  } catch (e) {
+    status('rewards-status', e.message, 'err');
+  }
+  $('btn-relentless').disabled = false;
+});
 /** Pro Kit & Balance Presets: kit + rewards + combat of one format in one save (POST /api/tuning/pro). */
 function renderPro(list) {
   const bar = $('pro-presets');
@@ -1830,6 +2017,8 @@ async function loadTuning() {
   renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);
   renderPro(cb.pro);
+  relentless = cb.relentless || null;
+  if (relentless) $('btn-relentless').title = relentless.about;
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
   fillPresetSelect();
   refreshTuningState();
@@ -1965,10 +2154,10 @@ async function loadBrains() {
     btns.push(m.opponent
       ? brainButton('Clear Sparring Opponent', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
       : brainButton('Set Sparring Opponent', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
-    btns.push(brainButton('Rename', 'Renames the folder in models/', () => {
-      const to = prompt(`New name for "${m.name}" (letters, digits, _ - .)`, m.name);
-      if (!to || to === m.name) return Promise.reject(cancelled('rename cancelled'));
-      return post('/api/models/rename', { name: m.name, to: to.trim() });
+    btns.push(brainButton('Rename', 'Renames the folder in models/', async () => {
+      const to = await promptDialog(`New name for "${m.name}" (letters, digits, _ - .)`, m.name, 'Rename', 'Rename brain');
+      if (!to || to === m.name) throw cancelled('rename cancelled');
+      return post('/api/models/rename', { name: m.name, to });
     }));
     btns.push(brainButton('Clone Brain', `Copies ${m.name} to ${m.name}_pro in one click: an independent copy to experiment on (${m.name} is never changed)`, () => post('/api/models/clone', { name: m.name })));
     btns.push(brainButton('Fine-Tune on My Duels', `Behaviour cloning on your recorded Fight Bot duels (replays/human_demos/), then an optional self-play polish. Elo, steps and best_peak/ stay as they are.${m.name === 'default_brain' ? ' Clone this brain first: fine-tuning default_brain itself asks for confirmation.' : ''}`, async () => {
@@ -1980,10 +2169,10 @@ async function loadBrains() {
       status('brains-status', `Fine-tuning ${m.name} on your duels... (this can take a minute)`, '');
       return post('/api/models/finetune', { name: m.name, confirm: confirmMain, polish });
     }));
-    btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', () => {
-      const to = prompt(`Name for the copy of "${m.name}"`, `${m.name}-copy`);
-      if (!to) return Promise.reject(cancelled('duplicate cancelled'));
-      return post('/api/models/duplicate', { name: m.name, to: to.trim() });
+    btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', async () => {
+      const to = await promptDialog(`Name for the copy of "${m.name}"`, `${m.name}-copy`, 'Duplicate', 'Duplicate brain');
+      if (!to) throw cancelled('duplicate cancelled');
+      return post('/api/models/duplicate', { name: m.name, to });
     }));
     btns.push(brainButton('Delete (Move to Trash)', 'Moves the folder to models/trash_backups/ - you can restore it', () => post('/api/models/delete', { name: m.name })));
     list.appendChild(brainRow(m.display_name || m.name, meta, m.active ? 'active' : m.opponent ? 'sparring' : '', btns));
@@ -2171,9 +2360,25 @@ async function pingLoop() {
   renderConn();
   setTimeout(pingLoop, pingOk && wsUp ? 5000 : 1500);
 }
+// Idle-viewer skip: the server builds the 3D payload only while some page shows the arena view (bot/viewer.js broadcast).
+function view3dVisible() {
+  return !document.hidden && !document.body.classList.contains('screen-view') && !document.body.classList.contains('match-view');
+}
+function sendView() {
+  if (sock && sock.readyState === 1) {
+    try {
+      sock.send(JSON.stringify({ type: 'view', visible: view3dVisible() }));
+    } catch (_) {
+      /* reconnects send it again */
+    }
+  }
+}
+document.addEventListener('visibilitychange', sendView);
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  sock = ws;
   ws.onopen = () => {
+    sendView();
     wsUp = true;
     renderConn();
     refreshSaveChip();

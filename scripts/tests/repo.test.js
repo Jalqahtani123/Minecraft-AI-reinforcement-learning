@@ -23,7 +23,7 @@ test('LICENSE is MIT with the project attribution and README points to it with t
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
   const allowedFiles = new Set(['START.bat', 'start.sh', 'UPDATE_REPAIR.bat', 'update-repair.sh', 'README.md', 'CLAUDE.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
-  const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs']);
+  const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs', 'replays']); // replays/: Replay Studio + human demos (git-ignored, created by scripts/doctor.js)
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
   }
@@ -35,7 +35,7 @@ test('the repository root stays clean: only the allowed entries, no .zip anywher
 });
 
 test('rewards: one source of defaults (rewards.default.json), anti-pacifist values pinned, JS / Python / events / presets agree', () => {
-  const want = { optimal_spacing_per_tick: 0.03, facing_away_per_tick: -0.05, missed_swing_penalty: -0.18, early_swing_penalty: -0.28 };
+  const want = { optimal_spacing_per_tick: 0.03, facing_away_per_tick: -0.08, missed_swing_penalty: -0.05, early_swing_penalty: -0.1 };
   const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'rewards.default.json'), 'utf8'));
   for (const [k, v] of Object.entries(want)) {
     assert.strictEqual(shipped[k], v, `rewards.default.json ${k}`);

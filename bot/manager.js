@@ -494,7 +494,9 @@ class Manager {
     if (mspt !== null) this.pacer.setMspt(mspt);
     const rate = this.pacer.update(now, tps, mspt);
     if (rate !== null) log.info(`pacer: server tick rate -> ${rate} TPS (${JSON.stringify(this.pacer.state())})`);
-    if (!this.evaluating && this.optimizer.update(now, this.arenas.length, this.paused) !== null) this.applyParking();
+    // the Auto Arena Optimizer keeps PaperMC under its MSPT budget while maximising Steps/s (active arenas x measured TPS)
+    const tpsHealthy = !tps || !this.pacer.rate || tps >= 0.9 * this.pacer.rate;
+    if (!this.evaluating && this.optimizer.update(now, this.arenas.length, this.paused, { mspt, tpsHealthy }) !== null) this.applyParking();
     this.watchdog(now);
     this.viewer.setInfo({ pacer: this.pacer.state(), optimizer: this.optimizer.state(this.arenas.length) });
   }

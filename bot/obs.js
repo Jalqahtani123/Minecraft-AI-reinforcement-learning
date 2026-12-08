@@ -94,55 +94,60 @@ const OBS_FIELDS = [
 ];
 const OBS_DIM = OBS_FIELDS.length;
 
-/** Build the observation from a plain feature object (missing keys -> 0). */
-function buildObs(f) {
+/**
+ * Build the observation from a plain feature object (missing keys -> 0). `out` (optional): a pre-allocated array of OBS_DIM
+ * numbers that is filled in place and returned, so a fighter reuses ONE buffer across lockstep ticks instead of allocating
+ * two 43-element arrays per bot per tick (no GC churn at 20x / 60 arenas). It stays a plain number array (not a Float32Array)
+ * because it is sent to Python as JSON and must keep the exact 4-decimal values the parity tests pin.
+ */
+function buildObs(f, out = null) {
   const v = (k) => (f[k] === undefined || f[k] === null ? 0 : Number(f[k]));
   const b = (k) => (f[k] ? 1 : 0);
-  return [
-    clamp(v('yaw_err') / Math.PI, -1, 1),
-    clamp(v('pitch_err') / (Math.PI / 2), -2, 2),
-    clamp(v('d_yaw') * 10, -3, 3),
-    clamp(v('d_pitch') * 10, -3, 3),
-    clamp(v('t_v_forward') * 3, -3, 3),
-    clamp(v('t_v_right') * 3, -3, 3),
-    clamp(v('t_vy') * 3, -3, 3),
-    clamp(v('dist') / 10, 0, 3),
-    b('ray_on_hitbox'),
-    clamp(v('hp') / 20, 0, 1),
-    clamp(v('self_vy') * 3, -3, 3),
-    b('on_ground'),
-    clamp(v('cooldown'), 0, 1),
-    clamp(v('self_speed') * 3, 0, 3),
-    b('sprinting'),
-    clamp(v('hurt_recent'), 0, 1),
-    clamp(v('fall_dist') / 4, 0, 2),
-    b('self_in_web'),
-    clamp(v('t_hp') / 20, 0, 1),
-    b('t_on_ground'),
-    clamp(v('t_hurt_recent'), 0, 1),
-    b('t_blocking'),
-    clamp(v('t_shield_cd'), 0, 1),
-    b('t_in_web'),
-    clamp(v('t_facing_me'), -1, 1),
-    clamp(v('t_missed_recent'), 0, 1),
-    b('weapon_axe'),
-    b('blocking'),
-    clamp(v('shield_cd'), 0, 1),
-    b('has_shield'),
-    b('wind_ready'),
-    b('pearl_ready'),
-    b('web_ready'),
-    b('apple_ready'),
-    b('heal_ready'),
-    b('buff_ready'),
-    b('bow_ready'),
-    clamp(v('draw_progress'), 0, 1),
-    b('busy'),
-    clamp(v('allies_near') / 10, 0, 1),
-    clamp(v('enemies_near') / 10, 0, 1),
-    clamp(v('edge_dist'), -1, 1),
-    clamp(v('t_edge_dist'), -1, 1),
-  ].map(round4);
+  const o = Array.isArray(out) && out.length === OBS_DIM ? out : new Array(OBS_DIM);
+  o[0] = round4(clamp(v('yaw_err') / Math.PI, -1, 1));
+  o[1] = round4(clamp(v('pitch_err') / (Math.PI / 2), -2, 2));
+  o[2] = round4(clamp(v('d_yaw') * 10, -3, 3));
+  o[3] = round4(clamp(v('d_pitch') * 10, -3, 3));
+  o[4] = round4(clamp(v('t_v_forward') * 3, -3, 3));
+  o[5] = round4(clamp(v('t_v_right') * 3, -3, 3));
+  o[6] = round4(clamp(v('t_vy') * 3, -3, 3));
+  o[7] = round4(clamp(v('dist') / 10, 0, 3));
+  o[8] = round4(b('ray_on_hitbox'));
+  o[9] = round4(clamp(v('hp') / 20, 0, 1));
+  o[10] = round4(clamp(v('self_vy') * 3, -3, 3));
+  o[11] = round4(b('on_ground'));
+  o[12] = round4(clamp(v('cooldown'), 0, 1));
+  o[13] = round4(clamp(v('self_speed') * 3, 0, 3));
+  o[14] = round4(b('sprinting'));
+  o[15] = round4(clamp(v('hurt_recent'), 0, 1));
+  o[16] = round4(clamp(v('fall_dist') / 4, 0, 2));
+  o[17] = round4(b('self_in_web'));
+  o[18] = round4(clamp(v('t_hp') / 20, 0, 1));
+  o[19] = round4(b('t_on_ground'));
+  o[20] = round4(clamp(v('t_hurt_recent'), 0, 1));
+  o[21] = round4(b('t_blocking'));
+  o[22] = round4(clamp(v('t_shield_cd'), 0, 1));
+  o[23] = round4(b('t_in_web'));
+  o[24] = round4(clamp(v('t_facing_me'), -1, 1));
+  o[25] = round4(clamp(v('t_missed_recent'), 0, 1));
+  o[26] = round4(b('weapon_axe'));
+  o[27] = round4(b('blocking'));
+  o[28] = round4(clamp(v('shield_cd'), 0, 1));
+  o[29] = round4(b('has_shield'));
+  o[30] = round4(b('wind_ready'));
+  o[31] = round4(b('pearl_ready'));
+  o[32] = round4(b('web_ready'));
+  o[33] = round4(b('apple_ready'));
+  o[34] = round4(b('heal_ready'));
+  o[35] = round4(b('buff_ready'));
+  o[36] = round4(b('bow_ready'));
+  o[37] = round4(clamp(v('draw_progress'), 0, 1));
+  o[38] = round4(b('busy'));
+  o[39] = round4(clamp(v('allies_near') / 10, 0, 1));
+  o[40] = round4(clamp(v('enemies_near') / 10, 0, 1));
+  o[41] = round4(clamp(v('edge_dist'), -1, 1));
+  o[42] = round4(clamp(v('t_edge_dist'), -1, 1));
+  return o;
 }
 
 const zeroObs = (dim = OBS_DIM) => new Array(dim).fill(0);

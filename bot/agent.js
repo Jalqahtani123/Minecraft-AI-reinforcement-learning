@@ -834,7 +834,8 @@ class Agent extends EventEmitter {
       edge_dist: center ? O.edgeDistance(me.position, center, ctx.radius) : 1,
       t_edge_dist: center ? O.edgeDistance(target.position, center, ctx.radius) : 1,
     };
-    return { geo, obs: O.buildObs(feat), feat };
+    this._obsBuf = O.buildObs(feat, this._obsBuf); // one reused buffer per fighter (filled in place every tick)
+    return { geo, obs: this._obsBuf, feat };
   }
 
   /** Delayed verdicts for wind charges, pearls and cobwebs. */

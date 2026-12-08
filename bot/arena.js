@@ -205,7 +205,8 @@ class Arena {
       const r = this.radius;
       const at = `execute positioned ${x} ${y} ${z} run`;
       const sel = '@a[distance=..60,team=!]';
-      const run = (c) => this.referee.run(c);
+      const cmds = []; // sent as one batch with every other arena resetting on this tick (Referee.resetBatch)
+      const run = (c) => cmds.push(c);
       run(`fill ${x - r} ${y} ${z - r} ${x + r} ${y + 4} ${z + r} minecraft:air replace minecraft:cobweb`);
       run(`${at} kill @e[distance=..60,type=!player]`);
       run(`${at} gamemode survival ${sel}`);
@@ -219,7 +220,11 @@ class Arena {
       run(`${at} effect give ${sel} minecraft:saturation 1 20 true`);
       const buff = Math.random() < 0.5 ? 'strength' : 'swiftness';
       kitCommands(sel, this.kit, buff).forEach((c) => run(`${at} ${c}`));
-      await this.referee.idle();
+      if (this.referee.resetBatch) await this.referee.resetBatch(cmds);
+      else {
+        cmds.forEach((c) => this.referee.run(c));
+        await this.referee.idle();
+      }
       await sleep(this.cfg.episode.settle_ms);
       for (const a of this.agents()) {
         a.resetEpisode();

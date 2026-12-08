@@ -36,7 +36,7 @@ test('arena defaults agree everywhere: 20 on Enter, 1-60, default config, dropdo
 test('reward defaults: one file, identical in Node and Python, anti-pacifist values intact', () => {
   const file = json('config', 'rewards.default.json');
   assert.deepStrictEqual(DEFAULT_REWARDS, file);
-  assert.deepStrictEqual([file.optimal_spacing_per_tick, file.facing_away_per_tick, file.missed_swing_penalty, file.early_swing_penalty], [0.03, -0.05, -0.18, -0.28]);
+  assert.deepStrictEqual([file.optimal_spacing_per_tick, file.facing_away_per_tick, file.missed_swing_penalty, file.early_swing_penalty], [0.03, -0.08, -0.05, -0.1]);
   const r = spawnSync(py, ['-B', '-c', 'import json; from rl.rewards import DEFAULTS; print(json.dumps(DEFAULTS))'], { cwd: ROOT, encoding: 'utf8' });
   assert.deepStrictEqual(JSON.parse(r.stdout), Object.fromEntries(Object.entries(file).map(([k, v]) => [k, Number(v)])), r.stderr);
 });

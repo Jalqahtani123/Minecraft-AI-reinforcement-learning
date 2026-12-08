@@ -50,6 +50,7 @@
     "interval_ms": 50,
     "duel_interval_ms": 33,
     "turbo_interval_ms": 200,
+    "hidden_interval_ms": 1000,
     "default_arena": 1,
     "open_browser": true
   },
@@ -79,9 +80,9 @@
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
     "smart_swing_gate": true,
-    "max_swing_reach": 3.35,
-    "min_attack_charge": 0.9,
-    "swing_aim_cone_deg": 38,
+    "max_swing_reach": 3.65,
+    "min_attack_charge": 0.85,
+    "swing_aim_cone_deg": 52,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -261,7 +262,10 @@
     "enabled": false,
     "min_arenas": 2,
     "max_arenas": 60,
-    "window_s": 15
+    "window_s": 15,
+    "mspt_target_ms": 2.2,
+    "mspt_up_ms": 1.8,
+    "mspt_down_ms": 2.8
   },
   "gauntlet": {
     "matches_per_archetype": 10,
@@ -336,5 +340,9 @@
   "storage": {
     "model_dir": "models",
     "checkpoint_every_steps": 102400
+  },
+  "rl": {
+    "min_ent_coef": 0.008,
+    "cpu_threads": 4
   }
 }

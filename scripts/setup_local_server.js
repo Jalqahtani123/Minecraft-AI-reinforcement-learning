@@ -3,6 +3,7 @@
 // Sets up the self-contained local training server in local_server/:
 //   - downloads the latest PaperMC build for the configured Minecraft version -> paper.jar
 //   - writes eula.txt, server.properties, bukkit.yml and ops.json (Referee pre-opped at level 4)
+//   - view-distance from the arena width (viewDistanceFor: fighters never leave each other's tracking radius)
 //   - headless arena tuning for a < 2.5 ms MSPT at 400 TPS (tuneServerFiles, also applied by scripts/supervisor.js before
 //     every start): server.properties, bukkit.yml, spigot.yml, config/paper-world-defaults.yml and config/paper-global.yml.
 //     Every key below was checked against the files Paper 1.21.11 generates itself (no unknown-key warnings); only those keys
@@ -27,6 +28,16 @@ function offlineUuid(name) {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 
+/**
+ * Arena Visibility & View-Distance Guard: the PaperMC view-distance (chunks) a fighter needs to keep its opponent in its entity
+ * tracking radius anywhere in an arena `width` blocks wide (the diagonal plus margin, 1.45 x width): 33 -> 3, 48 -> 5, 63 -> 6.
+ * Paper caps entity tracking at the view distance, so a too-small value makes fighters on a wide arena vanish from each other.
+ */
+function viewDistanceFor(width) {
+  const w = Number(width);
+  return Math.max(2, Math.ceil(((Number.isFinite(w) && w > 0 ? w : 33) * 1.45) / 16));
+}
+
 function serverProperties(settings) {
   const port = settings.server.port;
   return [
@@ -36,7 +47,7 @@ function serverProperties(settings) {
     'online-mode=false',
     'max-players=250',
     'level-type=minecraft:flat',
-    'view-distance=2',
+    `view-distance=${viewDistanceFor((settings.arenas || {}).width)}`, // the arena diagonal (viewDistanceFor)
     'simulation-distance=2',
     'spawn-protection=0',
     'generate-structures=false',
@@ -170,7 +181,7 @@ const setYamlAll = (text, entries) => entries.reduce((t, [p, v]) => setYaml(t, p
 
 /** Training-arena server settings (key path -> value) per file. */
 const PROPERTIES_TUNING = {
-  'view-distance': 2,
+  'view-distance': viewDistanceFor(33), // per arena width: propertiesTuning(arenas)
   'simulation-distance': 2,
   'spawn-monsters': false,
   'spawn-animals': false,
@@ -190,6 +201,10 @@ const PROPERTIES_TUNING = {
   // that would vanish from each other's observation. The tight ranges are set in spigot.yml instead (SPIGOT_TUNING).
   'entity-broadcast-range-percentage': 100,
 };
+/** server.properties tuning for these arenas: PROPERTIES_TUNING with the view-distance of the arena width. */
+function propertiesTuning(arenas = {}) {
+  return { ...PROPERTIES_TUNING, 'view-distance': viewDistanceFor(arenas.width) };
+}
 const SPAWN_LIMIT_KEYS = ['monsters', 'animals', 'water-animals', 'water-ambient', 'water-underground-creature', 'axolotls', 'ambient'];
 // bukkit.yml ticks-per.*-spawns: 0 = never spawn. A NEGATIVE value is replaced by the Minecraft default (every tick / 400
 // ticks) when CraftServer loads the worlds (checked in the Paper 1.21.11 jar), so -1 would switch spawning back on.
@@ -265,7 +280,7 @@ function tuneServerFiles(dir, arenas = {}) {
     fs.renameSync(file + '.tmp', file);
     changed.push(name);
   };
-  patch('server.properties', (t) => patchProperties(t, PROPERTIES_TUNING));
+  patch('server.properties', (t) => patchProperties(t, propertiesTuning(arenas)));
   patch('bukkit.yml', (t) => setYamlAll(t, BUKKIT_TUNING), true);
   patch('spigot.yml', (t) => setYamlAll(t, spigotTuning(arenas)));
   patch(path.join('config', 'paper-world-defaults.yml'), (t) => setYamlAll(t, PAPER_WORLD_TUNING));
@@ -363,6 +378,8 @@ module.exports = {
   tuneServerFiles,
   trackingRanges,
   spigotTuning,
+  viewDistanceFor,
+  propertiesTuning,
   RAM_CHOICES,
   DEFAULT_RAM,
   GC_FLAGS,

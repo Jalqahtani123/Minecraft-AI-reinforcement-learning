@@ -43,6 +43,7 @@ const { findPython, venvPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
 const vault = require('../bot/vault');
 const { normalizeRam, RAM_CHOICES } = require('./setup_local_server');
+const { runDoctor, formatReport } = require('./doctor');
 
 const isWin = process.platform === 'win32';
 // --choice values for scripts (there is no terminal menu: START.bat / start.sh open the dashboard, where the mode is picked).
@@ -322,6 +323,15 @@ function persistServerRam(ram) {
   return ram;
 }
 
+/** Preflight Doctor (scripts/doctor.js) before PaperMC / Node / Python boot: prints its pass / repaired table, never blocks a start. */
+function runPreflight(dryRun) {
+  try {
+    console.log(formatReport(runDoctor({ fix: !dryRun })));
+  } catch (e) {
+    console.log(`[doctor] skipped: ${e.message}`);
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const [choice, view] = resolveChoice(opts);
@@ -347,6 +357,7 @@ async function main() {
   }
 
   restoreFromVault(opts.dryRun); // a moved / re-cloned folder gets its brains, custom skills and settings back first
+  runPreflight(opts.dryRun); // scripts/doctor.js: folders, models/ hygiene, config self-heal, view-distance, brain contract
   const settings = load(); // bot/config self-heals config/ (settings.json, settings.default.json, rewards*.json) on require
   const models = new Models(settings);
   fs.mkdirSync(models.dir, { recursive: true });

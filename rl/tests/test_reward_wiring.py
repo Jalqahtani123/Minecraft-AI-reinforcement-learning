@@ -8,7 +8,7 @@ from rl.config import CONFIG_DIR
 from rl.rewards import DEFAULTS, EVENT_REWARD, SPACING_STALL_TICKS, RewardCalculator
 
 # The Best Optimization (Recommended) values shipped in config/rewards.default.json.
-EXPECTED = json.loads('''{"hit_landed":1.3,"sprint_crit_bonus":2,"falling_crit_bonus":1.8,"w_tap_combo_bonus":1.1,"combo_2_bonus":0.85,"combo_3_bonus":1.35,"combo_4_bonus":1.85,"forward_pressure_bonus":0.45,"jump_reset_bonus":0.5,"hit_select_bonus":0.5,"strafe_switch_bonus":0.05,"shield_disable_bonus":1.8,"shield_block_bonus":0.3,"wind_charge_play_bonus":0.5,"pearl_play_bonus":1.3,"cobweb_trap_bonus":0.6,"bow_hit_bonus":1,"smart_heal_bonus":0.8,"wasted_heal_penalty":-0.5,"outnumbered_retreat_bonus":0.1,"kill_win":15,"death_loss":-10,"damage_taken":-0.8,"ring_out_penalty":-22,"missed_swing_penalty":-0.18,"early_swing_penalty":-0.28,"empty_jump_penalty":-0.1,"passive_stall_per_s":-0.15,"optimal_spacing_per_tick":0.03,"close_engagement_bonus":0.03,"facing_away_per_tick":-0.05,"spacing_min":2.75,"spacing_max":3.15,"facing_away_angle_deg":45,"stall_grace_s":2.5}''')
+EXPECTED = json.loads('''{"hit_landed":1.6,"sprint_crit_bonus":2,"falling_crit_bonus":1.8,"w_tap_combo_bonus":1.35,"combo_2_bonus":1.1,"combo_3_bonus":1.65,"combo_4_bonus":2.2,"forward_pressure_bonus":0.8,"jump_reset_bonus":0.5,"hit_select_bonus":0.35,"strafe_switch_bonus":0.05,"shield_disable_bonus":1.8,"shield_block_bonus":0.3,"wind_charge_play_bonus":0.5,"pearl_play_bonus":1.3,"cobweb_trap_bonus":0.6,"bow_hit_bonus":1,"smart_heal_bonus":0.8,"wasted_heal_penalty":-0.5,"outnumbered_retreat_bonus":0.1,"kill_win":15,"death_loss":-10,"damage_taken":-0.55,"ring_out_penalty":-22,"missed_swing_penalty":-0.05,"early_swing_penalty":-0.1,"empty_jump_penalty":-0.1,"passive_stall_per_s":-0.35,"optimal_spacing_per_tick":0.03,"close_engagement_bonus":0.06,"facing_away_per_tick":-0.08,"spacing_min":2.35,"spacing_max":2.95,"facing_away_angle_deg":45,"stall_grace_s":1.5}''')
 
 
 def calc():
@@ -33,12 +33,13 @@ class Shipped(unittest.TestCase):
         c = calc()
         for flag, key in EVENT_REWARD.items():
             self.assertAlmostEqual(c.compute({flag: True}, None), EXPECTED[key], places=9, msg=flag)
-        self.assertAlmostEqual(c.compute({"damage_taken": 1.0}, None), -0.8)
+        self.assertAlmostEqual(c.compute({"damage_taken": 1.0}, None), -0.55)
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.9}, None), 0.03)
-        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.7}, None), 0.0, msg="below spacing_min 2.75")
+        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.3}, None), 0.0, msg="below spacing_min 2.35")
+        self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 3.0}, None), 0.0, msg="above spacing_max 2.95: strictly inside the 3.0-block reach")
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.0}, None), 0.0, msg="outside spacing_min..spacing_max")
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 3.5}, None), 0.0)
-        self.assertAlmostEqual(c.compute({"angle_deg": 50, "dist": 2.9}, None), -0.05, msg="beyond facing_away_angle_deg")
+        self.assertAlmostEqual(c.compute({"angle_deg": 50, "dist": 2.9}, None), -0.08, msg="beyond facing_away_angle_deg")
 
 
 class ProRebalance(unittest.TestCase):
@@ -48,18 +49,18 @@ class ProRebalance(unittest.TestCase):
         c = calc()
         hit = EXPECTED["hit_landed"]
         self.assertAlmostEqual(c.compute({"hit": True, "combo": 1}, None), hit)
-        self.assertAlmostEqual(c.compute({"hit": True, "combo": 2}, None), hit + 0.85)
-        self.assertAlmostEqual(c.compute({"hit": True, "combo": 3}, None), hit + 1.35)
-        self.assertAlmostEqual(c.compute({"hit": True, "combo": 7}, None), hit + 1.85, msg="4th and later")
+        self.assertAlmostEqual(c.compute({"hit": True, "combo": 2}, None), hit + 1.1)
+        self.assertAlmostEqual(c.compute({"hit": True, "combo": 3}, None), hit + 1.65)
+        self.assertAlmostEqual(c.compute({"hit": True, "combo": 7}, None), hit + 2.2, msg="4th and later")
         self.assertAlmostEqual(c.compute({"combo": 3}, None), 0.0, msg="no hit, no combo money")
 
     def test_new_events_pay_exactly_their_weight(self):
         c = calc()
         self.assertAlmostEqual(c.compute({"falling_crit": True}, None), 1.8)
-        self.assertAlmostEqual(c.compute({"forward_pressure": True}, None), 0.45)
-        self.assertAlmostEqual(c.compute({"miss": True}, None), -0.18, msg="missed_swing_penalty: a clean miss")
+        self.assertAlmostEqual(c.compute({"forward_pressure": True}, None), 0.8)
+        self.assertAlmostEqual(c.compute({"miss": True}, None), -0.05, msg="missed_swing_penalty: a clean miss")
         self.assertAlmostEqual(c.compute({"empty_jump": True}, None), -0.1)
-        self.assertAlmostEqual(c.compute({"early_swing": True}, None), -0.28)
+        self.assertAlmostEqual(c.compute({"early_swing": True}, None), -0.1)
         self.assertAlmostEqual(c.compute({"ring_out": True}, None), -22)
 
     def test_passive_stall_starts_after_the_grace_and_spares_closing_or_in_range_bots(self):
@@ -89,22 +90,22 @@ class CloseEngagement(unittest.TestCase):
     def test_closing_in_while_facing_pays_inside_the_band_only(self):
         c = calc()
         bonus = EXPECTED["close_engagement_bonus"]
-        self.assertEqual(bonus, 0.03)
+        self.assertEqual(bonus, 0.06)
         c.compute({"angle_deg": 5, "dist": 3.6}, 0)
         self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 3.3}, 0), 0.0, msg="3.3 blocks: outside the band")
-        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 3.1}, 0), bonus + 0.03, msg="closing at 3.1: close engagement + spacing")
-        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.5}, 0), bonus)
-        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.6}, 0), 0.0, msg="backing off pays nothing")
-        self.assertAlmostEqual(c.compute({"angle_deg": 60, "dist": 2.3}, 0), -0.05, msg="facing away is no engagement")
+        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 3.1}, 0), bonus, msg="closing at 3.1: close engagement (outside the 2.35-2.95 spacing band)")
+        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.5}, 0), bonus + 0.03, msg="closing at 2.5: close engagement + spacing")
+        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.6}, 0), 0.03, msg="backing off pays no close engagement (only the spacing band)")
+        self.assertAlmostEqual(c.compute({"angle_deg": 60, "dist": 2.3}, 0), -0.08, msg="facing away is no engagement")
         self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 1.6}, 0), 0.0, msg="inside 1.8 blocks: too close")
-        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.5}, None), 0.0, msg="no slot, no closing measure")
+        self.assertAlmostEqual(c.compute({"angle_deg": 5, "dist": 2.5}, None), 0.03, msg="no slot, no closing measure (spacing only)")
 
     def test_it_cannot_be_farmed_without_hits(self):
         c = calc()
         paid = 0.0
         for k in range(2000):  # rock back and forth inside the band for 100 s without a hit
             paid += c.compute({"angle_deg": 5, "dist": 3.0 if k % 2 else 2.0}, 0)
-        self.assertLess(paid, 0.03 * (SPACING_STALL_TICKS + 1) + 1e-9, "stops after the stall window like spacing")
+        self.assertLess(paid, EXPECTED["close_engagement_bonus"] * (SPACING_STALL_TICKS // 2 + 1) + 1e-9, "stops after the stall window like spacing (closing is at most every other tick)")
         self.assertLess(paid, EXPECTED["kill_win"] / 2)
 
 

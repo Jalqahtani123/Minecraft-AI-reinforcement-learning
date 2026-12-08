@@ -15,6 +15,7 @@
 //   GET  /api/skills                     POST /api/skills {id, mode: active|frozen|off} | {modes: {id: mode}}, /api/skills/reset {id}       (skills/<id>/skill.json)
 //   POST /api/tuning/best                "Best Optimization (Recommended)": config/rewards.json + every tunable combat / aim / round value back to
 //                                        the tuned *.default.json values in one save (your kit is kept); /api/tuning/reset is an alias
+//   POST /api/tuning/relentless          "Relentless Rush": the inside-reach rush rewards + the 3.65 / 52 deg / 0.85 swing gate, one save
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (the top-bar mode switch)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/gauntlet/start {brain?}    GET /api/gauntlet?brain=          (50-Match Pro Gauntlet, rl/gauntlet.py)
@@ -44,7 +45,7 @@ const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
-const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, RELENTLESS_RUSH, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
@@ -342,6 +343,15 @@ class Viewer {
     this.wss.on('error', (e) => log.warn(`dashboard telemetry: ${e.message}`));
     const onConnect = (ws) => {
       ws.on('error', () => {}); // an oversize / malformed inbound frame closes that socket; it must never be an uncaught exception
+      ws.view3d = true; // {type: 'view', visible} from the page: is its 3D arena view on screen?
+      ws.on('message', (data) => {
+        try {
+          const m = JSON.parse(String(data));
+          if (m && m.type === 'view') ws.view3d = m.visible !== false;
+        } catch (_) {
+          /* telemetry is send-only: anything else is ignored */
+        }
+      });
       ws.send(JSON.stringify(this.frame(false)));
     };
     this.wss.on('connection', onConnect);
@@ -442,12 +452,15 @@ class Viewer {
     return out;
   }
 
-  frame(consume = true) {
+  /** One dashboard frame. `light` (no page shows the 3D arena): the fighters are not built or serialised at all. */
+  frame(consume = true, light = false) {
     const m = this.manager;
     const arena = m.currentArena();
     let fighters = [];
     let center = null;
-    if (arena) {
+    if (light) {
+      if (arena) center = arena.center;
+    } else if (arena) {
       fighters = arena.telemetry();
       center = arena.center;
     } else {
@@ -486,6 +499,7 @@ class Viewer {
       launch: m.launch || 'idle',
       trainer: !!(m.bridge && m.bridge.control),
       notice: m.notice || null,
+      view3d: !light,
       fighters,
       flashes,
     };
@@ -521,14 +535,27 @@ class Viewer {
     if (this.timer.unref) this.timer.unref();
   }
 
-  broadcast() {
-    const clients = [...(this.wss ? this.wss.clients : []), ...(this.wsSame ? this.wsSame.clients : [])];
+  /**
+   * Idle-viewer skip: no dashboard connected = nothing is built or serialised (0 Hz). Every connected page has its 3D arena
+   * view hidden (tab in the background, Screen Control or the 1v1 Match setup panel in its place) = no 3D payload either:
+   * only a light KPI frame (no fighters) every viewer.hidden_interval_ms (1 s). Otherwise the full frame at broadcastInterval().
+   * Returns 'none' | 'light' | 'full' (what was sent).
+   */
+  broadcast(now = Date.now()) {
+    const clients = [...(this.wss ? this.wss.clients : []), ...(this.wsSame ? this.wsSame.clients : [])].filter((ws) => ws.readyState === 1);
     if (!clients.length) {
       this.flashes = [];
-      return;
+      return 'none';
     }
-    const msg = JSON.stringify(this.frame());
-    for (const ws of clients) if (ws.readyState === 1) ws.send(msg);
+    const light = !clients.some((ws) => ws.view3d !== false);
+    if (light) {
+      const every = Number(this.v && this.v.hidden_interval_ms) > 0 ? Number(this.v.hidden_interval_ms) : 1000;
+      if (this._lightAt && now - this._lightAt < every) return 'none';
+      this._lightAt = now;
+    } else this._lightAt = 0;
+    const msg = JSON.stringify(this.frame(true, light));
+    for (const ws of clients) ws.send(msg);
+    return light ? 'light' : 'full';
   }
 
   /** What this visitor may do (sent with /api/state). The PIN is only ever shown to the host. */
@@ -562,7 +589,7 @@ class Viewer {
   /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel (`best` = the
    *  Best Optimization values the panel compares against). */
   combatState() {
-    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList() };
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList(), relentless: RELENTLESS_RUSH };
   }
 
   /** "Best Optimization (Recommended)": the shipped, tuned config/rewards.default.json + combat / aim / round values of
@@ -737,6 +764,14 @@ class Viewer {
         const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards({}, best.rewards));
         const state = this.applyCombat(clean);
         return { rewards, ...state, message: 'Best Optimization applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
+      }
+      case '/api/tuning/relentless': {
+        // "Relentless Rush": the inside-reach rush rewards + the 3.65 / 52 / 0.85 swing gate in one validated, atomic save;
+        // every other reward, the kit and the aim stay as they are.
+        const clean = combat.validateCombat(RELENTLESS_RUSH.combat);
+        const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), RELENTLESS_RUSH.rewards));
+        const state = this.applyCombat(clean);
+        return { rewards, ...state, message: 'Relentless Rush applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
       }
       case '/api/tuning/pro': {
         // "Pro Kit & Balance Presets": kit + reward balance + combat values of one format, validated, then saved atomically.

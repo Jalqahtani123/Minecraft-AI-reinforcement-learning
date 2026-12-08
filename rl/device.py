@@ -237,8 +237,50 @@ def select_device(preference: str, custom: str = "", quiet: bool = False, **kw) 
     return r
 
 
+DEFAULT_CPU_THREADS = 4  # rl.cpu_threads: PyTorch intra-op threads, so Python never starves PaperMC or the Node bot server
+MAX_CPU_THREADS = 64
+
+
+def cpu_threads_of(settings: dict | None) -> int:
+    """rl.cpu_threads clamped to 1-64 (a missing or broken value = 4)."""
+    try:
+        n = int(((settings or {}).get("rl") or {}).get("cpu_threads", DEFAULT_CPU_THREADS))
+    except (TypeError, ValueError):
+        n = DEFAULT_CPU_THREADS
+    return max(1, min(MAX_CPU_THREADS, n))
+
+
+def tune_torch(settings: dict | None = None) -> dict:
+    """Cross-hardware runtime knobs, applied once per process before any model is built (never raises):
+    float32 default dtype, ``set_float32_matmul_precision("high")`` (TF32 / bf16x3 matmuls where the GPU has them; plain fp32
+    elsewhere) and at most ``rl.cpu_threads`` intra-op CPU threads. Returns what was applied."""
+    out = {"threads": None, "matmul_precision": None}
+    try:
+        import torch
+    except Exception:  # noqa: BLE001 - no torch: nothing to tune
+        return out
+    try:
+        torch.set_default_dtype(torch.float32)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        torch.set_float32_matmul_precision("high")
+        out["matmul_precision"] = "high"
+    except Exception:  # noqa: BLE001 - an old PyTorch
+        pass
+    n = cpu_threads_of(settings)
+    try:
+        if torch.get_num_threads() != n:
+            torch.set_num_threads(n)
+        out["threads"] = torch.get_num_threads()
+    except Exception:  # noqa: BLE001 - a backend that refuses: keep its default
+        pass
+    return out
+
+
 def get_device(settings: dict | None = None) -> str:
-    """Device string from config/settings.json compute_device / custom_device (float32, never crashes)."""
+    """Device string from config/settings.json compute_device / custom_device (float32, never crashes). Also applies
+    tune_torch (matmul precision + the rl.cpu_threads cap) for every entry point that asks for a device."""
     import torch
 
     if settings is None:
@@ -246,6 +288,7 @@ def get_device(settings: dict | None = None) -> str:
 
         settings = load_settings()
     torch.set_default_dtype(torch.float32)
+    tune_torch(settings)
     return select_device(settings.get("compute_device", "auto"), settings.get("custom_device", "")).device
 
 

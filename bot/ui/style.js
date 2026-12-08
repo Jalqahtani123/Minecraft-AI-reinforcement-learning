@@ -249,6 +249,19 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
 .cb input[type="range"] { width: 100%; min-width: 0; accent-color: var(--cyan); }
 .cb input[type="number"] { width: 100%; min-width: 0; padding: 2px 4px; font-size: 12px; }
 .cb.wide { grid-template-columns: minmax(0, 1fr) auto; }
+/* "?" reward / combat help: a 22 px round hit target beside every slider label, one popover at a time, clamped to the viewport */
+.help-q { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; min-height: 22px;
+  margin: 0 0 0 6px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--dim); font-size: 11px; font-weight: 600;
+  line-height: 1; vertical-align: middle; cursor: help; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.help-q:hover, .help-q:focus-visible, .help-q[aria-expanded="true"] { color: var(--text); border-color: var(--cyan); outline: none; }
+.help-pop { position: fixed; z-index: calc(var(--z-modal) + 1); box-sizing: border-box; max-width: 320px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--cyan);
+  background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.45; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); overflow-wrap: anywhere; pointer-events: auto; }
+.help-pop[hidden] { display: none; }
+.help-pop .help-title { display: block; margin-bottom: 4px; font-size: 12.5px; }
+.help-pop p { margin: 4px 0 0; }
+.help-pop p > b { color: var(--dim); font-weight: 600; }
+.help-pop .help-tooLow > b { color: #fde68a; }
+.help-pop .help-tooHigh > b { color: #fecdd3; }
 #combat fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; padding: 4px 8px 8px; min-width: 0; }
 #combat legend { color: var(--dim); font-size: 11px; padding: 0 4px; }
 
@@ -387,6 +400,7 @@ body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.
 #confirm-dialog h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
 #confirm-dialog p { margin: 0 0 16px; color: var(--dim); }
 #confirm-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+#confirm-input { display: block; width: 100%; margin: -6px 0 16px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
 #skill-list li.mode-active { border-left: 3px solid var(--cyan); }
 #skill-list li.mode-frozen { border-left: 3px solid #a78bfa; }
 #skill-list li.mode-off { border-left: 3px solid var(--line2); }

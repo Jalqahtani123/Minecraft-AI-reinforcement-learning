@@ -70,7 +70,7 @@ test('PaperMC files: every MSPT key patched in place (no new keys in Paper-gener
     assert.strictEqual(lines(read(dir, n)), before[n], `${n}: only existing keys changed (zero unknown keys)`);
   }
   const props = read(dir, 'server.properties');
-  for (const kv of ['network-compression-threshold=-1', 'sync-chunk-writes=false', 'entity-broadcast-range-percentage=100', 'rate-limit=0', 'pause-when-empty-seconds=-1', 'spawn-protection=0', 'allow-nether=false', 'generate-structures=false', 'view-distance=2', 'simulation-distance=2']) {
+  for (const kv of ['network-compression-threshold=-1', 'sync-chunk-writes=false', 'entity-broadcast-range-percentage=100', 'rate-limit=0', 'pause-when-empty-seconds=-1', 'spawn-protection=0', 'allow-nether=false', 'generate-structures=false', 'view-distance=3', 'simulation-distance=2']) {
     assert.strictEqual(props.split('\n').filter((l) => l === kv).length, 1, kv);
   }
   assert.match(props, /^motd=keep me$/m);

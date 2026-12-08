@@ -19,11 +19,11 @@ const SPEC = {
   'combat.smart_swing_gate': { type: 'bool', label: 'Smart Swing Gate (no air swings out of reach / off aim / under-charged)', group: 'Combat',
     about: 'A click only swings when it can land: the enemy within Max swing reach, the crosshair within the aim cone and the weapon at Min attack charge (an axe breaking a raised shield may swing early). The weapon stays at 1.00 charge for the tick the enemy steps into 3-block reach, then every charged click swings at once with the W-tap reset.' },
   'combat.max_swing_reach': { type: 'number', min: 3, max: 4.5, step: 0.05, label: 'Max swing reach (blocks, with velocity lead)', group: 'Combat',
-    about: '3.35: vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.35 plus a one-tick velocity lead lets a sprinting bot swing on the exact tick it arrives. Anything farther is an air swing that resets the cooldown.' },
+    about: '3.65: vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.65 plus a one-tick velocity lead lets a sprinting bot swing on the exact tick it arrives (relentless pressure, no hesitation at the edge of reach). Anything farther is a cross-map air swing that resets the cooldown.' },
   'combat.min_attack_charge': { type: 'number', min: 0.5, max: 1, step: 0.01, label: 'Min attack charge (swing gate)', group: 'Combat',
-    about: '0.90: below it the Smart Swing Gate holds the click (crits, sprint knockback and sweeps need more than 90 % charge). Full-charge sword hits come every ~0.625 s.' },
+    about: '0.85: below it the Smart Swing Gate holds the click, so the bot swings again the moment the cooldown is almost full (an axe breaking a raised shield is exempt). Full-charge sword hits come every ~0.625 s.' },
   'combat.swing_aim_cone_deg': { type: 'number', min: 10, max: 90, step: 1, label: 'Swing aim cone (degrees off target)', group: 'Combat',
-    about: '38: a click with the crosshair more than 38 degrees off the enemy (sideways or up / down) cannot hit and is held.' },
+    about: '52: a click with the crosshair more than 52 degrees off the enemy (sideways or up / down) is held; inside it a strafing target still gets hit while the aim catches up.' },
   'combat.sprint_reset': { type: 'enum', options: ['wtap', 'stap', 'off'], label: 'Sprint-reset engine (after every sprint hit)', group: 'Combat',
     about: 'wtap: let go of W for 1 tick right after a sprint hit, stap: tap S instead, off: only what the brain presses. The next press re-sends sprint, so every hit of a combo carries sprint knockback.' },
   'combat.sprint_reset_ticks': { type: 'int', min: 1, max: 2, step: 1, label: 'Sprint-reset length (ticks)', group: 'Combat',
@@ -55,6 +55,36 @@ const SPEC = {
   'aim.max_pitch_snap_deg': { type: 'number', min: 5, max: 60, step: 1, label: 'Max pitch snap (deg/tick)', group: 'Aim',
     about: 'Largest up / down turn in one tick (the brain asks for at most 12 degrees).' },
 };
+
+// "?" help for the combat gate sliders (Control Hub > Tuning > Combat), the same 4 fields as every reward slider.
+const COMBAT_HELP = {
+  'combat.min_attack_cooldown': {
+    description: 'Attack charge below which a swing counts as spam-clicking and pays the early-swing penalty.',
+    recommended: '0.90 (Best Optimization; healthy range 0.85 - 0.95)',
+    tooLow: 'Partial-charge spam is never punished: weak hits with no crits, sprint knockback or sweeps.',
+    tooHigh: 'Even a nearly full swing is punished: the bot waits too long and hands the enemy the first hit.' },
+  'combat.smart_swing_gate': {
+    description: 'Holds a click that cannot land (enemy out of reach, crosshair off aim or weapon under-charged) so the cooldown is never wasted on an air swing.',
+    recommended: 'On (Best Optimization)',
+    tooLow: 'Off: wild cross-map air-clicking resets the cooldown, so the weapon is never charged when the enemy steps into reach.',
+    tooHigh: 'On is the maximum; turn Max swing reach / Swing aim cone down instead if the bot still swings too eagerly.' },
+  'combat.max_swing_reach': {
+    description: 'Farthest distance (blocks, measured now and one tick ahead with both players\' velocity) at which a click may swing.',
+    recommended: '3.65 (Best Optimization; healthy range 3.4 - 3.8)',
+    tooLow: 'Hesitation: a sprinting bot arrives in reach but its click is still held, so the enemy swings first.',
+    tooHigh: 'Air swings from 4-5 blocks reset the cooldown and miss: wild air-clicking.' },
+  'combat.min_attack_charge': {
+    description: 'Lowest attack charge at which the gate lets a click swing (an axe breaking a raised shield is exempt).',
+    recommended: '0.85 (Best Optimization; healthy range 0.8 - 0.92)',
+    tooLow: 'Under-charged swings: weak hits and no crits, the enemy out-damages every trade.',
+    tooHigh: 'The bot waits for a perfectly full bar and loses the first-hit race inside reach.' },
+  'combat.swing_aim_cone_deg': {
+    description: 'How far (degrees) the crosshair may be off the enemy, sideways or up / down, for a click to swing.',
+    recommended: '52 (Best Optimization; healthy range 40 - 60)',
+    tooLow: 'A strafing enemy is never inside the cone: the bot holds every click while its aim catches up.',
+    tooHigh: 'Swings at enemies to the side that cannot be hit: misses and wasted cooldowns.' },
+};
+for (const [k, help] of Object.entries(COMBAT_HELP)) SPEC[k].help = help;
 
 const AIM_PRESETS = {
   smooth: { label: 'Smooth', about: 'Gentle, slow-turning mouse.', values: { 'aim.sensitivity': 0.35, 'aim.acceleration': 0.35, 'aim.max_yaw_snap_deg': 25, 'aim.max_pitch_snap_deg': 18 } },
@@ -133,4 +163,4 @@ function applyLive(cfg, values, manager) {
   if (values['kit.preset'] && manager.kit !== values['kit.preset']) manager.setKit(values['kit.preset']);
 }
 
-module.exports = { SETTINGS_FILE, SPEC, AIM_PRESETS, BEST_KEYS, bestCombat, readCombat, validateCombat, writeCombatAtomic, applyLive };
+module.exports = { SETTINGS_FILE, SPEC, COMBAT_HELP, AIM_PRESETS, BEST_KEYS, bestCombat, readCombat, validateCombat, writeCombatAtomic, applyLive };

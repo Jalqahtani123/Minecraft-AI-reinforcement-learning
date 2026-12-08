@@ -213,7 +213,12 @@ class ArenaVecEnv(VecEnv):
         ratings = self._league_round_end(res)
         if self.stats is not None:
             winners = [r.get("winner") if r.get("done") else None for r in res]
-            self.stats.record_tick(rewards, events, dones, winners, ratings)
+            try:
+                self.stats.record_tick(rewards, events, dones, winners, ratings)
+            except Exception as exc:  # noqa: BLE001 - telemetry is never worth interrupting training or play
+                if not getattr(self, "_stats_warned", False):
+                    self._stats_warned = True
+                    print(f"WARNING: training stats skipped a tick ({type(exc).__name__}: {exc}); training goes on")
         self.active = sum(1 for r in res if r.get("ready"))
         return seen, rewards, dones, infos
 

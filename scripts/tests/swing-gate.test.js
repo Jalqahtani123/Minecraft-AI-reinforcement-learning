@@ -20,10 +20,11 @@ const CONFIG = path.resolve(__dirname, '..', '..', 'config');
 const DEF = JSON.parse(fs.readFileSync(path.join(CONFIG, 'settings.default.json'), 'utf8'));
 
 // ---- the gate itself -----------------------------------------------------------------------------------------
-test('shipped gate settings: on, 3.35 blocks, 0.90 charge, 38 degree cone, all tunable in Control Hub > Tuning', () => {
+test('shipped gate settings: on, 3.65 blocks, 0.85 charge, 52 degree cone, all tunable in Control Hub > Tuning', () => {
   const c = DEF.combat;
-  assert.deepStrictEqual([c.smart_swing_gate, c.max_swing_reach, c.min_attack_charge, c.swing_aim_cone_deg], [true, 3.35, 0.9, 38]);
-  assert.deepStrictEqual(SWING_GATE_DEFAULTS, { max_swing_reach: 3.35, swing_aim_cone_deg: 38, min_attack_charge: 0.9 }, 'in-code fallbacks = the defaults');
+  assert.deepStrictEqual([c.smart_swing_gate, c.max_swing_reach, c.min_attack_charge, c.swing_aim_cone_deg], [true, 3.65, 0.85, 52]);
+  assert.deepStrictEqual(SWING_GATE_DEFAULTS, { max_swing_reach: 3.65, swing_aim_cone_deg: 52, min_attack_charge: 0.85 }, 'in-code fallbacks = the defaults');
+  assert.ok(combat.SPEC['combat.max_swing_reach'].help && combat.SPEC['combat.swing_aim_cone_deg'].help, 'the gate sliders have "?" help');
   for (const k of ['combat.smart_swing_gate', 'combat.max_swing_reach', 'combat.min_attack_charge', 'combat.swing_aim_cone_deg']) {
     assert.ok(combat.SPEC[k], `${k} is a Tuning control`);
     assert.ok(combat.BEST_KEYS.includes(k), `${k} is restored by Apply Best Optimization`);
@@ -39,8 +40,13 @@ test('swingGate: blocks the air swing at 5.0 blocks, fires at once at 2.8 blocks
   assert.strictEqual(swingGate({ dist: 12, charge: 1 }, c).reason, 'out_of_reach');
   assert.strictEqual(swingGate({ dist: 3.5, leadDist: 3.22, charge: 1 }, c).allow, true, 'a sprinting closer swings on the tick it arrives (velocity lead)');
   assert.strictEqual(swingGate({ dist: 2.8, yawErrDeg: 60, charge: 1 }, c).reason, 'off_aim');
-  assert.strictEqual(swingGate({ dist: 2.8, pitchErrDeg: -45, charge: 1 }, c).reason, 'off_aim');
-  assert.strictEqual(swingGate({ dist: 2.8, yawErrDeg: 30, charge: 1 }, c).allow, true, 'inside the 38 degree cone');
+  assert.strictEqual(swingGate({ dist: 2.8, pitchErrDeg: -58, charge: 1 }, c).reason, 'off_aim');
+  assert.strictEqual(swingGate({ dist: 2.8, yawErrDeg: 45, charge: 1 }, c).allow, true, 'a strafing target 45 degrees off is still swung at (52 degree cone)');
+  assert.strictEqual(swingGate({ dist: 3.6, leadDist: 3.6, charge: 1 }, c).allow, true, 'relentless: 3.6 blocks is inside the 3.65 reach');
+  assert.strictEqual(swingGate({ dist: 3.8, leadDist: 3.7, charge: 1 }, c).reason, 'out_of_reach', 'no cross-map air clicks');
+  assert.strictEqual(swingGate({ dist: 2.8, charge: 0.86 }, c).allow, true, '0.86 charge swings (0.85 gate)');
+  assert.strictEqual(swingGate({ dist: 2.8, charge: 0.84 }, c).reason, 'charging');
+  assert.strictEqual(swingGate({ dist: 2.8, yawErrDeg: 30, charge: 1 }, c).allow, true, 'inside the 52 degree cone');
   assert.strictEqual(swingGate({ dist: 2.8, charge: 0.5 }, c).reason, 'charging');
   assert.strictEqual(swingGate({ dist: 2.8, charge: 0.5, shieldBreak: true }, c).allow, true, 'an axe breaking a raised shield may swing early');
   assert.strictEqual(swingGate({ dist: 9, charge: 0.1 }, { ...c, smart_swing_gate: false }).allow, true, 'gate off: the brain decides');
@@ -141,22 +147,24 @@ test('forward pressure after a hit counts inside 3.2 blocks or while closing the
 });
 
 // ---- rewards ----------------------------------------------------------------------------------------------------
-test('rewards: missed_swing_penalty -0.18, combo chain 0.85 / 1.35 / 1.85, pressure 0.45, close engagement 0.03', () => {
+test('rewards: missed_swing_penalty -0.05, combo chain 1.1 / 1.65 / 2.2, pressure 0.8, close engagement 0.06, spacing 2.35-2.95', () => {
   const r = DEFAULT_REWARDS;
-  assert.deepStrictEqual([r.missed_swing_penalty, r.early_swing_penalty], [-0.18, -0.28]);
-  assert.deepStrictEqual([r.combo_2_bonus, r.combo_3_bonus, r.combo_4_bonus, r.forward_pressure_bonus, r.close_engagement_bonus], [0.85, 1.35, 1.85, 0.45, 0.03]);
+  assert.deepStrictEqual([r.missed_swing_penalty, r.early_swing_penalty], [-0.05, -0.1]);
+  assert.deepStrictEqual([r.combo_2_bonus, r.combo_3_bonus, r.combo_4_bonus, r.forward_pressure_bonus, r.close_engagement_bonus], [1.1, 1.65, 2.2, 0.8, 0.06]);
+  assert.deepStrictEqual([r.spacing_min, r.spacing_max], [2.35, 2.95], 'the spacing band is strictly inside the 3.0-block reach');
+  assert.ok(r.spacing_max < 3.0);
   assert.ok(!('missed_swing' in r), 'the old key is gone');
   assert.deepStrictEqual(REWARD_PRESETS.best.values, DEFAULT_REWARDS, 'Apply Best Optimization writes exactly these');
   const { PRO_PRESETS, resolvePro } = require('../../bot/pro_presets');
   for (const id of Object.keys(PRO_PRESETS)) {
     const p = resolvePro(id, { rewards: DEFAULT_REWARDS, combat: combat.bestCombat(CONFIG) }).rewards;
-    assert.ok(p.missed_swing_penalty <= -0.18, `${id}: applies the missed-swing penalty`);
-    assert.strictEqual(p.close_engagement_bonus, 0.03, `${id}: close engagement`);
+    assert.ok(p.missed_swing_penalty <= r.missed_swing_penalty, `${id}: applies the missed-swing penalty`);
+    assert.ok(p.close_engagement_bonus >= r.close_engagement_bonus, `${id}: close engagement`);
     for (const k of ['combo_2_bonus', 'combo_3_bonus', 'combo_4_bonus', 'forward_pressure_bonus']) assert.ok(p[k] >= r[k], `${id}: ${k} never below the new default`);
   }
 });
 
-test('a user rewards.json from before the rename is migrated: a tuned missed_swing moves, the old default becomes -0.18', () => {
+test('a user rewards.json from before the rename is migrated: a tuned missed_swing moves, the old default becomes the new one', () => {
   const tuned = { missed_swing: -0.4, hit_landed: 2 };
   assert.strictEqual(migrateLegacyRewards(tuned), 1);
   assert.deepStrictEqual(tuned, { missed_swing_penalty: -0.4, hit_landed: 2 });
@@ -170,8 +178,8 @@ test('a user rewards.json from before the rename is migrated: a tuned missed_swi
     fs.writeFileSync(path.join(dir, 'rewards.json'), JSON.stringify(old));
     ensureConfig(dir);
     const now = JSON.parse(fs.readFileSync(path.join(dir, 'rewards.json'), 'utf8'));
-    assert.strictEqual(now.missed_swing_penalty, -0.18, 'the old shipped default is replaced by the new one');
-    assert.strictEqual(now.close_engagement_bonus, 0.03, 'new key merged in');
+    assert.strictEqual(now.missed_swing_penalty, CANONICAL_REWARDS.missed_swing_penalty, 'the old shipped default is replaced by the new one');
+    assert.strictEqual(now.close_engagement_bonus, CANONICAL_REWARDS.close_engagement_bonus, 'new key merged in');
     assert.strictEqual(now.combo_2_bonus, 0.6, 'your own values are never overwritten');
     assert.ok(!('missed_swing' in now));
   } finally {

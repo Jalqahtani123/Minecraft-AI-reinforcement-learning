@@ -91,9 +91,14 @@ class Session:
     def anneal_entropy(self) -> None:
         """training.ent_anneal: the entropy bonus follows the brain's Elo (training.ent_schedule), applied between rollouts."""
         t = self.settings["training"]
-        if not t.get("ent_anneal", False) or self.model is None:
+        if self.model is None:
             return
-        want = round(ent_coef_for(float(self.stats.elo), t.get("ent_schedule"), t["ent_coef"]), 5)
+        if not t.get("ent_anneal", False):  # no schedule: still never below the rl.min_ent_coef floor
+            floor = min_ent_coef_of(self.settings)
+            if float(self.model.ent_coef) < floor:
+                self.model.ent_coef = floor
+            return
+        want = round(max(min_ent_coef_of(self.settings), ent_coef_for(float(self.stats.elo), t.get("ent_schedule"), t["ent_coef"])), 5)
         if abs(float(self.model.ent_coef) - want) > 1e-6:
             if abs(float(self.model.ent_coef) - want) >= 0.0005:
                 print(f"\n[ppo] entropy bonus {float(self.model.ent_coef):.4f} -> {want:.4f} (Elo {self.stats.elo:.0f})")
@@ -491,6 +496,19 @@ class Session:
         return None
 
 
+DEFAULT_MIN_ENT_COEF = 0.008  # rl.min_ent_coef
+
+
+def min_ent_coef_of(settings: dict | None) -> float:
+    """rl.min_ent_coef: the PPO entropy floor (0-0.1; a missing / broken value = 0.008). However high the Elo climbs (4,000+),
+    the entropy bonus never drops below it, so a strong brain cannot collapse into a frozen, passive policy."""
+    try:
+        v = float(((settings or {}).get("rl") or {}).get("min_ent_coef", DEFAULT_MIN_ENT_COEF))
+    except (TypeError, ValueError):
+        v = DEFAULT_MIN_ENT_COEF
+    return max(0.0, min(0.1, v)) if v == v else DEFAULT_MIN_ENT_COEF
+
+
 def ent_coef_for(elo: float, schedule, default: float) -> float:
     """PPO entropy bonus annealed by Elo: piecewise-linear over training.ent_schedule [[elo, ent_coef], ...] (flat outside).
     A strong brain explores less (default: 0.01 up to 1500 Elo, 0.006 at 2500, 0.004 from 3000), a new one keeps 0.01."""
@@ -645,7 +663,7 @@ def _fresh_model(env, settings, n_envs, device):
         gamma=t["gamma"],
         gae_lambda=t["gae_lambda"],
         clip_range=t["clip_range"],
-        ent_coef=t["ent_coef"],
+        ent_coef=max(float(t["ent_coef"]), min_ent_coef_of(settings)),  # never below the rl.min_ent_coef floor
         policy_kwargs=dict(net_arch=dict(pi=net, vf=net)),
         device=device,  # "xpu" -> Intel Arc iGPU, float32
         seed=t["seed"],

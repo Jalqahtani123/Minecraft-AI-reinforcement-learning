@@ -325,15 +325,16 @@ module.exports = String.raw`<!doctype html>
           <div id="best-opt" class="best-opt" data-state="active">
             <div class="best-copy">
               <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
-              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
+              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, the relentless 3.65 block / 52 degree / 0.85 Smart Swing Gate, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
               <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
           </div>
           <div class="tune-row"><span class="tune-label">Pro Kit &amp; Balance</span><div class="buttons" id="pro-presets"></div></div>
           <p class="hint" id="pro-about">One click sets a format's kit, reward balance and combat values together and saves them (your brain is never touched).</p>
+          <div class="tune-row"><span class="tune-label">Rush</span><div class="buttons"><button type="button" id="btn-relentless" title="Inside-reach rush rewards + the 3.65 block / 52 degree / 0.85 charge swing gate, saved in one click">Relentless Rush</button></div></div>
           <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
-          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Hover a slider for what it does.</p>
+          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Press the <b>?</b> beside any slider for what it does, the recommended value and what goes wrong when it is too low or too high.</p>
           <div class="tune-row"><span class="tune-label">Aim</span><div class="buttons" id="aim-presets"></div></div>
           <form id="combat" autocomplete="off"></form>
           <form id="rewards" autocomplete="off"></form>
@@ -530,6 +531,7 @@ module.exports = String.raw`<!doctype html>
 <dialog id="confirm-dialog" aria-labelledby="confirm-title">
   <h3 id="confirm-title">Are you sure?</h3>
   <p id="confirm-text"></p>
+  <input id="confirm-input" type="text" autocomplete="off" spellcheck="false" hidden>
   <div class="buttons"><button id="confirm-cancel" class="ghost" type="button">Cancel</button><button id="confirm-ok" class="danger" type="button">Confirm</button></div>
 </dialog>
 <dialog id="pin-dialog">

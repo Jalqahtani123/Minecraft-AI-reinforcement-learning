@@ -121,8 +121,121 @@ const LABELS = {
   facing_away_angle_deg: '"Looking away" starts at this angle (degrees)',
 };
 
+// "?" help for every reward slider (Control Hub > Tuning): what the reward does, the healthy range around the shipped default and
+// the failure mode on either side. [description, healthy range, if too low, if too high]; `recommended` adds the default itself.
+const HELP = {
+  hit_landed: ['Paid for every melee hit that connects (sword or axe). The backbone of every fight: the bot learns that touching the enemy is what counts.',
+    '1.3 - 2.0', 'Hits feel worthless next to the shaping terms: the bot dances at range, chases spacing points and never commits.',
+    'Trades at any price: it eats two hits to land one and face-tanks crits, because any hit is worth the damage.'],
+  sprint_crit_bonus: ['Extra for a sprint-jump critical hit (falling, vy < -0.08, full charge): the 1.5x damage burst that wins trades.',
+    '1.5 - 2.6', 'It stops jumping into hits: plain swings only, no burst damage, it loses every even trade to a critting player.',
+    'It jumps before every hit, even when grounded swings would land faster, and loses tempo to W-tap players.'],
+  falling_crit_bonus: ['Extra for a falling crit without sprint (standing jump, off the ground, charge >= 0.90).',
+    '1.2 - 2.2', 'Never times a crit off a jump-reset or a ledge: free 1.5x damage left on the table.',
+    'Hops in place waiting for crits instead of pressing forward; it out-values the sprint crit and kills momentum.'],
+  w_tap_combo_bonus: ['Paid for a hit landed right after a W-tap / S-tap sprint reset: the next hit carries sprint knockback, which keeps a combo going.',
+    '1.0 - 1.6', 'Hits without resetting sprint: weak knockback, the enemy turns around and trades back after every hit.',
+    'Taps W so often it loses forward speed and lets the enemy walk out of reach between hits.'],
+  combo_2_bonus: ['Extra for the 2nd hit in a row (within 1.25 s, without taking a hit back).',
+    '0.85 - 1.3', 'One hit and out: the bot backs off after every hit instead of following up.',
+    'Gets greedy for the 2nd hit and walks into the enemy\'s counter-swing.'],
+  combo_3_bonus: ['Extra for the 3rd hit in a row: rewards keeping the enemy stunned in knockback.',
+    '1.35 - 1.9', 'Chains stop at two hits: the enemy always gets a free swing back.',
+    'Over-commits into a cornered enemy and ignores its own health.'],
+  combo_4_bonus: ['Extra for the 4th hit in a row and every one after: a full true combo.',
+    '1.85 - 2.6', 'Never learns long combos; fights become 1-for-1 trades.',
+    'Chases combos off the edge of the arena and into ring-outs.'],
+  forward_pressure_bonus: ['Paid for pressing W again right after landing a hit (instead of backing off with S).',
+    '0.45 - 1.0 (always below Landing a hit)', 'Hits and retreats: the enemy recovers between every hit and the bot stalls at the edge of reach.',
+    'Suicidal rushing: walks forward through crits and shields because pressure pays more than not getting hit.'],
+  jump_reset_bonus: ['Paid for jumping on the tick a hit lands on you: vanilla knockback is reduced when you are off the ground.',
+    '0.3 - 0.9', 'Takes full knockback every time and gets comboed into the wall.',
+    'Jumps constantly hoping to be hit, wasting crits and showing empty-jump penalties.'],
+  hit_select_bonus: ['Paid for letting the enemy swing first and miss, then hitting back inside their cooldown.',
+    '0.25 - 0.7', 'Always swings first, even into a full-charge enemy who wins the trade.',
+    'Waits for the enemy to swing: hesitation, hovering just outside 3.0-block reach and passive stalemates.'],
+  strafe_switch_bonus: ['Small per-switch reward for changing A/D strafe direction near the enemy (harder to aim at).',
+    '0.02 - 0.1', 'Runs in straight lines and is easy to track.',
+    'Jitters left-right instead of closing in: reward farming with no hits.'],
+  shield_disable_bonus: ['Paid for a full-charge axe hit that disables a raised enemy shield for 5 s.',
+    '1.4 - 2.4', 'Keeps hitting a raised shield with the sword for zero damage.',
+    'Swaps to the axe even against an unshielded enemy and loses sword DPS.'],
+  shield_block_bonus: ['Paid for blocking an incoming hit with your own raised shield.',
+    '0.2 - 0.6', 'Never raises the shield: eats every axe and sword hit.',
+    'Turtles behind the shield all round, never attacks, and gets shield-broken by an axe.'],
+  wind_charge_play_bonus: ['Paid for a useful wind charge: a gap close, an escape or a launch into a falling crit.',
+    '0.3 - 0.8 (x16 stays below a win)', 'Ignores wind charges: no gap closes or escapes in Mace / SMP kits.',
+    'Spams the whole stack for the bonus instead of fighting (reward farming).'],
+  pearl_play_bonus: ['Paid for a good ender pearl: chasing a fleeing enemy or disengaging at low health. Must beat the 5 HP pearl damage.',
+    '0.9 - 1.6 (more than |Taking damage|)', 'Never pearls: enemies escape and low-HP fights are always lost.',
+    'Throws pearls for the reward even when standing in reach of the enemy.'],
+  cobweb_trap_bonus: ['Paid when the enemy gets stuck in a cobweb you placed.',
+    '0.4 - 0.9 (x8 stays below a win)', 'Never uses cobwebs in UHC / SMP kits.',
+    'Places webs all round instead of hitting (reward farming).'],
+  bow_hit_bonus: ['Paid for a bow / crossbow hit from more than 4.5 blocks.',
+    '0.7 - 1.3', 'Never shoots a running enemy; ranged kits play like sword-only.',
+    'Stands back and kites with the bow even when a melee rush would win.'],
+  smart_heal_bonus: ['Paid for healing (golden apple / potion) below 12 HP, or safely away from the enemy.',
+    '0.6 - 1.4 (x9 stays below a win)', 'Ignores healing and dies with potions in the hotbar.',
+    'Disengages to heal at every chance and loses tempo (heal farming).'],
+  wasted_heal_penalty: ['Charged for healing when already at 18+ HP.',
+    '-0.3 to -1.0', 'Burns all gaps and potions at full health early in the round.',
+    'Afraid to heal at all, even when it should.'],
+  outnumbered_retreat_bonus: ['Team rounds: paid for backing off while outnumbered.',
+    '0.05 - 0.5', 'Fights 1v2 to the death in team modes.',
+    'Runs from every team fight instead of helping its teammate.'],
+  kill_win: ['Paid once for winning the round: the main goal every other reward serves.',
+    '12 - 20', 'Shaping rewards matter more than winning: the bot farms hits and never finishes.',
+    'Shaping becomes noise: the bot learns slowly and takes desperate risks.'],
+  death_loss: ['Charged once for dying.',
+    '-8 to -14', 'Dying costs nothing: reckless trades at low HP.',
+    'Fear of dying: passive play and running away instead of fighting back.'],
+  damage_taken: ['Charged for every hit you take. Pairs with Landing a hit: a fair trade should stay at or above zero.',
+    '-0.4 to -0.8 (|value| <= Landing a hit)', 'Face-tanks every hit and ignores the enemy\'s crits.',
+    'Fear of swinging: backs away instead of trading, hovers outside reach and loses on stalemates.'],
+  ring_out_penalty: ['Charged for falling out of the arena; always at least as bad as dying, so the edge is never an escape hatch.',
+    '-18 to -26 (<= Dying)', 'Walks off the edge to end a losing round early.',
+    'Hugs the arena centre and gives up space under pressure.'],
+  missed_swing_penalty: ['Charged for a swing with the enemy in reach that does not hit (the Smart Swing Gate already blocks air swings).',
+    '-0.03 to -0.12', 'Wild air-clicking: swings at anything and resets its own cooldown.',
+    'Hesitation: fear of swinging, waits for a perfect angle and lets the enemy hit first.'],
+  early_swing_penalty: ['Charged for a swing below the Min swing charge (spam-clicking). Always a bit more than a clean miss.',
+    '-0.08 to -0.2 (below the missed-swing penalty)', 'Spam-clicks: weak partial-charge hits with no crits or knockback.',
+    'Waits too long after the cooldown is full and gives the enemy the first hit.'],
+  empty_jump_penalty: ['Charged for a jump with no jump-reset, no falling crit within 0.65 s and no gap close.',
+    '-0.05 to -0.2', 'Bunny-hops all round and loses speed and aim.',
+    'Never jumps, so no crits and no jump-resets.'],
+  passive_stall_per_s: ['Charged per second when nobody dealt damage for the grace time and the bot is out of reach and not closing in.',
+    '-0.2 to -0.45 (a full stall stays cheaper than dying)', 'Passive waiting: stalemates and circling at 5+ blocks.',
+    'Suicidal rushing into a shield or a cobweb just to stop the drain.'],
+  optimal_spacing_per_tick: ['Paid every tick the bot faces the enemy inside the ideal distance band (stops after 10 s with no hits).',
+    '0.02 - 0.05', 'Ignores spacing: either face-hugs or drifts out of reach.',
+    'Hovers in the band farming points instead of swinging (reward farming).'],
+  close_engagement_bonus: ['Paid every tick the bot faces the enemy and closes in at 1.8-3.2 blocks: it hunts instead of backing up (stops after 10 s with no hits).',
+    '0.03 - 0.08', 'Fails to close distance: waits for the enemy to come.',
+    'Runs in and out of reach to farm the bonus instead of hitting.'],
+  facing_away_per_tick: ['Charged every tick the crosshair is more than the "looking away" angle off the enemy (capped per round).',
+    '-0.04 to -0.1', 'Turns its back and runs, loses track of a strafing enemy.',
+    'Locks on so hard it never turns to pearl, heal or escape.'],
+  spacing_min: ['Closest edge of the ideal distance band (blocks).',
+    '2.2 - 2.6', 'Face-hugs: easy to crit and to combo.',
+    'Pushes the band toward the edge of reach and the bot stops getting in range.'],
+  spacing_max: ['Farthest edge of the ideal distance band (blocks). Keep it strictly inside the 3.0-block reach.',
+    '2.8 - 3.0', 'The band gets too narrow to reach; spacing barely pays.',
+    'Hovers just outside 3.0-block reach where it can never land a hit.'],
+  facing_away_angle_deg: ['How far off the enemy (degrees) the crosshair may drift before "Looking away" is charged.',
+    '35 - 60', 'Strict: normal strafing and flicks are punished, aim gets jittery.',
+    'Loose: the bot can look half away and still count as facing.'],
+  stall_grace_s: ['Seconds without damage before passive stalling starts to cost.',
+    '1.0 - 2.5', 'Punished while still repositioning after a hit; panicky rushes.',
+    'Long passive waits before the stall penalty kicks in.'],
+};
+const fmtNum = (v) => (Number.isInteger(v) ? String(v) : String(Number(Number(v).toFixed(4))));
+const REWARD_HELP = Object.fromEntries(Object.entries(HELP).map(([k, [description, range, tooLow, tooHigh]]) =>
+  [k, { description, recommended: `${fmtNum(DEFAULT_REWARDS[k])} (Best Optimization; healthy range ${range})`, tooLow, tooHigh }]));
+
 const REWARD_META = Object.fromEntries(
-  Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k }])
+  Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k, help: REWARD_HELP[k] }])
 );
 
 // One-click presets (Tuning tab and the hero Behavior selector), each the defaults plus a few overrides. "best" IS the shipped
@@ -137,9 +250,9 @@ const PRESET_OVERRIDES = {
     label: 'Aggressive Combo',
     about: 'All-in pressure: bigger rewards for hits, crits, W-tap combos and finishing, less fear of trading hits.',
     values: {
-      hit_landed: 1.6, sprint_crit_bonus: 2.6, falling_crit_bonus: 2.0, w_tap_combo_bonus: 1.5, combo_3_bonus: 1.5, combo_4_bonus: 2.1,
-      forward_pressure_bonus: 0.6, kill_win: 18, death_loss: -8, damage_taken: -0.55, missed_swing_penalty: -0.12, early_swing_penalty: -0.22,
-      passive_stall_per_s: -0.25, outnumbered_retreat_bonus: 0.05,
+      hit_landed: 1.8, sprint_crit_bonus: 2.6, falling_crit_bonus: 2.0, w_tap_combo_bonus: 1.5, combo_3_bonus: 1.8, combo_4_bonus: 2.4,
+      forward_pressure_bonus: 0.9, kill_win: 18, death_loss: -8, damage_taken: -0.5, missed_swing_penalty: -0.04, early_swing_penalty: -0.08,
+      passive_stall_per_s: -0.38, outnumbered_retreat_bonus: 0.05,
     },
   },
   smart_tactical: {
@@ -152,6 +265,20 @@ const PRESET_OVERRIDES = {
     },
   },
 };
+// "Relentless Rush" (Control Hub > Tuning): the inside-reach rush rewards plus the 3.65 / 52 deg / 0.85 Smart Swing Gate, applied
+// and saved together by POST /api/tuning/relentless. These ARE the shipped defaults for these keys; the button puts them back
+// after hand-tuning without touching any other reward, the kit or the aim.
+const RELENTLESS_RUSH = Object.freeze({
+  label: 'Relentless Rush',
+  about: 'Attack on cooldown inside reach: bigger hits, W-tap and combo chain, forward pressure, a 2.35-2.95 block spacing band strictly inside the 3.0-block reach, a light missed-swing cost, a 1.5 s stall grace, and the 3.65 block / 52 degree / 0.85 charge swing gate.',
+  rewards: Object.freeze({
+    hit_landed: 1.6, w_tap_combo_bonus: 1.35, combo_2_bonus: 1.1, combo_3_bonus: 1.65, combo_4_bonus: 2.2, forward_pressure_bonus: 0.8,
+    close_engagement_bonus: 0.06, spacing_min: 2.35, spacing_max: 2.95, missed_swing_penalty: -0.05, early_swing_penalty: -0.1, damage_taken: -0.55,
+    hit_select_bonus: 0.35, passive_stall_per_s: -0.35, stall_grace_s: 1.5, facing_away_per_tick: -0.08,
+  }),
+  combat: Object.freeze({ 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.65, 'combat.swing_aim_cone_deg': 52, 'combat.min_attack_charge': 0.85 }),
+});
+
 const REWARD_PRESETS = Object.fromEntries(
   Object.entries(PRESET_OVERRIDES).map(([id, p]) => [id, { label: p.label, about: p.about, values: { ...DEFAULT_REWARDS, ...p.values } }])
 );
@@ -234,4 +361,4 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_HELP, RELENTLESS_RUSH, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
