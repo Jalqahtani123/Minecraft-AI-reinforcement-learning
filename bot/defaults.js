@@ -215,6 +215,17 @@ const CANONICAL_SETTINGS = deepFreeze({
     "require_nameplate": false,
     "window_title": "Minecraft",
     "profile": "tournament",
+    "auto_search": true,
+    "search_sweep_deg": 85,
+    "search_speed_deg_s": 140,
+    "search_jump_every_s": 1.6,
+    "search_stall_s": 0.45,
+    "search_turn_deg": 110,
+    "lock_hysteresis_ms": 350,
+    "max_turn_deg_per_frame": 6.5,
+    "aim_smoothing": 0.38,
+    "static_filter": true,
+    "creator_hud": true,
     "overlay": {
       "enabled": true,
       "mode": "full",
@@ -332,7 +343,18 @@ const CANONICAL_SETTINGS = deepFreeze({
   },
   "takeover": {
     "record": false,
-    "mouse_deg_per_px": 0.15
+    "mouse_deg_per_px": 0.15,
+    "username": "",
+    "auth": "offline",
+    "auto_hunt": false,
+    "auto_requeue": false,
+    "hunt_radius": 64,
+    "engage_distance": 6,
+    "requeue_command": "",
+    "requeue_macro": [],
+    "requeue_delay_s": 3,
+    "requeue_step_gap_s": 0.6,
+    "reconnect_delay_s": 10
   },
   "controllers": [],
   "training": {

@@ -29,6 +29,9 @@ const COMMANDS = ['save', 'pause', 'resume', 'duel', 'train', 'watch', 'kit', 't
 const HELP = '!bot save [tag] | pause | resume | duel | train | watch <n> | kit <sword|axe|utility> | team <1-10> | status | skill <1-10> | arenas <n> | mannequin [stand|strafe|jump]';
 
 /** Owns the referee, the N team arenas, the dashboard and the PvpBot play session. */
+/** A Minecraft username: 3-16 letters, digits or _. */
+const validUsername = (v) => typeof v === 'string' && /^[A-Za-z0-9_]{3,16}$/.test(v);
+
 class Manager {
   constructor(cfg, opts = {}) {
     this.cfg = cfg;
@@ -127,8 +130,10 @@ class Manager {
 
   /** cfg copy pointing at the requested play / screen server. */
   _targetCfg() {
-    if (!this.target || this.isHomeServer(this.target)) return this.cfg;
-    return { ...this.cfg, server: { ...this.cfg.server, host: this.target.host, port: this.target.port, auth: this.target.auth || 'offline' } };
+    const name = this.takeover && this.takeoverOpts && this.takeoverOpts.username;
+    const base = name ? { ...this.cfg, server: { ...this.cfg.server, play_name: name } } : this.cfg;
+    if (!this.target || this.isHomeServer(this.target)) return base;
+    return { ...base, server: { ...base.server, host: this.target.host, port: this.target.port, auth: this.target.auth || 'offline' } };
   }
 
   isBotName(name) {
@@ -201,7 +206,7 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed, takeover }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed, takeover, username, auto_hunt: autoHunt, auto_requeue: autoRequeue }) {
     if (kit) this.setKit(kit);
     this.evaluating = !!evaluate; // 50-Match Pro Gauntlet: every arena plays (the Auto Arena Optimizer stays out of the exam)
     this.ctrlSeed = Number.isFinite(Number(seed)) && seed !== null && seed !== undefined ? Number(seed) : null; // fixed-seed stability benchmark
@@ -219,6 +224,13 @@ class Manager {
     if (mode === 'play') {
       this.takeover = !!takeover;
       if (this.takeover) this.playBots = 1;
+      // Standalone Server Bot: its own username and the Auto-Hunt / Auto-Queue switches of this start (else the saved ones)
+      const t = this.cfg.takeover || {};
+      this.takeoverOpts = this.takeover ? {
+        username: validUsername(username) ? String(username) : null,
+        autoHunt: autoHunt === undefined || autoHunt === null ? !!t.auto_hunt : !!autoHunt,
+        autoRequeue: autoRequeue === undefined || autoRequeue === null ? !!t.auto_requeue : !!autoRequeue,
+      } : null;
     }
     if (mode === 'play' && !this.external) {
       const next = host ? { host: String(host), port: Number(port) || 25565, auth: microsoft ? 'microsoft' : 'offline' } : null;
@@ -302,7 +314,8 @@ class Manager {
       case 'play': {
         this.shutdownArenas();
         const key = this._targetKey();
-        if (this.play && (this.play.targetKey !== key || this.play.agents.length !== this.playBots || !!this.play.takeover !== !!this.takeover)) await this._stopSolo();
+        const wantName = this._targetCfg().server.play_name;
+        if (this.play && (this.play.targetKey !== key || this.play.agents.length !== this.playBots || !!this.play.takeover !== !!this.takeover || this.play.agents[0].username !== wantName)) await this._stopSolo();
         if (!this.play) {
           const away = !!this.target;
           const Session = this.takeover ? TakeoverSession : PlaySession;
@@ -312,6 +325,7 @@ class Manager {
             kit: this.kit,
             record: this.takeoverRecord,
             demos: this.demos,
+            ...(this.takeover && this.takeoverOpts ? { autoHunt: this.takeoverOpts.autoHunt, autoRequeue: this.takeoverOpts.autoRequeue } : {}),
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
             onProblem: (text, level) => this.report(text, level),
           });
@@ -756,6 +770,17 @@ class Manager {
     const s = this._takeover();
     s.setController(who);
     return s.state();
+  }
+
+  /** Auto-Hunt Nearest Player / Auto-Queue & Re-Match: saved by the viewer, applied live to a running takeover. */
+  takeoverHunt(on) {
+    if (this.takeoverOpts) this.takeoverOpts.autoHunt = !!on;
+    return this.mode === 'play' && this.play && this.play.takeover ? this.play.setHunt(on) : !!on;
+  }
+
+  takeoverRequeue(on) {
+    if (this.takeoverOpts) this.takeoverOpts.autoRequeue = !!on;
+    return this.mode === 'play' && this.play && this.play.takeover ? this.play.setRequeue(on) : !!on;
   }
 
   /** Record Takeover Into My Duels: saved by the viewer, applied live to a running takeover. */

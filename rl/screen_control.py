@@ -12,6 +12,11 @@ Safety first:
     potion) - no chat, no menus.
   * The policy steps at 20 Hz; each step's camera turn is split into screen.fps / 20 whole-count mouse slices sent between
     steps (sub-tick interpolation), so the crosshair glides at the capture rate instead of jumping once per tick.
+  * Anti-snap: the requested turn is eased (screen.aim_smoothing 0.38 = share of the previous turn kept each tick) and no
+    captured frame turns more than screen.max_turn_deg_per_frame (6.5 degrees).
+  * Roam / Hunter (screen.auto_search, default on): nobody on screen past the 350 ms lock hysteresis (screen.lock_hysteresis_ms)
+    -> rl/screen_track.SearchSweep sweeps the camera +-85 degrees at ~140 degrees/s with a level pitch, holds W + Sprint, jumps
+    now and then and turns away from walls it is stuck on; the very frame a target shows up cancels it (on_frame()).
 
 Windows only (SendInput / GetAsyncKeyState through ctypes, no extra packages). The pure logic
 (ScreenController) is unit-tested with a fake backend on any OS.
@@ -44,6 +49,8 @@ def profile_of(settings: dict) -> str:
     p = str((settings.get("screen") or {}).get("profile", "tournament")).lower()
     return p if p in PROFILES else "tournament"
 CLICK_GAP_S = 0.1  # never click faster than 10 CPS
+MAX_TURN_DEG_PER_FRAME = 6.5  # screen.max_turn_deg_per_frame: anti-snap limit per captured frame (780 degrees/s at 120 FPS)
+PREWARM_BUDGET_MS = 150.0  # F8 -> first input: everything heavy (OpenCV kernels, the first inference) is warmed before that
 
 
 class ScreenError(RuntimeError):
@@ -100,8 +107,23 @@ class ScreenController:
         self.binds = {a: v["input"] for a, v in self.keymap["actions"].items()}
         auto = sc.get("use_options_txt", True) and self.keymap.get("found")
         self.cpd = counts_per_degree(self.keymap["sensitivity"] if auto else float(sc.get("mc_sensitivity", aim.get("sensitivity", 0.5))))
-        self.accel = float(aim.get("acceleration", 0.8))  # fallbacks = the Snappy (Best Optimization) aim
+        # screen.aim_smoothing (0.38): share of the previous tick's turn that is kept, so the turn eases in (anti-snap); without
+        # it the arenas' aim.acceleration applies (fallbacks = the Snappy (Best Optimization) aim)
+        smooth = sc.get("aim_smoothing")
+        try:
+            smooth = None if smooth is None else max(0.0, min(0.9, float(smooth)))
+        except (TypeError, ValueError):
+            smooth = None
+        self.aim_smoothing = smooth
+        self.accel = (1.0 - smooth) if smooth is not None else float(aim.get("acceleration", 0.8))
         self.base_accel = self.accel
+        try:
+            self.max_turn_frame = max(0.0, float(sc.get("max_turn_deg_per_frame", MAX_TURN_DEG_PER_FRAME)))
+        except (TypeError, ValueError):
+            self.max_turn_frame = MAX_TURN_DEG_PER_FRAME
+        from rl.screen_track import SearchSweep, search_cfg
+        self.auto_search = bool(sc.get("auto_search", True))
+        self.search = SearchSweep(**search_cfg(sc))
         self.rng = random.Random()
         self.set_profile(profile_of(settings))
         self.max_yaw = float(aim.get("max_yaw_snap_deg", 50))
@@ -129,7 +151,13 @@ class ScreenController:
         self._announced = None
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
         self.turn_deg = self.pitch_deg = 0.0  # camera turn we sent since the last take_turn() (vision removes it from d_yaw)
+        self.pitch_total = 0.0  # pitch turned since control started (degrees, + = up): the search eases it back to level
         self.pipeline = None  # rl.screen_vision.Pipeline, set by make_screen_controller (frames come from your own window)
+        self.clicks = self.target_clicks = 0  # attacks sent / sent with the crosshair on the target (Creator HUD)
+        self.started_at = None  # when control was last started (F8 / F9, dashboard)
+        self.startup_ms = None  # start -> first input sent
+        self.warm_ms = None  # prewarm() time (OpenCV kernels + the first inference)
+        self.cancel_ms = None  # detection -> search cancelled, newest
 
     def set_fps(self, fps) -> int:
         """screen.fps (30 / 60 / 120 / 144 / 240): capture rate and the number of mouse slices per 50 ms policy tick."""
@@ -183,11 +211,35 @@ class ScreenController:
         self.active = True
         self.focused = self.input_ready()  # "in control" at once when the game is already in front
         self.arm()
+        self.started_at = time.perf_counter()
+        self.startup_ms = None
+        self.pitch_total = 0.0  # the level the search returns to is the pitch you had when control started
 
     def stop(self) -> None:
         """Release every key and mouse button and hand manual control back."""
         self.active = False
         self.release()
+
+    def prewarm(self, infer=None) -> float:
+        """Pre-warmed startup: run the detector, the ego-motion check and (when given) one inference on blank data while still on
+        standby, so the first real frame after F8 / F9 pays no first-call cost. Returns the milliseconds it took."""
+        t0 = time.perf_counter()
+        try:
+            import numpy as np
+            from rl.screen_vision import detect_target, ego_motion
+            blank = np.zeros((270, 480, 3), np.uint8)
+            blank[135:] = (60, 150, 70)
+            detect_target(blank, static_filter=True)
+            ego_motion(blank, blank, 0.01)
+        except Exception:  # warming is optional: a missing OpenCV is reported by the pipeline itself
+            pass
+        if infer is not None:
+            try:
+                infer()
+            except Exception:
+                pass
+        self.warm_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return self.warm_ms
 
     # ---- status -----------------------------------------------------------------------------------
     def countdown_left(self) -> float:
@@ -300,12 +352,17 @@ class ScreenController:
             self.right_down = False
         self.v_yaw = self.v_pitch = 0.0
         self._slices = []
+        if self.search.cancel() and self.pipeline is not None:
+            self.pipeline.track_ego = False
 
     def _move(self, dx: int, dy: int) -> None:
         if dx or dy:
             self.backend.move(dx, dy)
             self.turn_deg += -dx / self.cpd  # mouse left (negative dx) = +yaw
             self.pitch_deg += -dy / self.cpd
+            self.pitch_total = max(-90.0, min(90.0, self.pitch_total - dy / self.cpd))
+            if self.startup_ms is None and self.started_at is not None:
+                self.startup_ms = round((time.perf_counter() - self.started_at) * 1000.0, 1)
 
     def _flush_slices(self) -> None:
         """Whatever is left of the previous tick's turn goes out now: every tick's full turn is always delivered."""
@@ -324,7 +381,82 @@ class ScreenController:
             self._press(k, False)
         for k in sorted(want - self.held):
             self._press(k, True)
+        if want and self.startup_ms is None and self.started_at is not None:
+            self.startup_ms = round((time.perf_counter() - self.started_at) * 1000.0, 1)
         self.held = set(want)
+
+    def _queue_turn(self, yaw_deg: float, pitch_deg: float) -> None:
+        """One tick's camera turn (degrees, + = left / up) -> whole mouse counts, at most max_turn_deg_per_frame per captured
+        frame, split into `subticks` slices: the first goes out now, subtick() sends the rest."""
+        from rl.screen_track import limit_turn
+        frames = max(1.0, self.fps / 20.0)
+        yaw_deg, pitch_deg = limit_turn(yaw_deg, pitch_deg, self.max_turn_frame * frames)
+        # mineflayer convention: +yaw turns left, +pitch looks up -> mouse left / up (negative dx / dy)
+        fx = -yaw_deg * self.cpd + self.rest_x
+        fy = -pitch_deg * self.cpd + self.rest_y
+        dx, dy = int(round(fx)), int(round(fy))
+        self.rest_x, self.rest_y = fx - dx, fy - dy
+        n = self.subticks  # whole-count slices: their sum is exactly (dx, dy), so the GCD grid and the total stay exact
+        cuts = [(round(dx * (i + 1) / n) - round(dx * i / n), round(dy * (i + 1) / n) - round(dy * i / n)) for i in range(n)]
+        self._move(*cuts[0])
+        self._slices = [c for c in cuts[1:]]
+
+    # ---- Roam / Hunter search ---------------------------------------------------------------------
+    def _search_tick(self, now: float, reason: str | None) -> None:
+        """No target past the lock hysteresis: one tick of the sweep (camera, W + Sprint, jumps, wall-stall avoidance)."""
+        self._flush_slices()
+        fresh = not self.search.active
+        if self.right_down:
+            self._press("use", False)
+            self.right_down = False
+        if fresh:
+            self.v_yaw = self.v_pitch = 0.0
+            if self.me.slot not in (1, 2):  # roam with a weapon in hand: back to the sword (slot 1)
+                self._press("slot1", True)
+                self._press("slot1", False)
+                self.me.select(1)
+        if self.pipeline is not None:
+            self.pipeline.track_ego = True
+            self.search.note_motion(getattr(self.pipeline, "ego_motion", None), now)
+        out = self.search.step(now, self.pitch_total)
+        self._set_keys(set(out["keys"]))
+        self._queue_turn(out["yaw"], out["pitch"])
+        self.me.tick(set(out["keys"]), False, now)
+        self.reason = f"roaming ({out['phase'].replace('_', ' ')})" + (f" - {reason}" if reason else "")
+
+    def on_frame(self) -> bool:
+        """A newly processed frame between policy steps: a target on it cancels the search at once (no more sweep slices, every
+        search key released) and the brain takes over on the next step. Also feeds the wall-stall check. True when cancelled."""
+        pipe = self.pipeline
+        if pipe is None or not self.search.active:
+            return False
+        if getattr(pipe, "detection", None) is None:
+            self.search.note_motion(getattr(pipe, "ego_motion", None), self.clock())
+            return False
+        seen = getattr(pipe, "detected_at", None)
+        self.release()  # also cancels the search and stops the ego-motion check
+        if seen is not None:
+            self.cancel_ms = round((time.perf_counter() - seen) * 1000.0, 3)
+        self.reason = None
+        return True
+
+    def roam_info(self) -> dict:
+        """Roam / Hunter + Creator HUD numbers for the dashboard and the overlay."""
+        pipe = self.pipeline
+        return {**self.search.info(), "auto_search": self.auto_search, "cancel_ms": self.cancel_ms, "startup_ms": self.startup_ms,
+                "warm_ms": self.warm_ms, "clicks": self.clicks, "hits": self.target_clicks,
+                "hit_pct": round(100.0 * self.target_clicks / self.clicks) if self.clicks else None,
+                "session_s": None if self.started_at is None or not self.active else round(time.perf_counter() - self.started_at),
+                "max_turn_deg_per_frame": self.max_turn_frame, "aim_smoothing": self.aim_smoothing,
+                "static_rejected": (getattr(pipe, "stats", None) or {}).get("static", 0) if pipe is not None else 0}
+
+    def set_roam(self, auto_search=None) -> bool:
+        """Dashboard Auto Search toggle (live): switching it off stops a running search and releases its keys."""
+        if auto_search is not None:
+            self.auto_search = bool(auto_search)
+            if not self.auto_search and self.search.active:
+                self.release()
+        return self.auto_search
 
     def keys(self) -> dict:
         """Virtual keystroke indicators for the dashboard (W A S D SPRINT JUMP LMB RMB)."""
@@ -346,8 +478,9 @@ class ScreenController:
         a[6] = max(0, min(len(self.pitch_bins) - 1, a[6]))
         return a
 
-    def apply(self, action, reason: str | None = None) -> None:
-        """One policy action (MultiDiscrete list) -> input. None (no target / paused) releases everything."""
+    def apply(self, action, reason: str | None = None, lost: bool = False) -> None:
+        """One policy action (MultiDiscrete list) -> input. None (paused, no frame) releases everything; None with `lost` (no
+        target past the lock hysteresis) runs the Roam / Hunter search instead while screen.auto_search is on."""
         if not self.active or self.countdown_left() > 0:
             return
         was = self.focused
@@ -362,10 +495,15 @@ class ScreenController:
             self._fails = getattr(self.backend, "failures", 0)
             self.warning = "Windows blocked some input (SendInput failed): run Minecraft and MC-RL-bot at the same privilege level."
         now = self.clock()
+        if action is None and lost and self.focused and self.auto_search:
+            self._search_tick(now, reason)
+            return
         if action is None or not self.focused:
             self.release()
             self.me.tick(set(), False, now)
             return
+        if self.search.active:  # the brain sees a target again
+            self.release()
         a = self._clean_action(action)
         if a is None:  # malformed policy output: release everything instead of crashing the control loop
             self.release()
@@ -387,7 +525,7 @@ class ScreenController:
             want.add("sprint")  # sprint only while moving forward, like a keyboard
         self._set_keys(want)
 
-        # Humanised mouse: ease toward the requested turn, clamp snaps, carry sub-count remainders.
+        # Humanised mouse: ease toward the requested turn (screen.aim_smoothing), clamp snaps, carry sub-count remainders.
         self.v_yaw += self.accel * (self.yaw_bins[a[5]] - self.v_yaw)
         self.v_pitch += self.accel * (self.pitch_bins[a[6]] - self.v_pitch)
         self.v_yaw = max(-self.max_yaw, min(self.max_yaw, self.v_yaw))
@@ -395,15 +533,7 @@ class ScreenController:
         if self.jitter:  # Human-Like Pro: a hand is never perfectly steady while it turns
             self.v_yaw += self.rng.gauss(0.0, self.jitter) * abs(self.v_yaw)
             self.v_pitch += self.rng.gauss(0.0, self.jitter) * abs(self.v_pitch)
-        # mineflayer convention: +yaw turns left, +pitch looks up -> mouse left / up (negative dx / dy)
-        fx = -self.v_yaw * self.cpd + self.rest_x
-        fy = -self.v_pitch * self.cpd + self.rest_y
-        dx, dy = int(round(fx)), int(round(fy))
-        self.rest_x, self.rest_y = fx - dx, fy - dy
-        n = self.subticks  # whole-count slices: their sum is exactly (dx, dy), so the GCD grid and the total stay exact
-        cuts = [(round(dx * (i + 1) / n) - round(dx * i / n), round(dy * (i + 1) / n) - round(dy * i / n)) for i in range(n)]
-        self._move(*cuts[0])
-        self._slices = [c for c in cuts[1:]]
+        self._queue_turn(self.v_yaw, self.v_pitch)
 
         if 1 <= a[8] <= 9:  # item action n = hotbar slot n (bot/kit.js ITEM_ACTIONS)
             slot = f"slot{a[8]}"
@@ -422,8 +552,10 @@ class ScreenController:
             self._press("attack", True)
             self._press("attack", False)
             self.last_click = now
+            self.clicks += 1
             ob = getattr(self.pipeline, "observer", None) if self.pipeline is not None else None
             if ob is not None and ob.on_crosshair(now):
+                self.target_clicks += 1
                 ob.register_hit(now, charge)  # the target's hurt / health estimate (the screen shows no damage numbers)
 
 
@@ -553,11 +685,21 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
             raise ScreenError("Screen Control needs the Windows screen capture; this dry run has no window to capture.")
         source = make_capture(backend, ctl.fps, ctl.window_word, sc.get("capture", "auto"))
     observer = Observer(settings["env"]["obs_dim"], fov, tracking=str(sc.get("tracking", "kalman")), kit=ctl.me.kit,
-                        fov_effect=float(keymap.get("fov_effect", 1.0)))
+                        fov_effect=float(keymap.get("fov_effect", 1.0)), lock_hysteresis_s=lock_hysteresis_s(sc))
     observer.me = ctl.me  # one body: the controller dead-reckons it from the keys it presses, the observation reads it
     ctl.pipeline = Pipeline(source, observer, bool(sc.get("require_nameplate", False)),
-                            int(sc.get("detect_width", 320)), int(sc.get("gui_scale") or keymap.get("gui_scale") or 0))
+                            int(sc.get("detect_width", 320)), int(sc.get("gui_scale") or keymap.get("gui_scale") or 0),
+                            static_filter=bool(sc.get("static_filter", True)))
     return ctl
+
+
+def lock_hysteresis_s(screen_settings: dict | None) -> float:
+    """screen.lock_hysteresis_ms (default 350) in seconds, kept within 50-2000 ms."""
+    try:
+        ms = float((screen_settings or {}).get("lock_hysteresis_ms", 350))
+    except (TypeError, ValueError):
+        ms = 350.0
+    return max(50.0, min(2000.0, ms if math.isfinite(ms) else 350.0)) / 1000.0
 
 
 class _NullInput:

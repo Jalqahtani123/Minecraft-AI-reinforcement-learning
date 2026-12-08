@@ -6,6 +6,7 @@
 // Weights are read / written by Python (rl/brains.py); this module lists, selects, renames, duplicates, soft-deletes and
 // restores brain folders, and asks Python (create) to build a genuinely fresh, randomly initialised brain.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { ROOT, writeJsonAtomic, readJson } = require('./config');
@@ -24,12 +25,41 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i; // canno
 const validName = (n) => NAME_RE.test(n) && !n.endsWith('.') && !WINDOWS_DEVICE.test(n); // 'x.' loses its dot on Windows
 const TRASH_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
+// Portable brain sharing: exports/<brain>-<time>/ next to models/ (never inside it, never a .zip): weights.pt, metadata.json,
+// rewards_snapshot.json and frozen_skills/ plus a brain.json manifest (format, contract, sha256 of every file). Import copies one
+// back as a NEW models/<name>/ folder after checking every hash; it never overwrites a brain.
+const EXPORT_FORMAT = 'mc-rl-brain';
+const EXPORT_MANIFEST = 'brain.json';
+const EXPORT_FILES = [WEIGHTS, META, 'rewards_snapshot.json'];
+const EXPORT_DIRS = ['frozen_skills'];
+const EXPORT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
+const CONTRACT = { obs_per_tick: 43, obs: 172, action_heads: [3, 3, 2, 2, 2, 9, 7, 2, 10], net_arch: { pi: [256, 256], vf: [256, 256] } };
+
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
+function sha256(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+/** Every regular file below `dir` (relative paths with / separators), *.tmp left out. */
+function listFiles(dir, base = dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...listFiles(p, base));
+    else if (e.isFile() && !/\.tmp$/.test(e.name)) out.push(path.relative(base, p).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+
 class Models {
-  constructor(cfg, dir) {
+  constructor(cfg, dir, opts = {}) {
     this.dir = dir || path.join(ROOT, (cfg && cfg.storage && cfg.storage.model_dir) || 'models');
+    // exports/ sits next to models/ (the repository root for the real store; a temp folder in tests), never inside it
+    this.exportsDir = opts.exportsDir || path.join(path.dirname(path.resolve(this.dir)), 'exports');
+    const rel = path.relative(path.resolve(this.dir), path.resolve(this.exportsDir));
+    if (!rel || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error('exports/ must never be inside models/');
   }
 
   /** Validated brain folder path (throws on anything that is not a plain folder name: no traversal). */
@@ -247,6 +277,113 @@ class Models {
     return String(name);
   }
 
+  /**
+   * Portable export of models/<name>/ into exports/<name>-<time>/ (atomic: a hidden temp folder renamed into place; the brain is
+   * only read). Returns {id, path, files, manifest}. Never writes inside models/ and never makes a .zip.
+   */
+  exportBrain(name) {
+    const src = this.folder(name);
+    if (!this.has(name)) throw fail(404, `brain "${name}" does not exist`);
+    fs.mkdirSync(this.exportsDir, { recursive: true });
+    const stamp = now().replace(/[-:]/g, '').replace('T', '-').replace('Z', '');
+    let id = `${name}-${stamp}`;
+    for (let n = 2; fs.existsSync(path.join(this.exportsDir, id)); n += 1) id = `${name}-${stamp}-${n}`;
+    const tmp = path.join(this.exportsDir, `.${id}.exporting-${process.pid}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.mkdirSync(tmp, { recursive: true });
+      for (const f of EXPORT_FILES) if (fs.existsSync(path.join(src, f))) fs.copyFileSync(path.join(src, f), path.join(tmp, f));
+      for (const d of EXPORT_DIRS) {
+        if (fs.existsSync(path.join(src, d))) fs.cpSync(path.join(src, d), path.join(tmp, d), { recursive: true, filter: (p) => !/\.tmp$/.test(p) });
+      }
+      const meta = readJson(path.join(src, META), {}) || {};
+      const files = listFiles(tmp).map((rel) => ({ path: rel, bytes: fs.statSync(path.join(tmp, rel)).size, sha256: sha256(path.join(tmp, rel)) }));
+      const manifest = {
+        format: EXPORT_FORMAT,
+        version: 1,
+        name,
+        display_name: meta.display_name || name,
+        elo: meta.elo ?? null,
+        total_steps: meta.total_steps || 0,
+        kit_preset: meta.kit_preset || null,
+        shape_signature: meta.shape_signature || null,
+        contract: CONTRACT,
+        exported_at: now(),
+        files,
+      };
+      writeJsonAtomic(path.join(tmp, EXPORT_MANIFEST), manifest);
+      fs.renameSync(tmp, path.join(this.exportsDir, id));
+      return { id, path: path.join(this.exportsDir, id), files: files.length, manifest };
+    } catch (err) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw err;
+    }
+  }
+
+  /** Shared brains waiting in exports/ (yours, or folders a friend sent you): [{id, name, elo, total_steps, exported_at, valid}]. */
+  exports() {
+    if (!fs.existsSync(this.exportsDir)) return [];
+    return fs
+      .readdirSync(this.exportsDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && EXPORT_ID_RE.test(e.name))
+      .map((e) => {
+        const m = readJson(path.join(this.exportsDir, e.name, EXPORT_MANIFEST), null);
+        const ok = !!(m && m.format === EXPORT_FORMAT && fs.existsSync(path.join(this.exportsDir, e.name, WEIGHTS)));
+        return { id: e.name, name: ok ? String(m.name || e.name) : e.name, display_name: ok ? m.display_name || m.name : e.name, elo: ok ? m.elo ?? null : null,
+          total_steps: ok ? m.total_steps || 0 : 0, exported_at: ok ? m.exported_at || null : null, valid: ok };
+      })
+      .sort((a, b) => String(b.exported_at || '').localeCompare(String(a.exported_at || '')));
+  }
+
+  /**
+   * exports/<id>/ -> a NEW brain models/<to>/ (default: the exported name, or <name>-imported[-n] when that exists). Every file is
+   * checked against the manifest's sha256 first; a mismatch, a missing file or an existing target refuses. Atomic (temp + rename).
+   */
+  importBrain(id, to) {
+    const sid = String(id || '');
+    if (!EXPORT_ID_RE.test(sid)) throw fail(400, 'not a valid exports/ folder name');
+    const src = path.join(this.exportsDir, sid);
+    const manifest = readJson(path.join(src, EXPORT_MANIFEST), null);
+    if (!manifest || manifest.format !== EXPORT_FORMAT || !Array.isArray(manifest.files)) throw fail(404, `exports/${sid}/ has no ${EXPORT_MANIFEST} brain manifest`);
+    for (const f of manifest.files) {
+      const rel = String(f.path || '');
+      if (!rel || rel.includes('..') || path.isAbsolute(rel)) throw fail(400, `unsafe file name in the manifest: ${rel}`);
+      const file = path.join(src, rel);
+      if (!fs.existsSync(file)) throw fail(409, `exports/${sid}/${rel} is missing: the shared brain is incomplete`);
+      if (sha256(file) !== f.sha256) throw fail(409, `exports/${sid}/${rel} does not match its checksum: the shared brain is damaged`);
+    }
+    if (!manifest.files.some((f) => f.path === WEIGHTS)) throw fail(409, `exports/${sid}/ has no ${WEIGHTS}`);
+    let target = to ? String(to).trim() : String(manifest.name || '');
+    if (!to) {
+      if (!validName(target)) target = 'imported_brain';
+      const base = target;
+      for (let n = 1; fs.existsSync(path.join(this.dir, target)); n += 1) target = n === 1 ? `${base}-imported` : `${base}-imported${n}`;
+    }
+    const dest = this.folder(target);
+    if (fs.existsSync(dest)) throw fail(409, `a brain called "${target}" already exists (an import never overwrites a brain)`);
+    fs.mkdirSync(this.dir, { recursive: true });
+    const tmp = path.join(this.dir, `.${target}.importing-${process.pid}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      fs.mkdirSync(tmp, { recursive: true });
+      for (const f of manifest.files) {
+        const out = path.join(tmp, f.path);
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.copyFileSync(path.join(src, f.path), out);
+      }
+      const metaFile = path.join(tmp, META);
+      const meta = readJson(metaFile, {}) || {};
+      Object.assign(meta, { model_name: target, display_name: target === manifest.name ? meta.display_name || target : target, imported_from: sid, last_updated: now() });
+      writeJsonAtomic(metaFile, meta);
+      fs.renameSync(tmp, dest);
+    } catch (err) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw err;
+    }
+    this.backup();
+    return target;
+  }
+
   /** Mirrors every brain (and skills / settings) into the external backup vault (bot/vault.js); never throws. */
   backup(forget = []) {
     return vault.quietSync({ models: this.dir, forget });
@@ -283,4 +420,4 @@ function lastPoint(meta) {
   return { win_pct: num(p.win_pct), hit_pct: num(p.hit_pct), early_pct: num(p.early_pct), avg_combo: num(p.avg_combo), steps: num(p.steps), t: p.t || null };
 }
 
-module.exports = { bestPeak, Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN };
+module.exports = { bestPeak, Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN, EXPORT_FORMAT, EXPORT_MANIFEST, CONTRACT };

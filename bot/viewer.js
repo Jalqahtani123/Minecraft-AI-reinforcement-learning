@@ -23,6 +23,8 @@
 //   GET  /api/coach                      POST /api/coach/fix {id}          (Live AI Combat Coach, bot/coach.js)
 //   GET  /api/replays, /api/replays/<id>                                   (Replay Studio: last 25 1v1 Match / Fight Bot duels, replays/, bot/replays.js)
 //   GET  /api/history?brain=             POST /api/models/clone {name}     (training_history charts, Clone Brain -> <name>_pro)
+//   POST /api/models/export {name}       POST /api/models/import {id, name?}   (portable exports/<brain>-<time>/ sharing, never in models/)
+//   POST /api/screen/roam {auto_search?, creator_hud?}                    (Roam / Hunter search + Creator HUD, live)
 //   POST /api/auth {pin}                                                  (remote visitors)
 
 const fs = require('fs');
@@ -191,7 +193,14 @@ function buildStartRequest(body = {}, brains = []) {
     const kit = String(body.kit || 'sword').toLowerCase();
     presetName(kit);
     const req = { type: 'mode', mode: 'play', bots: 1, kit, host, port, takeover: true, source: 'dashboard' };
-    if (body.microsoft === true || body.microsoft === 'true' || body.microsoft === 'on') req.microsoft = true;
+    // Standalone Server Bot: login (offline / Microsoft), its own username, Auto-Hunt and the Auto-Queue macro loop
+    const auth = String(body.auth || (body.microsoft === true || body.microsoft === 'true' || body.microsoft === 'on' ? 'microsoft' : 'offline')).toLowerCase();
+    if (auth !== 'offline' && auth !== 'microsoft') throw new Error('login must be offline or microsoft');
+    if (auth === 'microsoft') req.microsoft = true;
+    const username = String(body.username || '').trim();
+    if (username && !/^[A-Za-z0-9_]{3,16}$/.test(username)) throw new Error('the bot username must be 3-16 letters, digits or _');
+    if (username) req.username = username;
+    for (const k of ['auto_hunt', 'auto_requeue']) if (body[k] !== undefined) req[k] = body[k] === true || body[k] === 'true' || body[k] === 'on';
     return req;
   }
   if (mode === 'match') {
@@ -758,15 +767,21 @@ class Viewer {
       }
       if (p === '/api/takeover') {
         const t = this.cfg.takeover || {};
-        return send(res, 200, { takeover: this.takeoverState(), record: !!(this.manager && this.manager.takeoverRecord), mouse_deg_per_px: Number(t.mouse_deg_per_px) > 0 ? Number(t.mouse_deg_per_px) : 0.15 });
+        return send(res, 200, { takeover: this.takeoverState(), record: !!(this.manager && this.manager.takeoverRecord), mouse_deg_per_px: Number(t.mouse_deg_per_px) > 0 ? Number(t.mouse_deg_per_px) : 0.15,
+          username: t.username || '', auth: t.auth === 'microsoft' ? 'microsoft' : 'offline', auto_hunt: !!t.auto_hunt, auto_requeue: !!t.auto_requeue });
       }
-      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament', fps: screenFps(this.cfg.screen && this.cfg.screen.fps), fps_choices: SCREEN_FPS });
+      if (p === '/api/screen/keybinds') {
+        const sc = this.cfg.screen || {};
+        return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!sc.require_nameplate, profile: sc.profile || 'tournament', fps: screenFps(sc.fps), fps_choices: SCREEN_FPS,
+          auto_search: sc.auto_search !== false, creator_hud: sc.creator_hud !== false });
+      }
       if (p === '/api/models' || p === '/api/brains') { // /api/brains: read-only alias
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         // the 1v1 Match selectors list every brain, the active one (saved or not yet), the baselines and valid preselections
         const list = this.models.list();
         const activeSaved = list.models.some((b) => b.name === list.active);
-        return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
+        const shared = typeof this.models.exports === 'function' ? this.models.exports() : [];
+        return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()), exports: shared });
       }
       if (p === '/api/coach') return send(res, 200, this.coachState());
       if (p === '/api/curriculum') return send(res, 200, this.curriculumState());
@@ -996,6 +1011,21 @@ class Viewer {
             : `You drive ${st.bot} again: every key the brain held was released. Press F7 to hand it to the AI brain.`,
         };
       }
+      case '/api/takeover/hunt':
+      case '/api/takeover/requeue': {
+        // Auto-Hunt Nearest Player / Auto-Queue & Re-Match Macro Loop: saved (takeover.auto_hunt / auto_requeue), live on a takeover
+        const on = body.enabled === true || body.enabled === 'true';
+        const key = p.endsWith('/hunt') ? 'auto_hunt' : 'auto_requeue';
+        updateSettings(this.settingsFile, (s) => {
+          s.takeover = { ...(s.takeover || {}), [key]: on };
+        });
+        this.cfg.takeover = { ...(this.cfg.takeover || {}), [key]: on };
+        const live = key === 'auto_hunt' ? (typeof m.takeoverHunt === 'function' ? m.takeoverHunt(on) : on) : typeof m.takeoverRequeue === 'function' ? m.takeoverRequeue(on) : on;
+        const what = key === 'auto_hunt'
+          ? on ? 'Auto-Hunt on: the AI brain drives and walks to the nearest player before it fights' : 'Auto-Hunt off'
+          : on ? 'Auto-Queue & Re-Match on: after a death the re-queue macro runs, a kick reconnects' : 'Auto-Queue & Re-Match off';
+        return { [key]: !!live, takeover: this.takeoverState(), message: `${what} (saved)` };
+      }
       case '/api/takeover/record': {
         // Record Takeover Into My Duels: the bot's own observation + your action -> replays/human_demos/ (saved, live)
         const on = body.enabled === true || body.enabled === 'true';
@@ -1191,6 +1221,18 @@ class Viewer {
         const copy = this.models.duplicate(src, this.models.cloneName(src));
         return { ...this.models.list(), clone: copy, message: `Cloned ${src} to ${copy} (an independent copy: weights, metadata, skills and history). ${src} is unchanged.` };
       }
+      case '/api/models/export': {
+        // Portable sharing: a copy of the brain (+ brain.json manifest with sha256 hashes) in exports/, next to models/, no .zip
+        const name = String(body.name || '').trim() || this.models.selection().active;
+        const r = this.models.exportBrain(name);
+        return { ...this.models.list(), exports: this.models.exports(), export: { id: r.id, files: r.files }, message: `Exported ${name} to exports/${r.id}/ (${r.files} file(s) + brain.json). Send that folder to a friend: they drop it into their exports/ folder and press Import.` };
+      }
+      case '/api/models/import': {
+        const id = String(body.id || '');
+        const to = body.name ? String(body.name).trim() : undefined;
+        const name = this.models.importBrain(id, to);
+        return { ...this.models.list(), exports: this.models.exports(), imported: name, message: `Imported exports/${id}/ as the new brain ${name} (every file matched its checksum; no brain was overwritten).` };
+      }
       case '/api/coach/fix': {
         // Combat Coach 1-click fix: only config/rewards.json or config/settings.json change, never a brain file
         const st = this.coachState();
@@ -1359,6 +1401,24 @@ class Viewer {
         if (this.cfg.screen) this.cfg.screen.profile = profile;
         if (m.mode === 'screen') m.push({ type: 'screen_profile', profile, source: 'dashboard' }); // live, no restart
         return { profile, message: `Screen Control profile: ${SCREEN_PROFILES[profile]} (saved)` };
+      }
+      case '/api/screen/roam': {
+        // Roam / Hunter Auto Search (screen.auto_search) and the Creator HUD (screen.creator_hud): saved, applied live
+        const patch = {};
+        for (const key of ['auto_search', 'creator_hud']) {
+          if (body[key] === undefined) continue;
+          if (typeof body[key] !== 'boolean') throw fail(400, `${key} must be true or false`);
+          patch[key] = body[key];
+        }
+        if (!Object.keys(patch).length) throw fail(400, 'nothing to change: send auto_search and / or creator_hud');
+        updateSettings(this.settingsFile, (s) => {
+          s.screen = { ...(s.screen || {}), ...patch };
+        });
+        this.cfg.screen = { ...(this.cfg.screen || {}), ...patch };
+        if (m.mode === 'screen') m.push({ type: 'screen_roam', ...patch, source: 'dashboard' }); // live, no restart
+        const sc = this.cfg.screen;
+        return { auto_search: sc.auto_search !== false, creator_hud: sc.creator_hud !== false,
+          message: `Auto Search (Roam / Hunter) ${sc.auto_search !== false ? 'on' : 'off'} · Creator HUD ${sc.creator_hud !== false ? 'on' : 'off'} (saved)` };
       }
       case '/api/screen/fps': {
         // Capture rate 30 / 60 / 120 / 144 / 240 FPS: saved to config/settings.json and applied live (the policy stays at 20 Hz)

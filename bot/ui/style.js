@@ -593,6 +593,10 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
 /* Brains & Skills: external backup vault row */
 .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .vault .meta { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; opacity: 0.85; }
+/* Brains > Shared Brains (exports/): portable exports and folders received from friends */
+.share-box { border-style: solid; }
+.share-box > b { font-size: 12.5px; }
+.share-box #export-list { flex: 1 1 100%; margin: 2px 0 0; }
 
 /* Dark, slim scrollbars everywhere (arena strip, drawer, panels, dialogs): no bright white system scrollbar on Windows */
 :root { color-scheme: dark; }
@@ -909,6 +913,27 @@ button.pill.access b { font-size: 12px; }
 .sk-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sk-check input { margin: 0; accent-color: var(--cyan); }
 .sk-actions { justify-content: flex-end; }
+
+/* ---- Standalone Server Bot: Bot Spectator View (radar, players, chat, server GUI) -------------------------------- */
+.tk-auto { display: grid; gap: 4px; margin: 6px 0; }
+.tk-auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.tk-spec { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr); gap: 12px; margin-top: 12px; }
+.tk-spec-card { min-width: 0; padding: 8px 10px; border: 1px solid var(--line2, var(--line)); border-radius: 10px; background: var(--panel2); }
+.tk-spec-card h4 { margin: 0 0 6px; font-size: 12px; color: #fff; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+#tk-radar { display: block; width: 100%; max-width: 220px; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; background: radial-gradient(circle, rgba(56, 214, 240, .06), transparent 70%); }
+.tk-players { list-style: none; margin: 6px 0 0; padding: 0; font: 11px var(--mono); }
+.tk-players li { display: flex; justify-content: space-between; gap: 6px; padding: 1px 0; }
+.tk-players li b { color: var(--red); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-players li.bot b { color: var(--dim); }
+.tk-chatlog { list-style: none; margin: 0; padding: 0; height: 236px; overflow-y: auto; font: 11px/1.45 var(--mono); }
+.tk-chatlog li { overflow-wrap: anywhere; }
+.tk-chatlog li.out { color: var(--cyan); }
+.tk-chatlog li.sys { color: var(--amber); }
+.tk-gui { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; }
+.tk-cell { position: relative; min-width: 0; height: 34px; padding: 1px; font: 9px/1.1 var(--mono); text-transform: none; letter-spacing: 0; overflow: hidden; border-radius: 5px; }
+.tk-cell.empty { opacity: .45; }
+.tk-cell small { position: absolute; right: 2px; bottom: 1px; font-size: 9px; color: #fff; }
+@media (max-width: 900px) { .tk-spec { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 768px) {
   html, body { max-width: 100vw; overflow-x: hidden; }

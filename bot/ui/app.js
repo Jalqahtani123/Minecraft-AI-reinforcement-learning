@@ -688,6 +688,7 @@ function updateHud(fr) {
         (v.own_hp === null || v.own_hp === undefined ? '' : ` | HP ${v.own_hp}`);
     }
     if (i.screen_profile && document.activeElement !== $('screen-profile')) $('screen-profile').value = i.screen_profile.id;
+    if (i.screen_roam) $('screen-roam').textContent = roamText(i.screen_roam);
   } else if (document.body.classList.contains('screen-view')) {
     $('screen-state').textContent = 'not running - click Start Screen Control, or focus Minecraft and press F8 / F9';
     $('screen-vision').textContent = 'waiting for Minecraft';
@@ -1311,6 +1312,24 @@ $('screen-fps').addEventListener('change', async (e) => {
     status('screen-status', err.message, 'err');
   }
 });
+/** Screen Control > Roam / Hunter status line (rl/screen_control.py roam_info()). */
+function roamText(r) {
+  const ms = (x) => (x === null || x === undefined ? '--' : `${x} ms`);
+  const state = !r.auto_search ? 'Auto Search off' : r.active ? `ROAMING (${String(r.phase || 'sweep').replace('_', ' ')}) ±${Math.round(r.sweep_deg || 85)}°` : 'ready (starts after 350 ms with nobody on screen)';
+  const hits = r.clicks ? ` | hits ${r.hits}/${r.clicks} (${r.hit_pct}%)` : '';
+  return `Roam / Hunter: ${state} | ${r.searches || 0} search(es), ${r.stalls || 0} stall jump(s), ${r.turns || 0} wall turn(s) | cancel ${ms(r.cancel_ms)} | startup ${ms(r.startup_ms)} (warm ${ms(r.warm_ms)})${hits} | ${r.static_rejected || 0} static block(s) ignored`;
+}
+async function screenRoam(key, input) {
+  try {
+    const r = await post('/api/screen/roam', { [key]: input.checked });
+    status('screen-status', r.message, 'ok');
+  } catch (err) {
+    input.checked = !input.checked;
+    status('screen-status', err.message, 'err');
+  }
+}
+$('screen-search').addEventListener('change', (e) => screenRoam('auto_search', e.target));
+$('screen-creator').addEventListener('change', (e) => screenRoam('creator_hud', e.target));
 $('screen-nameplate').addEventListener('change', async (e) => {
   try {
     const r = await post('/api/screen/target', { require_nameplate: e.target.checked });
@@ -1322,6 +1341,8 @@ $('screen-nameplate').addEventListener('change', async (e) => {
 });
 function showScreenBinds(b) {
   if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
+  if (typeof b.auto_search === 'boolean') $('screen-search').checked = b.auto_search;
+  if (typeof b.creator_hud === 'boolean') $('screen-creator').checked = b.creator_hud;
   if (b.profile) $('screen-profile').value = b.profile;
   if (b.fps && document.activeElement !== $('screen-fps')) $('screen-fps').value = String(b.fps);
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
@@ -1667,15 +1688,16 @@ $('match-close').addEventListener('click', () => setMatchView(false));
 $('fight-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const microsoft = f.get('microsoft') === 'on';
+  const microsoft = f.get('auth') === 'microsoft';
   if (microsoft && f.get('team') !== '1') return status('fight-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
   startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit'), microsoft },
     `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
 });
 $('btn-takeover').addEventListener('click', () => {
   const f = new FormData($('fight-form'));
-  const microsoft = f.get('microsoft') === 'on';
-  startMode({ mode: 'takeover', server: f.get('server'), kit: f.get('kit'), microsoft },
+  const microsoft = f.get('auth') === 'microsoft';
+  startMode({ mode: 'takeover', server: f.get('server'), kit: f.get('kit'), auth: f.get('auth'), username: String(f.get('username') || '').trim(),
+    auto_hunt: f.get('auto_hunt') === 'on', auto_requeue: f.get('auto_requeue') === 'on' },
     `Bot Takeover: sending your bot to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
 });
 // ---- Bot Takeover: Virtual Controller (keys, pointer-lock mouse look, LMB / RMB, hotbar 1-9, chat) and F7 ----
@@ -1838,10 +1860,98 @@ function showTakeover(st) {
   $('tk-lmb').classList.toggle('on', !!keys.lmb);
   $('tk-rmb').classList.toggle('on', !!keys.rmb);
   document.querySelectorAll('.tk-slot').forEach((b) => b.classList.toggle('on', !!st && Number(b.dataset.slot) === st.slot));
+  renderSpectator(st);
+}
+// ---- Bot Spectator View: radar, nearby players, chat log, the open server GUI (click a slot to click it in game) ----
+let tkChatKey = '';
+let tkGuiKey = '';
+function renderSpectator(st) {
+  if (st && document.activeElement !== $('tk-hunt')) $('tk-hunt').checked = !!(st.hunt && st.hunt.on);
+  if (st && document.activeElement !== $('tk-requeue')) $('tk-requeue').checked = !!(st.requeue && st.requeue.enabled);
+  const h = st && st.hunt;
+  const rq = st && st.requeue;
+  $('tk-hunt-state').textContent = [
+    h && h.on ? (h.phase === 'approach' ? `hunting ${h.target} (${h.dist} blocks)` : h.phase === 'fight' ? `fighting ${h.target}` : 'searching for a player') : '',
+    rq && rq.enabled ? (rq.reconnecting ? 'reconnecting...' : rq.pending ? 're-queuing...' : rq.last || 'queue loop armed') : '',
+  ].filter(Boolean).join(' · ');
+  $('tk-pos').textContent = st && st.pos ? `${st.pos.x} ${st.pos.y} ${st.pos.z} · ${st.server || ''}` : '--';
+  drawRadar(st ? st.radar || [] : []);
+  const players = st ? st.radar || [] : [];
+  $('tk-players').innerHTML = players.length
+    ? players.slice(0, 8).map((p) => `<li class="${p.bot ? 'bot' : ''}"><b>${esc(p.name)}</b><span>${p.dist} m${p.dy ? ` · ${p.dy > 0 ? '+' : ''}${p.dy} y` : ''}</span></li>`).join('')
+    : '<li class="meta">nobody within 48 blocks</li>';
+  const chat = st ? st.chat || [] : [];
+  const ck = chat.length ? `${chat.length}:${chat[chat.length - 1].t}` : '';
+  if (ck !== tkChatKey) {
+    tkChatKey = ck;
+    const box = $('tk-chatlog');
+    box.innerHTML = chat.map((c) => `<li class="${c.dir}">${esc(c.text)}</li>`).join('') || '<li class="meta">no chat yet</li>';
+    box.scrollTop = box.scrollHeight;
+  }
+  const w = st && st.window;
+  const gk = w ? `${w.id}:${w.slots.map((x) => `${x.name}${x.count}`).join(',')}` : '';
+  if (gk !== tkGuiKey) {
+    tkGuiKey = gk;
+    $('tk-gui-title').textContent = w ? w.title : 'no window open';
+    $('tk-gui').innerHTML = w ? w.slots.map((x) => `<button type="button" class="tk-cell${x.name ? '' : ' empty'}" data-slot="${x.slot}" title="${esc(x.name ? `${x.name} x${x.count} (slot ${x.slot})` : `empty slot ${x.slot}`)}">${x.name ? esc(x.name.slice(0, 10)) : ''}${x.count > 1 ? `<small>${x.count}</small>` : ''}</button>`).join('') : '';
+    $('tk-gui-close').hidden = !w;
+  }
+}
+function drawRadar(list) {
+  const c = $('tk-radar');
+  const g = c.getContext('2d');
+  const W = c.width;
+  const R = W / 2 - 8;
+  g.clearRect(0, 0, W, W);
+  g.strokeStyle = 'rgba(56, 214, 240, .25)';
+  for (const r of [R / 3, (2 * R) / 3, R]) {
+    g.beginPath();
+    g.arc(W / 2, W / 2, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  g.fillStyle = '#38d6f0';
+  g.beginPath(); // the bot: a triangle pointing where it looks
+  g.moveTo(W / 2, W / 2 - 7);
+  g.lineTo(W / 2 - 5, W / 2 + 5);
+  g.lineTo(W / 2 + 5, W / 2 + 5);
+  g.fill();
+  g.font = '10px ui-monospace, monospace';
+  for (const p of list) {
+    const k = R / 48;
+    const x = W / 2 + p.right * k;
+    const y = W / 2 - p.ahead * k;
+    g.fillStyle = p.bot ? '#7a8aa3' : '#ff5468';
+    g.beginPath();
+    g.arc(x, y, 4, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#d5dde8';
+    g.fillText(p.name.slice(0, 12), x + 6, y + 3);
+  }
+}
+$('tk-gui').addEventListener('click', (e) => {
+  const b = e.target.closest('.tk-cell');
+  if (b) tkSend({ click: { slot: Number(b.dataset.slot), button: e.shiftKey ? 1 : 0 } });
+});
+$('tk-gui-close').addEventListener('click', () => tkSend({ close_window: true }));
+for (const [id, route] of [['tk-hunt', '/api/takeover/hunt'], ['tk-requeue', '/api/takeover/requeue']]) {
+  $(id).addEventListener('change', async () => {
+    try {
+      status('takeover-status', (await post(route, { enabled: $(id).checked })).message, 'ok');
+    } catch (err) {
+      $(id).checked = !$(id).checked;
+      status('takeover-status', err.message, 'err');
+    }
+  });
 }
 fetch('/api/takeover', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((s) => {
   const v = s && Number(s.mouse_deg_per_px);
   if (v > 0) tk.degPerPx = v; // takeover.mouse_deg_per_px (config/settings.json)
+  if (!s) return;
+  const f = $('fight-form'); // the saved Standalone Server Bot choices
+  if (s.username) f.elements.username.value = s.username;
+  f.elements.auth.value = s.auth === 'microsoft' ? 'microsoft' : 'offline';
+  $('fight-hunt').checked = !!s.auto_hunt;
+  $('fight-requeue').checked = !!s.auto_requeue;
 }).catch(() => {});
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -2701,6 +2811,7 @@ async function loadBrains() {
       status('brains-status', `Fine-tuning ${m.name} on your duels... (this can take a minute)`, '');
       return post('/api/models/finetune', { name: m.name, confirm: confirmMain, polish });
     }));
+    btns.push(brainButton('Export Brain', `Portable copy of ${m.name} in exports/ (next to models/, never inside it): weights.pt, metadata.json, rewards and frozen skills plus brain.json with a checksum per file. No .zip; ${m.name} is only read.`, () => post('/api/models/export', { name: m.name })));
     btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', async () => {
       const to = await promptDialog(`Name for the copy of "${m.name}"`, `${m.name}-copy`, 'Duplicate', 'Duplicate brain');
       if (!to) return Promise.reject(cancelled('duplicate cancelled'));
@@ -2723,9 +2834,31 @@ async function loadBrains() {
     ]));
   }
   showVault(d.vault);
+  showExports(d.exports || []);
   await loadGauntlet().catch(() => {});
   await loadTournament().catch(() => {});
   await loadSkills();
+}
+/** Brains > Shared Brains (exports/): exported or received brain folders, each importable as a NEW brain (checksums first). */
+function showExports(list) {
+  const ul = $('export-list');
+  ul.replaceChildren();
+  if (!list.length) {
+    ul.innerHTML = '<li><span class="meta">Nothing in exports/ yet. Use a brain\'s Export Brain button, or drop a shared brain folder into exports/.</span></li>';
+    return;
+  }
+  for (const x of list) {
+    const meta = x.valid
+      ? [`Elo ${x.elo === null ? '--' : Math.round(x.elo)}`, `${Number(x.total_steps || 0).toLocaleString()} steps`, x.exported_at ? `exported ${new Date(x.exported_at).toLocaleString()}` : '', `exports/${x.id}/`].filter(Boolean).join(' - ')
+      : `exports/${x.id}/ has no brain.json manifest: not importable`;
+    const btns = x.valid ? [brainButton('Import as New Brain', `Copies exports/${x.id}/ into models/ as a new brain after checking every file's checksum. Never overwrites a brain.`, async () => {
+      const to = await promptDialog(`Name for the imported brain (letters, digits, _ - .). Leave it as is to keep "${x.name}" (or ${x.name}-imported when that name is taken).`, x.name, 'Import', 'Import shared brain');
+      if (to === null || to === undefined) return Promise.reject(cancelled('import cancelled'));
+      const name = to.trim();
+      return post('/api/models/import', name && name !== x.name ? { id: x.id, name } : { id: x.id });
+    })] : [];
+    ul.appendChild(brainRow(x.display_name || x.name, meta, '', btns));
+  }
 }
 /** Brains & Skills > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
 function showVault(v) {

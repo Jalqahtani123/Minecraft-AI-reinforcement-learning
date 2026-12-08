@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from rl.screen_track import SelfState, TargetTracker, decay, effective_vfov, wrap_angle
+from rl.screen_track import LOST_RESET_S, SelfState, TargetTracker, decay, effective_vfov, wrap_angle
 
 PLAYER_HEIGHT = 1.8  # blocks (hitbox height)
 IDEAL_ASPECT = 2.0  # silhouette height : width of a Steve model (16 px wide with arms, 32 px tall)
@@ -228,6 +228,71 @@ HAND_X, HAND_Y = 0.68, 0.58  # first-person hand / weapon lives in the bottom-ri
 CENTRE_X0, CENTRE_X1 = 0.15, 0.85  # the central 70 % band: candidates outside it are ignored
 MIN_H_FRAC, MAX_H_FRAC = 0.08, 0.75  # a player 2-10 blocks away is 13 % - 64 % of the frame height
 ASPECT_MIN, ASPECT_MAX = 1.3, 3.8
+# Static-block filter (screen.static_filter): glass towers, fence posts and pillars fill their box as a near-perfect rectangle
+# with dead-straight sides (measured: fill >= 0.95, side wobble <= 0.06 of the width); a player never does (head, arms and legs
+# step the outline: fill <= 0.8, wobble >= 0.074 from 2.5 to 12 blocks). A moving candidate is never filtered.
+STATIC_FILL = 0.9
+STATIC_SIDE_WOBBLE = 0.06
+STATIC_MOTION = 0.05
+
+
+def static_block_like(rows: np.ndarray, moving: float = 0.0) -> bool:
+    """`rows` = a candidate's filled silhouette inside its bounding box (bool H x W). True for a static block structure."""
+    if moving >= STATIC_MOTION or rows.size == 0:
+        return False
+    used = rows[rows.any(axis=1)]
+    if used.shape[0] < 4:
+        return False
+    bw = rows.shape[1]
+    left = used.argmax(axis=1)
+    right = bw - 1 - used[:, ::-1].argmax(axis=1)
+    wobble = max(float(left.std()), float(right.std())) / max(1.0, float(bw))
+    return float(rows.mean()) >= STATIC_FILL and wobble <= STATIC_SIDE_WOBBLE
+
+
+# Ego-motion (Roam / Hunter wall-stall check): the ground band in front of the feet, left of the hand overlay.
+EGO_ROWS = (0.55, 0.82)
+EGO_COLS = (0.15, 0.65)
+EGO_WIDTH = 96
+EGO_MIN_TEXTURE = 3.0  # a plain floor shows nothing either way: no verdict
+
+
+def ego_motion(prev: np.ndarray | None, cur: np.ndarray | None, yaw_turn_rad: float = 0.0, vfov_deg: float = DEFAULT_VFOV):
+    """How much the ground band changed between two frames once our own camera turn is removed (mean grey-level difference),
+    or None when it cannot tell (no previous frame, different sizes, a texture-less floor). Running forward makes the ground
+    flow; pushing into a wall leaves it still."""
+    cv2 = _cv2()
+    prev, cur = as_bgr(prev), as_bgr(cur)
+    if prev is None or cur is None or prev.shape != cur.shape:
+        return None
+    fh, fw = cur.shape[:2]
+    r0, r1 = int(fh * EGO_ROWS[0]), int(fh * EGO_ROWS[1])
+    c0, c1 = int(fw * EGO_COLS[0]), int(fw * EGO_COLS[1])
+    if r1 - r0 < 4 or c1 - c0 < 8:
+        return None
+    scale = EGO_WIDTH / float(c1 - c0)
+    size = (EGO_WIDTH, max(4, int((r1 - r0) * scale)))
+
+    def band(f):
+        g = cv2.cvtColor(np.ascontiguousarray(f[r0:r1, c0:c1]), cv2.COLOR_BGR2GRAY)
+        return cv2.resize(g, size, interpolation=cv2.INTER_AREA).astype(np.int16)
+
+    a, b = band(prev), band(cur)
+    if float(b.std()) < EGO_MIN_TEXTURE:
+        return None
+    # turning left (+yaw) moves the scene right: cur[x] shows what prev had at x - shift
+    shift = focal_px(fh, vfov_deg) * math.tan(float(yaw_turn_rad or 0.0)) * scale
+    best = None
+    for s in {int(round(shift)) - 1, int(round(shift)), int(round(shift)) + 1}:
+        if abs(s) >= size[0] - 8:
+            continue
+        if s >= 0:
+            d = np.abs(b[:, s:] - a[:, : size[0] - s])
+        else:
+            d = np.abs(b[:, : size[0] + s] - a[:, -s:])
+        v = float(d.mean())
+        best = v if best is None else min(best, v)
+    return None if best is None else round(best, 2)
 
 
 def _evidence(small: np.ndarray, prev_small: np.ndarray | None):
@@ -305,9 +370,10 @@ def _fingerprint(f: np.ndarray) -> bytes:
 
 
 def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320,
-                  prev_frame: np.ndarray | None = None) -> Detection | None:
+                  prev_frame: np.ndarray | None = None, static_filter: bool = True, stats: dict | None = None) -> Detection | None:
     """Best humanoid silhouette in a BGR frame (H x W x 3, uint8), or None. Boxes are in the frame's own pixels.
-    Cues: strong edges, weak vertical gradients, skin colour and motion against `prev_frame` (any subset may be missing)."""
+    Cues: strong edges, weak vertical gradients, skin colour and motion against `prev_frame` (any subset may be missing).
+    `static_filter` drops still block structures (glass towers, fences, pillars: static_block_like); `stats["static"]` counts them."""
     cv2 = _cv2()
     frame_in, prev_in = frame, prev_frame
     frame, prev_frame = as_bgr(frame), as_bgr(prev_frame)
@@ -358,6 +424,10 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
         body = float(np.median(widths[bh // 3: 2 * bh // 3])) if bh >= 6 else 0.0
         shape = 1.0 if body > 0 and head <= 0.85 * body else 0.4  # a head narrower than the shoulders
         fill = float(rows.mean())
+        if static_filter and fill >= STATIC_FILL and static_block_like(rows, float((ev["motion"][y:y + bh, x:x + bw] > 0).mean())):
+            if stats is not None:
+                stats["static"] = stats.get("static", 0) + 1
+            continue
         fill_score = 1.0 if 0.35 <= fill <= 0.9 else 0.5
         centre = 1.0 - min(1.0, abs((x + bw / 2) - w / 2) / (w / 2)) * 0.5  # in front of the crosshair
         plate_row = _nameplate_above(gray, x, y, x + bw, y + bh)
@@ -479,12 +549,12 @@ class Observer:
     the ring edge, the opponent's shield cooldown)."""
 
     def __init__(self, obs_dim: int, vfov_deg: float = DEFAULT_VFOV, tracking: str = "kalman", kit: str = "sword",
-                 fov_effect: float = 1.0, hit_damage: float = 4.0):
+                 fov_effect: float = 1.0, hit_damage: float = 4.0, lock_hysteresis_s: float = LOST_RESET_S):
         if obs_dim != OBS_DIM:
             raise VisionError(f"the policy expects {obs_dim} observation values but this build produces {OBS_DIM}")
         self.obs_dim, self.base_vfov, self.vfov = obs_dim, float(vfov_deg), float(vfov_deg)
         self.fov_effect, self.hit_damage = float(fov_effect), float(hit_damage)
-        self.tracker = TargetTracker(tracking)
+        self.tracker = TargetTracker(tracking, lock_hysteresis_s)  # screen.lock_hysteresis_ms: a lost target stays locked 350 ms
         self.me = SelfState(kit)  # the ScreenController shares this object and updates it from the keys it presses
         self.world_yaw = self.world_pitch = 0.0  # camera turn sent so far (radians; +yaw = left, +pitch = up)
         self.prev = None
@@ -825,9 +895,16 @@ class Pipeline:
     `subtick()` runs between policy steps: every new captured frame (up to screen.fps) updates the tracker. `step()` is the 20 Hz
     policy step: it processes the newest frame if no sub-tick did, then reads the tracker at that instant."""
 
-    def __init__(self, source, observer: Observer, require_nameplate: bool = False, detect_width: int = 320, gui_scale: int = 0):
+    def __init__(self, source, observer: Observer, require_nameplate: bool = False, detect_width: int = 320, gui_scale: int = 0,
+                 static_filter: bool = True):
         self.source, self.observer = source, observer
         self.gui_scale = int(gui_scale or 0)
+        self.static_filter = bool(static_filter)  # screen.static_filter: ignore glass towers / fences / pillars
+        self.stats = {"static": 0}  # candidates the static-block filter dropped
+        self.track_ego = False  # set by the ScreenController while the Roam / Hunter search runs (wall-stall check)
+        self.ego_motion = None  # ground-band change of the newest frame, own turn removed (None = no verdict)
+        self._turn_acc = 0.0  # camera yaw turned since the last processed frame (radians)
+        self.detected_at = None  # time.perf_counter() when the newest detection came out of the detector
         self.step_ms = None  # detector + HUD parser time per frame
         self.require_nameplate, self.detect_width = bool(require_nameplate), int(detect_width)
         self.status = "Waiting for the Minecraft window"
@@ -869,7 +946,11 @@ class Pipeline:
             if frame is None:
                 raise VisionError("empty Minecraft frame (is the window minimised?)")
             self.observer.set_hud_hp(parse_hearts(frame, self.gui_scale), now)
-            self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev)
+            self.detection = detect_target(frame, self.require_nameplate, self.detect_width, self._prev, self.static_filter, self.stats)
+            if self.detection is not None:
+                self.detected_at = time.perf_counter()
+            self.ego_motion = ego_motion(self._prev, frame, self._turn_acc, self.observer.vfov) if self.track_ego else None
+            self._turn_acc = 0.0
             self.observer.note_tint(hurt_tint(frame, self.detection), now)
             self.observer.measure_frame(self.detection, now)
             ms = (time.perf_counter() - t0) * 1000.0
@@ -888,6 +969,7 @@ class Pipeline:
         """Between policy steps: a new captured frame updates the tracker. True when one was processed."""
         now = time.monotonic() if now is None else now
         self.observer.turn(own_turn_rad, own_pitch_rad)
+        self._turn_acc += float(own_turn_rad or 0.0)
         frame, new = self._new_frame()
         return bool(new and self._process(frame, now))
 
@@ -895,6 +977,7 @@ class Pipeline:
         """-> (observation vector, target visible?). Never raises for 'nothing on screen'."""
         now = time.monotonic() if now is None else now
         self.observer.turn(own_turn_rad, own_pitch_rad)
+        self._turn_acc += float(own_turn_rad or 0.0)
         self.observer.update_fov()
         frame, new = self._new_frame()
         if frame is None:
@@ -935,7 +1018,8 @@ class Pipeline:
                 "target_fps": getattr(self.source, "fps", None), "capture": getattr(self.source, "backend_name", None),
                 "tracking": self.observer.tracker.mode,
                 "capture_ms": None if grab is None else round(grab, 1), "vision_ms": None if self.step_ms is None else round(self.step_ms, 1),
-                "own_hp": self.observer.own_hp,
+                "own_hp": self.observer.own_hp, "static_filter": self.static_filter, "static_rejected": self.stats.get("static", 0),
+                "lock_hysteresis_ms": int(round(self.observer.tracker.lost_s * 1000)),
                 "target_found": d is not None, "confidence": None if d is None else round(d.score, 2),
                 "yaw_offset": None if m is None else round(m["yaw_offset"], 3), "distance": None if m is None else round(m["dist"], 1),
                 "box": None if d is None else [round(d.x0), round(d.y0), round(d.x1), round(d.y1), d.frame_w, d.frame_h]}

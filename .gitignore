@@ -29,6 +29,8 @@ logs/
 *.log
 # Replay Studio vault (the last 25 duels) and Fight Bot demonstrations (Learn From My Duels): local data, never in models/
 replays/
+# Portable brain sharing (Brains > Export Brain): exports/<brain>-<time>/ with a brain.json manifest, never inside models/
+exports/
 
 # OS / editor
 .DS_Store

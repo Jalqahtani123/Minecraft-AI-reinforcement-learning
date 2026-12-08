@@ -5,17 +5,23 @@
 // fields x 4 frames) and the Smart Swing Gate as in every Fight Bot duel, argmax only. F7 again ("Take Back Control [F7]")
 // releases every key the brain held and gives it back to you. With "Record Takeover Into My Duels" on, every step you drive
 // is saved as (the bot's own observation, your action) in the brain's exact format to replays/human_demos/ (outside models/),
-// ready for Brains & Skills > Fine-Tune on My Duels. Nothing here writes a brain.
+// ready for Brains > Fine-Tune on My Duels. Nothing here writes a brain.
+// Standalone Server Bot: the bot joins any server (host, port, username, offline / Microsoft login) without you joining it.
+// The Bot Spectator View shows a top-down radar of nearby players, the chat log and the open server GUI (click its slots).
+// Auto-Hunt Nearest Player (takeover.auto_hunt) lets the AI brain drive and walks it to the nearest real player first;
+// the Auto-Queue & Re-Match Macro Loop (takeover.auto_requeue) re-queues after a death and reconnects after a kick (bot/hunter.js).
 
 const O = require('./obs');
 const { PlaySession } = require('./play');
 const { blankEvents } = require('./arena');
 const log = require('./log');
+const { nearestPlayer, approachControls, radarEntries, windowSnapshot, RequeueLoop } = require('./hunter');
 
 const DEG = Math.PI / 180;
 const KEYS = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint'];
 const MAX_LOOK_DEG = 90; // one input message never turns more than this (a runaway pointer-lock delta)
 const CHAT_MAX = 256;
+const CHAT_LOG = 40; // lines kept for the Bot Spectator View
 
 const nearestBin = (bins, v) => bins.reduce((best, b, i) => (Math.abs(b - v) < Math.abs(bins[best] - v) ? i : best), 0);
 const clampNum = (v, lo, hi) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : 0);
@@ -52,6 +58,144 @@ class TakeoverSession extends PlaySession {
     this._acc = this._blankAcc();
     this._pendingObs = null;
     this.recorded = 0;
+    const t = cfg.takeover || {};
+    this.autoHunt = !!(opts.autoHunt !== undefined ? opts.autoHunt : t.auto_hunt);
+    this.huntRadius = Number(t.hunt_radius) > 0 ? Number(t.hunt_radius) : 64;
+    this.engage = Number(t.engage_distance) > 0 ? Number(t.engage_distance) : 6;
+    this.hunt = { phase: 'idle', target: null, dist: null };
+    this.requeue = new RequeueLoop({ enabled: opts.autoRequeue !== undefined ? opts.autoRequeue : t.auto_requeue, macro: t.requeue_macro, command: t.requeue_command,
+      delay_s: t.requeue_delay_s, reconnect_delay_s: t.reconnect_delay_s, step_gap_s: t.requeue_step_gap_s });
+    this._timer = null;
+    this._now = opts.now || (() => Date.now());
+    if (this.autoHunt) this.controller = 'brain';
+  }
+
+  async start() {
+    await super.start();
+    this._hook();
+    if (!this._timer) {
+      this._timer = setInterval(() => this._tickLoop(), 250);
+      if (this._timer.unref) this._timer.unref();
+    }
+    this.requeue.onEvent('joined', this._now());
+  }
+
+  /** Chat log, deaths (re-queue) and a lost connection (reconnect) of the current mineflayer bot. */
+  _hook() {
+    const agent = this.agent;
+    const bot = agent.bot;
+    if (!bot || bot._mcrlHooked) return;
+    bot._mcrlHooked = true;
+    bot.on('messagestr', (text, position) => {
+      if (position === 'game_info') return; // the action bar would flood the log
+      this._log(String(text || ''), 'in');
+    });
+    bot.on('death', () => this.requeue.onEvent('death', this._now()));
+    bot.once('end', () => {
+      if (this.active) this.requeue.onEvent('end', this._now()); // a kick / lost connection (not Stop)
+    });
+  }
+
+  _log(text, dir) {
+    const line = text.replace(/§./g, '').trim().slice(0, 300);
+    if (!line) return;
+    this.chatLog.push({ t: this._now(), text: line, dir });
+    if (this.chatLog.length > CHAT_LOG) this.chatLog.splice(0, this.chatLog.length - CHAT_LOG);
+  }
+
+  /** The macro loop runs on its own 4 Hz timer, so it also works while no training step arrives (dead / disconnected). */
+  _tickLoop() {
+    if (!this.active) return;
+    const agent = this.agent;
+    const bot = agent.bot;
+    this.requeue.tick(this._now(), {
+      chat: (text) => bot && (bot.chat(text), this._log(text, 'out')),
+      hotbar: (slot) => bot && bot.setQuickBarSlot(slot - 1),
+      use: () => bot && bot.activateItem(),
+      click: (slot, button) => bot && bot.currentWindow && bot.clickWindow(slot, button, 0).catch(() => {}),
+      reconnect: () => this._reconnect(),
+    });
+  }
+
+  async _reconnect() {
+    if (!this.active || this._reconnecting) return;
+    this._reconnecting = true;
+    try {
+      await this.agent.connect();
+      this.agent.scanHotbar();
+      this.agent.resetEpisode();
+      this.agent.prepare();
+      this._hook();
+      this._log('reconnected', 'sys');
+      this.requeue.onEvent('joined', this._now());
+    } catch (e) {
+      this._log(`reconnect failed: ${e.message}`, 'sys');
+      this.requeue.onEvent('end', this._now());
+    } finally {
+      this._reconnecting = false;
+    }
+  }
+
+  /** Auto-Hunt Nearest Player on / off. On hands the bot to the AI brain (it walks to the nearest player first). */
+  setHunt(on) {
+    this.autoHunt = !!on;
+    if (this.autoHunt) this.setController('brain');
+    else this._stopApproach();
+    return this.autoHunt;
+  }
+
+  setRequeue(on) {
+    return this.requeue.setEnabled(on);
+  }
+
+  _stopApproach() {
+    if (this.hunt.phase === 'approach') {
+      try {
+        this.agent.bot.clearControlStates();
+      } catch (_) {
+        /* not connected */
+      }
+    }
+    this.hunt = { phase: 'idle', target: null, dist: null };
+  }
+
+  /** Auto-Hunt: the nearest real player within takeover.hunt_radius; farther than engage_distance = walk there (the brain
+   *  waits), closer = the brain fights. Returns true while approaching. */
+  _huntStep() {
+    const agent = this.agent;
+    const bot = agent.bot;
+    const me = agent.entity();
+    if (!bot || !me || !agent.alive) {
+      this.hunt = { phase: 'idle', target: null, dist: null };
+      return true;
+    }
+    const near = nearestPlayer(me.position, this._players(agent), { radius: this.huntRadius, skip: (n) => this.isAlly(agent, n) });
+    if (!near) {
+      this._stopApproach();
+      this.hunt.phase = 'searching';
+      return true;
+    }
+    if (near.dist <= this.engage) {
+      if (this.hunt.phase === 'approach') bot.clearControlStates();
+      this.hunt = { phase: 'fight', target: near.entity.username, dist: Math.round(near.dist * 10) / 10 };
+      return false;
+    }
+    const c = approachControls({ me: me.position, target: near.entity.position, collided: !!me.isCollidedHorizontally, onGround: !!me.onGround });
+    bot.look(c.yaw, c.pitch, true).catch(() => {});
+    bot.setControlState('forward', true);
+    bot.setControlState('sprint', c.sprint);
+    bot.setControlState('jump', c.jump);
+    this.hunt = { phase: 'approach', target: near.entity.username, dist: Math.round(near.dist * 10) / 10 };
+    return true;
+  }
+
+  async stop() {
+    clearInterval(this._timer);
+    this._timer = null;
+    this.requeue.setEnabled(false);
+    this._finishRecording('stopped');
+    this._releaseManual();
+    await PlaySession.prototype.stop.call(this);
   }
 
   get agent() {
@@ -72,6 +216,10 @@ class TakeoverSession extends PlaySession {
     if (next === this.controller) return this.controller;
     this.controller = next;
     this.switches += 1;
+    if (next === 'human' && this.autoHunt) {
+      this._stopApproach();
+      this.autoHunt = false; // you took the wheel: Auto-Hunt is off until you switch it on again
+    }
     this._releaseManual();
     this.agent.release();
     if (next === 'brain') this._finishRecording('brain took over');
@@ -121,13 +269,24 @@ class TakeoverSession extends PlaySession {
       if (bot) {
         try {
           bot.chat(text);
-          this.chatLog.push({ t: Date.now(), text });
-          if (this.chatLog.length > 20) this.chatLog.shift();
+          this._log(text, 'out');
           out.applied.push('chat');
         } catch (_) {
           /* not connected */
         }
       }
+    }
+    // Bot Spectator View: a click on a slot of the open server GUI (queue menus, chests) works in both modes, like chat
+    if (msg.click && typeof msg.click === 'object' && bot && bot.currentWindow) {
+      const slot = Number(msg.click.slot);
+      if (Number.isInteger(slot) && slot >= 0 && slot < bot.currentWindow.slots.length) {
+        bot.clickWindow(slot, Number(msg.click.button) === 1 ? 1 : 0, 0).catch(() => {});
+        out.applied.push('click');
+      }
+    }
+    if (msg.close_window === true && bot && bot.currentWindow) {
+      bot.closeWindow(bot.currentWindow);
+      out.applied.push('close_window');
     }
     if (this.controller !== 'human' || !bot || !me || !agent.alive) return out;
     if (msg.keys && typeof msg.keys === 'object') {
@@ -187,13 +346,19 @@ class TakeoverSession extends PlaySession {
 
   /** The brain drives: the normal Fight Bot step (Smart Swing Gate included). You drive: your inputs were applied on arrival. */
   applyActions(actions, blue = null) {
-    if (this.controller === 'brain') super.applyActions(actions, blue);
+    if (this.controller === 'brain' && !(this.autoHunt && this.hunt.phase !== 'fight')) super.applyActions(actions, blue);
   }
 
   /** The brain gets observations only while it drives (Python resets its frame stack when it takes over). While you drive,
    *  the step pairs the previous observation with what you did since (Record Takeover Into My Duels). */
   collect() {
-    if (this.controller === 'brain') return super.collect();
+    if (this.controller === 'brain') {
+      if (this.autoHunt && this._huntStep()) {
+        this.agent.drain();
+        return this._idleResult();
+      }
+      return super.collect();
+    }
     const agent = this.agent;
     const target = this.findTarget(agent);
     agent.drain();
@@ -209,14 +374,13 @@ class TakeoverSession extends PlaySession {
       if (!o) this._finishRecording('no target');
     }
     this._acc = this._blankAcc();
+    return this._idleResult();
+  }
+
+  _idleResult() {
     return { ready: false, done: false, reason: null, winner: null, red: [{ obs: O.zeroObs(O.OBS_DIM), events: blankEvents(), ready: false, done: false }], blue: [] };
   }
 
-  async stop() {
-    this._finishRecording('stopped');
-    this._releaseManual();
-    await super.stop();
-  }
 
   state() {
     const agent = this.agent;
@@ -235,6 +399,16 @@ class TakeoverSession extends PlaySession {
       record: this.record,
       recorded: this.recorded,
       switches: this.switches,
+      server: `${this.cfg.server.host}:${this.cfg.server.port}`,
+      auth: this.cfg.server.auth || 'offline',
+      hunt: { on: this.autoHunt, ...this.hunt },
+      requeue: this.requeue.state(),
+      // Bot Spectator View
+      yaw: me ? Math.round((me.yaw * 180) / Math.PI) : null,
+      pos: me ? { x: Math.round(me.position.x), y: Math.round(me.position.y), z: Math.round(me.position.z) } : null,
+      radar: me ? radarEntries(me.position, me.yaw, this._players(agent), { radius: 48, isBot: (n) => this.isBotName(n) }) : [],
+      chat: this.chatLog.slice(-CHAT_LOG),
+      window: bot ? windowSnapshot(bot.currentWindow) : null,
     };
   }
 }

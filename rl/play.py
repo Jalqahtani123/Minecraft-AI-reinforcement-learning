@@ -51,7 +51,7 @@ def _notice(bridge, text, level="error") -> None:
     bridge.notify({"type": "notice", "level": level, "text": text})
 
 
-HELLO_KEYS = ("host", "port", "kit", "microsoft", "takeover")
+HELLO_KEYS = ("host", "port", "kit", "microsoft", "takeover", "username", "auto_hunt", "auto_requeue")
 
 
 def screen_step(screen):
@@ -67,15 +67,19 @@ def screen_step(screen):
 
 def screen_subticks(screen, tick_start: float, on_frame=None, sleep=time.sleep, clock=time.monotonic) -> int:
     """Between two 20 Hz policy steps: screen.fps / 20 sub-ticks, each sending the next mouse slice of this tick's turn and
-    feeding every newly captured frame to the tracker. Returns how many frames were processed."""
+    feeding every newly captured frame to the tracker. A target on such a frame stops the Roam / Hunter search right there
+    (ScreenController.on_frame), before the next sweep slice. Returns how many frames were processed."""
     n = max(1, int(getattr(screen, "subticks", 1)))
     frames = 0
+    hook = getattr(screen, "on_frame", None)
     for i in range(1, n):
         sleep(max(0.0, tick_start + 0.05 * i / n - clock()))
         screen.subtick()
         yaw, pitch = screen.take_turn() if screen.active else (0.0, 0.0)
         if screen.pipeline.subtick(own_turn_rad=yaw, own_pitch_rad=pitch):
             frames += 1
+            if callable(hook):
+                hook()
             if on_frame is not None:
                 on_frame()
     return frames
@@ -187,6 +191,10 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     print(f"Loaded brain {ckpt} for inference only: {k} bot(s), {n_stack}-tick history, reaction delay "
           f"{delay_ticks} tick(s), deterministic=True, 0 B of data collected.")
     screen_warning = untrained_warning(meta) if screen is not None else None
+    if screen is not None and hasattr(screen, "prewarm"):  # pre-warmed startup: F8 -> first input well under 150 ms
+        warm_obs = np.zeros((k, flat), dtype=np.float32)
+        ms = screen.prewarm(lambda: infer(policy, warm_obs, True, temperature))
+        print(f"[screen] pre-warmed vision + brain in {ms:.0f} ms (standby until F8 / F9)")
     if screen_warning:
         print(f"\n{screen_warning}")
         _notice(bridge, screen_warning)
@@ -207,6 +215,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                        "screen_warning": (screen.warning or screen_warning) if screen is not None else None,
                        "screen_binds": screen.binds_info() if screen is not None else None,
                        "screen_vision": screen.pipeline.info() if screen is not None else None,
+                       "screen_roam": screen.roam_info() if screen is not None and hasattr(screen, "roam_info") else None,
                        "screen_profile": {"id": screen.profile, "reaction_ms": screen.reaction_ms(), "temperature": temperature}
                        if screen is not None else None, **hud_info(device)})
 
@@ -242,6 +251,14 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 hud()
             if ev.get("type") == "screen_debug_wanted" and screen is not None:  # the dashboard polls /api/screen/debug.jpg
                 screen.pipeline.want_debug()
+            if ev.get("type") == "screen_roam" and screen is not None:  # Auto Search (Roam / Hunter) + Creator HUD, live
+                if "auto_search" in ev:
+                    screen.set_roam(ev.get("auto_search"))
+                hud_pill = getattr(screen, "overlay", None)
+                if "creator_hud" in ev and hud_pill is not None and hasattr(hud_pill, "set_creator"):
+                    hud_pill.set_creator(bool(ev.get("creator_hud")))
+                print(f"\n[screen] auto search {'on' if screen.auto_search else 'off'}")
+                hud()
             if ev.get("type") == "screen_fps" and screen is not None:  # 30 / 60 / 120 / 144 / 240 FPS, live
                 fps = screen.set_fps(ev.get("fps"))
                 print(f"\n[screen] capture {fps} FPS, {screen.subticks} mouse slice(s) per 50 ms tick")
@@ -336,7 +353,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             if extra:
                 time.sleep(extra)
             screen.apply(actions[0] if ready[0] and not paused else None,
-                         "paused" if paused else None if ready[0] else screen.pipeline.status)
+                         "paused" if paused else None if ready[0] else screen.pipeline.status,
+                         lost=not paused and not ready[0] and screen.active)  # nobody on screen: Roam / Hunter search
             hud_pill = getattr(screen, "overlay", None)
             _hud_update(hud_pill, screen, ckpt, meta.get("elo"), paused)
             screen_subticks(screen, tick_start, lambda: _hud_update(hud_pill, screen, ckpt, meta.get("elo"), paused))

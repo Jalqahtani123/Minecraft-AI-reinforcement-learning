@@ -198,6 +198,9 @@ module.exports = String.raw`<!doctype html>
             </select>
           </label>
           <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>
+          <label class="check"><input type="checkbox" id="screen-search" checked> Auto Search (Roam / Hunter): with nobody on screen for 350 ms the camera sweeps &plusmn;85&deg; at ~140&deg;/s while it runs forward (W + Sprint) with jumps and gets out of wall stalls; the frame a player appears stops it and the brain fights</label>
+          <label class="check"><input type="checkbox" id="screen-creator" checked> Creator HUD: a recording-friendly lower third on the overlay (LOCKED ON / ROAMING, brain + Elo, hits / swings, session clock, sweep gauge)</label>
+          <p class="hint" id="screen-roam">Roam / Hunter: anti-snap aim (6.5&deg; per frame, smoothing 0.38), glass towers and fences are ignored.</p>
           <button type="submit" class="giant" id="btn-screen-start">Start Screen Control</button>
           <button type="button" class="ghost" id="btn-screen-test" title="A safe 1-second camera nudge and jump tap in Minecraft">Test Move</button>
           <button type="button" class="ghost" id="btn-screen-stop">Stop</button>
@@ -243,6 +246,11 @@ module.exports = String.raw`<!doctype html>
         <div class="tk-right panel">
           <button type="button" class="giant" id="tk-toggle" aria-keyshortcuts="F7">Turn On AI Brain [F7]</button>
           <label class="check"><input type="checkbox" id="tk-record"> Record Takeover Into My Duels (the bot's view + your moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
+          <div class="tk-auto-row">
+            <label class="check" title="The AI brain drives and walks to the nearest real player before it fights (takeover.auto_hunt)"><input type="checkbox" id="tk-hunt"> Auto-Hunt Nearest Player</label>
+            <label class="check" title="Re-queue after a death, reconnect after a kick (takeover.auto_requeue; macro in config/settings.json takeover.requeue_macro)"><input type="checkbox" id="tk-requeue"> Auto-Queue &amp; Re-Match</label>
+            <span id="tk-hunt-state" class="meta"></span>
+          </div>
           <div class="tk-keys" role="group" aria-label="Movement keys">
             <button type="button" class="tk-key" data-key="forward" aria-pressed="false">W</button>
             <button type="button" class="tk-key" data-key="left" aria-pressed="false">A</button>
@@ -260,6 +268,23 @@ module.exports = String.raw`<!doctype html>
           <button type="button" class="ghost" id="tk-stop">Stop (the bot leaves)</button>
           <p class="hint">W A S D move &middot; Space jump &middot; Shift sneak &middot; R sprint (hold) &middot; 1-9 hotbar &middot; <kbd class="f8k">F7</kbd> AI brain on / off &middot; T chat. While the AI brain drives, your keys are ignored (chat still works).</p>
           <div id="takeover-status" class="status" role="status"></div>
+        </div>
+      </div>
+      <!-- Bot Spectator View: what the bot sees on the server, without you joining it -->
+      <div class="tk-spec" id="tk-spec" aria-label="Bot Spectator View">
+        <div class="tk-spec-card">
+          <h4>Radar <small id="tk-pos" class="meta">--</small></h4>
+          <canvas id="tk-radar" width="220" height="220" aria-label="Top-down radar: nearby players around the bot (up = where it looks)"></canvas>
+          <ul id="tk-players" class="tk-players"></ul>
+        </div>
+        <div class="tk-spec-card">
+          <h4>Chat <small class="meta">server chat seen by the bot</small></h4>
+          <ol id="tk-chatlog" class="tk-chatlog" aria-live="polite"></ol>
+        </div>
+        <div class="tk-spec-card">
+          <h4>Server GUI <small id="tk-gui-title" class="meta">no window open</small></h4>
+          <div id="tk-gui" class="tk-gui" role="group" aria-label="Open server GUI slots: click to click them in game"></div>
+          <button type="button" class="ghost" id="tk-gui-close" hidden>Close window</button>
         </div>
       </div>
     </section>
@@ -397,6 +422,11 @@ module.exports = String.raw`<!doctype html>
           <div id="vault-box" class="vault">
             <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
             <span id="vault-info" class="meta">External backup: checking...</span>
+          </div>
+          <div id="share-box" class="vault share-box">
+            <b>Shared Brains (exports/)</b>
+            <span id="export-info" class="meta">Export Brain puts a portable copy in exports/ next to models/ (weights + metadata + brain.json checksums, no .zip). Drop a friend's folder into exports/ and import it here.</span>
+            <ul id="export-list" class="rows"></ul>
           </div>
           <div class="gauntlet" data-gauntlet="brains">
             <div class="g-head"><b>50-Match Pro Gauntlet</b>
@@ -668,8 +698,17 @@ module.exports = String.raw`<!doctype html>
           <option value="mace">Mace &amp; Wind</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and
-        online-mode servers; 1 bot per Minecraft account)</label>
+      <label>Bot username <input name="username" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" placeholder="PvpBot" spellcheck="false" title="3-16 letters, digits or _ (Bot Takeover; blank = PvpBot). With a Microsoft login the account's own name is used."></label>
+      <label>Login
+        <select name="auth" title="Offline: cracked / local servers (no account). Microsoft: Open-to-LAN worlds and online-mode servers, 1 bot per Minecraft account (a sign-in code appears in the banner).">
+          <option value="offline">Offline (no account)</option>
+          <option value="microsoft">Microsoft account</option>
+        </select>
+      </label>
+      <fieldset class="choice tk-auto"><legend>Standalone Server Bot (Bot Takeover)</legend>
+        <label class="check" title="The AI brain drives and walks the bot to the nearest real player (takeover.hunt_radius), then fights. F7 takes back control."><input type="checkbox" name="auto_hunt" id="fight-hunt"> Auto-Hunt Nearest Player</label>
+        <label class="check" title="After a death the re-queue macro (takeover.requeue_command / requeue_macro) runs; a kick or lost connection reconnects (takeover.reconnect_delay_s)."><input type="checkbox" name="auto_requeue" id="fight-requeue"> Auto-Queue &amp; Re-Match Macro Loop</label>
+      </fieldset>
       <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Control Hub &gt; Brains."><input type="checkbox" id="fight-learn"> Learn From My Duels
         (record my moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
