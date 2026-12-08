@@ -1,23 +1,40 @@
 'use strict';
 // Live AI Combat Coach: watches the learner (Team A / Red) in the training arenas and diagnoses the last 100 engagements
 // (one engagement = one finished round in one arena). Each finding has a 1-click fix that the dashboard applies through
-// POST /api/coach/fix (config/rewards.json or config/settings.json; never a brain file):
+// POST /api/coach/fix (config/rewards.json or config/settings.json; never a brain file). The fixes are root-cause diagnoses
+// from the round telemetry, not one fixed answer per threshold:
 //   early_swing      too many swings below the 0.90 charge        -> early_swing_penalty -0.30
 //   retreat_bias     S after landing a hit instead of W           -> forward_pressure_bonus x1.5
-//   crit_conversion  few falling crits per landed hit             -> falling_crit_bonus up, empty_jump_penalty stronger
-//   tick_jitter      steps drop or lag at 20+ arenas              -> Auto Arena Optimizer on, starting at 5 arenas
-//   low_hit_pct      HIT % < 30 over the last 20 rounds           -> Smart Swing Gate on + missed_swing_penalty -0.18
+//   crit_conversion  few falling crits per landed hit:
+//                      jump-freeze (empty_jump_penalty <= -0.15 or < 10 empty jumps) -> soften empty_jump_penalty to -0.04,
+//                        falling_crit_bonus 2.5
+//                      jumping but swinging while still rising -> empty_jump_penalty kept gentle (-0.06), min_attack_charge 0.92,
+//                        falling_crit_bonus +0.5 (max 3.0)
+//                    empty_jump_penalty is never pushed harsher than -0.12 (EMPTY_JUMP_FLOOR)
+//   low_hit_pct      HIT % < 30 over the last 20 rounds: Smart Swing Gate on + missed_swing_penalty -0.18, plus the dominant miss:
+//                      aim drift (off-cone misses)        -> swing_aim_cone_deg 20 + crosshair_lock_per_tick 0.06
+//                      reach clipping (out-of-reach)      -> max_swing_reach 3.15 + spacing_max ("ideal distance, farthest") 2.8
+//                      hurtTime spam (clicks into immunity) -> w_tap_combo_bonus 1.65
+//   combo_locked     damage ratio < 0.75: few jump-resets -> jump_reset_bonus 1.15 + strafe_switch_bonus 0.09;
+//                      backing off too often -> damage_taken ("taking damage penalty") -0.4 + forward_pressure_bonus >= 0.75
 //   too_passive      HITS/MIN < 18 while HIT % > 50               -> forward_pressure_bonus and the combo chain bonuses up
-// HIT % = landed / swung melee hits of the learner; HITS/MIN = landed hits per game minute per arena (20 steps = 1 s of game
-// time, so 20x training does not inflate it).
+//   tick_jitter      steps drop or lag at 20+ arenas              -> Auto Arena Optimizer on, starting at 5 arenas
+// A fix never contains a value that is already set (|current - suggested| < 1e-6 is stripped by pruneFix); a finding whose fix is
+// left empty shows no fix at all. HIT % = landed / swung melee hits of the learner; HITS/MIN = landed hits per game minute per
+// arena (20 steps = 1 s of game time, so 20x training does not inflate it).
 
 const WINDOW = 100;
 const MIN_ENGAGEMENTS = 20;
-const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60, overfit_elo: 150, overfit_drop: 10, low_hit: 30, passive_hpm: 18, passive_hit: 50 }; // %, %, %, %, ms, Elo, win % points, %, hits/min, %
+const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60, overfit_elo: 150, overfit_drop: 10, low_hit: 30, passive_hpm: 18, passive_hit: 50,
+  dmg_ratio: 0.75, jump_reset: 25, jump_freeze: 10, harsh_jump: -0.15 }; // %, %, %, %, ms, Elo, win % points, %, hits/min, %, ratio, %, count, reward
+const EMPTY_JUMP_FLOOR = -0.12; // the coach never suggests a harsher empty_jump_penalty (a jump-freeze kills crits and jump-resets)
+const EPS = 1e-6;
 const RECENT = 20; // rounds behind the HIT % / HITS/MIN diagnostics
 const TICK_S = 0.05; // one environment step = one game tick
 
-const blankRound = () => ({ swings: 0, early: 0, hits: 0, falling: 0, forward: 0, retreat: 0, empty: 0, chains: [], chain: 0, dealt: 0, taken: 0, ticks: 0 });
+const blankRound = () => ({ swings: 0, early: 0, hits: 0, falling: 0, forward: 0, retreat: 0, empty: 0, chains: [], chain: 0, dealt: 0, taken: 0, ticks: 0,
+  off_cone: 0, out_of_reach: 0, immune: 0, rising: 0, hurt: 0, jump_resets: 0, strafes: 0 });
+const SUM_KEYS = ['swings', 'early', 'hits', 'falling', 'forward', 'retreat', 'empty', 'dealt', 'taken', 'ticks', 'off_cone', 'out_of_reach', 'immune', 'rising', 'hurt', 'jump_resets', 'strafes'];
 const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
 
@@ -54,6 +71,13 @@ class Coach {
         if (ev.forward_pressure) cur.forward += 1;
         if (ev.retreat) cur.retreat += 1;
         if (ev.empty_jump) cur.empty += 1;
+        const why = ev.miss_reason || ev.held; // an air swing or a click the Smart Swing Gate held
+        if (why === 'off_aim') cur.off_cone += 1;
+        else if (why === 'out_of_reach') cur.out_of_reach += 1;
+        if (ev.immune_hit) cur.immune += 1;
+        if (ev.rising_swing) cur.rising += 1;
+        if (ev.jump_reset) cur.jump_resets += 1;
+        if (ev.strafe_switch) cur.strafes += 1;
         if (ev.hit) {
           cur.hits += 1;
           if (ev.falling_crit) cur.falling += 1;
@@ -63,6 +87,7 @@ class Coach {
         }
         const hurt = Number(ev.damage_taken) || 0;
         cur.taken += hurt;
+        if (hurt > 0) cur.hurt += 1;
         if (hurt > 0 && cur.chain) cur.chains.push(cur.chain), (cur.chain = 0);
       }
       for (const bot of r.blue || []) cur.dealt += Number((bot.events || {}).damage_taken) || 0;
@@ -79,7 +104,7 @@ class Coach {
   metrics(last = null) {
     const rounds = last ? this.rounds.slice(-last) : this.rounds;
     const t = rounds.reduce((s, r) => {
-      for (const k of ['swings', 'early', 'hits', 'falling', 'forward', 'retreat', 'empty', 'dealt', 'taken', 'ticks']) s[k] += r[k] || 0;
+      for (const k of SUM_KEYS) s[k] += r[k] || 0;
       s.chains.push(...r.chains);
       s.won += r.won ? 1 : 0;
       s.decided += r.won || r.lost ? 1 : 0;
@@ -97,6 +122,13 @@ class Coach {
       retreat_pct: pct(t.retreat, t.retreat + t.forward),
       crit_pct: pct(t.falling, t.hits),
       empty_jumps: t.empty,
+      rising_swings: t.rising,
+      off_cone_misses: t.off_cone,
+      out_of_reach_misses: t.out_of_reach,
+      immune_clicks: t.immune,
+      hits_taken: t.hurt,
+      jump_resets: t.jump_resets,
+      jump_reset_pct: pct(Math.min(t.jump_resets, t.hurt), t.hurt),
       win_pct: pct(t.won, t.decided),
       avg_combo: t.chains.length ? round2(t.chains.reduce((a, b) => a + b, 0) / t.chains.length) : null,
       damage_ratio: t.taken > 0 ? round2(t.dealt / t.taken) : null,
@@ -137,42 +169,14 @@ class Coach {
         applied: next > cur ? null : 'forward_pressure_bonus is at its maximum',
       });
     }
-    if (enough && m.hits >= 40 && m.crit_pct !== null && m.crit_pct < LIMITS.crit) {
-      const crit = Number(rw.falling_crit_bonus) || 0;
-      const jump = Number(rw.empty_jump_penalty) || 0;
-      const nextCrit = round2(Math.min(5, crit * 1.25 + 0.2));
-      const nextJump = round2(Math.max(-1, jump * 1.5 - 0.05));
-      out.push({
-        id: 'crit_conversion',
-        severity: m.crit_pct < 4 ? 'high' : 'medium',
-        title: 'Low crit conversion',
-        detail: `Only ${m.crit_pct}% of landed hits are falling crits (${m.empty_jumps} empty jumps in the window).`,
-        metric: { label: 'Falling crits per hit', unit: '%', before: m.crit_pct, target: Math.max(LIMITS.crit + 5, Math.round(m.crit_pct + 8)), better: 'up', max: 100 },
-        fix: nextCrit > crit || nextJump < jump
-          ? { label: `Raise falling crit ${crit} -> ${nextCrit}, empty jump ${jump} -> ${nextJump}`, rewards: { falling_crit_bonus: nextCrit, empty_jump_penalty: nextJump } }
-          : null,
-        applied: null,
-      });
-    }
+    const cb = ctx.combat || {};
+    if (enough && m.hits >= 40 && m.crit_pct !== null && m.crit_pct < LIMITS.crit) out.push(critConversion(m, rw, cb));
     const recent = this.metrics(RECENT);
     const enoughRecent = recent.engagements >= RECENT;
-    if (enoughRecent && recent.swings >= 30 && recent.hit_pct !== null && recent.hit_pct < LIMITS.low_hit) {
-      const gateOn = ((ctx.combat || {}).smart_swing_gate) !== false;
-      const miss = Number(rw.missed_swing_penalty);
-      const need = !gateOn || !(miss <= -0.18);
-      const nextMiss = Math.min(-0.18, Number.isFinite(miss) ? miss : -0.18);
-      const fixRewards = { missed_swing_penalty: nextMiss };
-      const early = Number(rw.early_swing_penalty);
-      if (!(Number.isFinite(early) && early < nextMiss)) fixRewards.early_swing_penalty = round2(Math.max(-2, nextMiss - 0.1)); // spam-clicking keeps costing more than a miss
-      out.push({
-        id: 'low_hit_pct',
-        severity: recent.hit_pct < 15 ? 'high' : 'medium',
-        title: 'Excessive Out-of-Range Swings (Low Hit %)',
-        detail: `Only ${recent.hit_pct}% of swings landed in the last ${recent.engagements} rounds (${recent.hits} / ${recent.swings}): the brain is air-clicking out of reach or off aim, which resets the weapon cooldown before it arrives.`,
-        metric: { label: 'Hit %', unit: '%', before: recent.hit_pct, target: 50, better: 'up', max: 100 },
-        fix: need ? { label: 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards: fixRewards, settings: { combat: { smart_swing_gate: true } } } : null,
-        applied: need ? null : 'Smart Swing Gate is on and missed_swing_penalty is -0.18 or stronger: give it a few rollouts',
-      });
+    if (enoughRecent && recent.swings >= 30 && recent.hit_pct !== null && recent.hit_pct < LIMITS.low_hit) out.push(lowHitPct(recent, rw, cb));
+    if (enough && m.damage_ratio !== null && m.damage_ratio < LIMITS.dmg_ratio && m.hits_taken >= 20) {
+      const f = comboLocked(m, rw);
+      if (f) out.push(f);
     }
     if (enoughRecent && recent.hits >= 20 && recent.hit_pct !== null && recent.hit_pct > LIMITS.passive_hit && recent.hits_per_min !== null && recent.hits_per_min < LIMITS.passive_hpm) {
       const fp = Number(rw.forward_pressure_bonus) || 0;
@@ -212,13 +216,163 @@ class Coach {
     if (anti) out.push(anti);
     const rb = stabilityRollback(ctx.stability, ctx.stability_cfg);
     if (rb) out.push(rb);
-    return out;
+    return out.map((f) => pruneFix(f, ctx));
   }
 
   summary(ctx = {}) {
     const metrics = this.metrics();
     return { window: this.window, min_engagements: this.min, since: this.since, metrics, recent: this.metrics(RECENT), findings: this.findings(ctx) };
   }
+}
+
+const num = (v, fallback = null) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? fallback : Number(v));
+const softJump = (v) => round2(Math.max(EMPTY_JUMP_FLOOR, v)); // never harsher than -0.12
+
+/**
+ * Low crit conversion, root cause from the jump telemetry:
+ *   jump-freeze: empty_jump_penalty <= -0.15 or fewer than 10 empty jumps in the window -> the brain stopped jumping, so soften the
+ *     empty-jump cost to -0.04 (never makes it harsher) and pay 2.5 per falling crit;
+ *   jumping but swinging early (still rising, or below the charge) -> keep the empty-jump cost gentle (-0.06 at most), make the
+ *     Smart Swing Gate wait for 0.92 charge and nudge the falling-crit reward up by 0.5 (max 3.0).
+ */
+function critConversion(m, rw, cb) {
+  const crit = num(rw.falling_crit_bonus, 0);
+  const jump = num(rw.empty_jump_penalty, 0);
+  const freeze = jump <= LIMITS.harsh_jump || m.empty_jumps < LIMITS.jump_freeze;
+  let rewards;
+  let settings = null;
+  let cause;
+  if (freeze) {
+    rewards = { empty_jump_penalty: softJump(Math.max(jump, -0.04)), falling_crit_bonus: round2(Math.max(crit, 2.5)) };
+    cause = jump <= LIMITS.harsh_jump
+      ? `jump-freeze: the empty-jump penalty (${jump}) is so harsh the brain stopped jumping`
+      : `jump-freeze: only ${m.empty_jumps} empty jumps in the window, the brain barely jumps`;
+  } else {
+    rewards = { empty_jump_penalty: softJump(Math.max(jump, -0.06)), falling_crit_bonus: round2(Math.min(3, Math.max(crit, crit + 0.5))) };
+    settings = { combat: { min_attack_charge: round2(Math.max(num(cb.min_attack_charge, 0.9), 0.92)) } };
+    cause = `the brain jumps (${m.empty_jumps} empty jumps) but swings before the fall` +
+      `${m.rising_swings ? ` (${m.rising_swings} swings while still rising` : ' ('}${m.early_pct !== null ? `, ${m.early_pct}% early swings)` : ')'}`;
+  }
+  const label = freeze
+    ? `Soften empty-jump penalty ${jump} -> ${rewards.empty_jump_penalty}, falling crit ${crit} -> ${rewards.falling_crit_bonus}`
+    : `Falling crit ${crit} -> ${rewards.falling_crit_bonus}, min attack charge 0.92, gentle empty-jump penalty`;
+  return {
+    id: 'crit_conversion',
+    severity: m.crit_pct < 4 ? 'high' : 'medium',
+    title: 'Low Crit Conversion',
+    cause: freeze ? 'jump_freeze' : 'early_air_swing',
+    detail: `Only ${m.crit_pct}% of landed hits are falling crits. Root cause: ${cause}.`,
+    metric: { label: 'Falling crits per hit', unit: '%', before: m.crit_pct, target: Math.max(LIMITS.crit + 5, Math.round(m.crit_pct + 8)), better: 'up', max: 100 },
+    fix: { label, rewards, ...(settings ? { settings } : {}) },
+    applied: 'the crit rewards and the swing gate already match this diagnosis: give it a few rollouts',
+  };
+}
+
+/**
+ * Low HIT %, root cause from why the swings miss: Smart Swing Gate on + missed_swing_penalty -0.18 always, plus the fix for the
+ * dominant miss: off-cone (aim drift), out of reach (reach clipping) or clicks into the enemy's hurtTime immunity (spam).
+ */
+function lowHitPct(recent, rw, cb) {
+  const miss = num(rw.missed_swing_penalty, -0.18);
+  const nextMiss = Math.min(-0.18, miss);
+  const rewards = { missed_swing_penalty: nextMiss };
+  const early = num(rw.early_swing_penalty, null);
+  if (!(miss <= -0.18) && !(early !== null && early < nextMiss)) rewards.early_swing_penalty = round2(Math.max(-2, nextMiss - 0.1)); // spam-clicking keeps costing more than a miss
+  const combat = { smart_swing_gate: true };
+  const causes = [
+    ['aim_drift', recent.off_cone_misses, 'aim drift: clicks with the crosshair off the hitbox'],
+    ['reach_clipping', recent.out_of_reach_misses, 'reach clipping: clicks from just out of reach'],
+    ['hurt_time_spam', recent.immune_clicks, "hurtTime spam: clicks into the enemy's hit immunity"],
+  ].sort((x, y) => y[1] - x[1]);
+  const [cause, count, text] = causes[0];
+  if (count > 0) {
+    if (cause === 'aim_drift') {
+      combat.swing_aim_cone_deg = 20;
+      rewards.crosshair_lock_per_tick = round2(Math.max(num(rw.crosshair_lock_per_tick, 0), 0.06));
+    } else if (cause === 'reach_clipping') {
+      combat.max_swing_reach = 3.15;
+      rewards.spacing_max = 2.8; // "ideal distance (farthest)"
+      if (num(rw.spacing_min, 2.35) > 2.8) rewards.spacing_min = 2.35;
+    } else {
+      rewards.w_tap_combo_bonus = round2(Math.max(num(rw.w_tap_combo_bonus, 0), 1.65));
+    }
+  }
+  const root = count > 0
+    ? `${text} (${recent.off_cone_misses} off-cone, ${recent.out_of_reach_misses} out of reach, ${recent.immune_clicks} into hurtTime)`
+    : 'no single miss type dominates';
+  return {
+    id: 'low_hit_pct',
+    severity: recent.hit_pct < 15 ? 'high' : 'medium',
+    title: 'Excessive Out-of-Range Swings (Low Hit %)',
+    cause: count > 0 ? cause : 'mixed',
+    detail: `Only ${recent.hit_pct}% of swings landed in the last ${recent.engagements} rounds (${recent.hits} / ${recent.swings}). Root cause: ${root}.`,
+    metric: { label: 'Hit %', unit: '%', before: recent.hit_pct, target: 50, better: 'up', max: 100 },
+    fix: { label: count > 0 ? `Smart Swing Gate + missed-swing penalty -0.18, fix the ${cause.replace(/_/g, ' ')}` : 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards, settings: { combat } },
+    applied: 'Smart Swing Gate, missed_swing_penalty and the miss-specific values already match this diagnosis: give it a few rollouts',
+  };
+}
+
+/** Combo-locked (damage ratio < 0.75): few jump-resets -> jump-reset + strafe rewards; backing off -> softer damage cost + pressure. */
+function comboLocked(m, rw) {
+  const lowReset = m.jump_reset_pct !== null && m.jump_reset_pct < LIMITS.jump_reset;
+  const retreats = m.retreat_pct !== null && m.retreat_pct >= LIMITS.retreat;
+  if (!lowReset && !retreats) return null;
+  const rewards = {};
+  const why = [];
+  if (lowReset) {
+    rewards.jump_reset_bonus = round2(Math.max(num(rw.jump_reset_bonus, 0), 1.15));
+    rewards.strafe_switch_bonus = round2(Math.max(num(rw.strafe_switch_bonus, 0), 0.09));
+    why.push(`only ${m.jump_reset_pct}% of hits taken are jump-reset`);
+  }
+  if (retreats) {
+    rewards.damage_taken = round2(Math.max(num(rw.damage_taken, -0.8), -0.4)); // "taking damage penalty": a softer cost stops the flinch
+    rewards.forward_pressure_bonus = round2(Math.max(num(rw.forward_pressure_bonus, 0), 0.75));
+    why.push(`it backs off ${m.retreat_pct}% of the time after a hit`);
+  }
+  return {
+    id: 'combo_locked',
+    severity: m.damage_ratio < 0.5 ? 'high' : 'medium',
+    title: 'Combo-Locked (Low Damage Ratio)',
+    cause: lowReset && retreats ? 'both' : lowReset ? 'low_jump_reset' : 'retreating',
+    detail: `The brain deals ${m.damage_ratio}x the damage it takes. Root cause: ${why.join(' and ')}.`,
+    metric: { label: 'Damage dealt / taken', unit: 'x', before: m.damage_ratio, target: 1, better: 'up', max: 2 },
+    fix: { label: lowReset ? 'Reward jump-resets and strafe switches' : 'Softer damage cost, keep forward pressure', rewards },
+    applied: 'the jump-reset / pressure rewards already match this diagnosis: give it a few rollouts',
+  };
+}
+
+const sameValue = (a, b) => {
+  const x = Number(a);
+  const y = Number(b);
+  if (typeof a !== 'boolean' && typeof b !== 'boolean' && Number.isFinite(x) && Number.isFinite(y) && a !== null && b !== null) return Math.abs(x - y) < EPS;
+  return a === b;
+};
+
+/**
+ * No-op guard: drops every fix value that is already set (rewards: ctx.rewards, settings: the ctx section, e.g. ctx.combat) and
+ * removes the fix when nothing is left, so the dashboard never offers "5 -> 5". A finding without a fix keeps its `applied` note.
+ */
+function pruneFix(f, ctx = {}) {
+  if (!f || !f.fix || f.fix.auto_optimize) return f;
+  const rw = ctx.rewards || {};
+  const sections = { combat: ctx.combat || {}, league: ctx.league || {}, stability: ctx.stability_cfg || {} };
+  const fix = { ...f.fix };
+  if (fix.rewards) {
+    fix.rewards = Object.fromEntries(Object.entries(fix.rewards).filter(([k, v]) => !sameValue(rw[k], v)));
+    if (!Object.keys(fix.rewards).length) delete fix.rewards;
+  }
+  if (fix.settings) {
+    const out = {};
+    for (const [sec, vals] of Object.entries(fix.settings)) {
+      const cur = sections[sec] || {};
+      const kept = Object.fromEntries(Object.entries(vals || {}).filter(([k, v]) => !(k in cur) || !sameValue(cur[k], v)));
+      if (Object.keys(kept).length) out[sec] = kept;
+    }
+    if (Object.keys(out).length) fix.settings = out;
+    else delete fix.settings;
+  }
+  if (!fix.rewards && !fix.settings) return { ...f, fix: null, applied: f.applied || 'already applied' };
+  return { ...f, fix, applied: null };
 }
 
 /**
@@ -275,4 +429,4 @@ function stabilityRollback(stab, cfg = {}) {
   };
 }
 
-module.exports = { Coach, antiOverfit, stabilityRollback, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };
+module.exports = { Coach, antiOverfit, stabilityRollback, pruneFix, critConversion, lowHitPct, comboLocked, EMPTY_JUMP_FLOOR, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };

@@ -1339,6 +1339,21 @@ $('screen-nameplate').addEventListener('change', async (e) => {
     status('screen-status', err.message, 'err');
   }
 });
+// Fix Raw Input in options.txt (POST /api/screen/rawinput/fix -> rl/keybinds.py fix_raw_input): rawMouseInput:false, original backed up
+$('screen-rawinput-fix').addEventListener('click', async () => {
+  const b = $('screen-rawinput-fix');
+  b.disabled = true;
+  try {
+    const r = await post('/api/screen/rawinput/fix', {});
+    status('screen-rawinput-status', r.message, 'ok');
+    status('screen-status', r.message, 'ok');
+    if (r.raw_mouse_input === false) setTimeout(() => { $('screen-rawinput').hidden = true; }, 4000);
+  } catch (err) {
+    status('screen-rawinput-status', err.message, 'err');
+  } finally {
+    b.disabled = false;
+  }
+});
 function showScreenBinds(b) {
   if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
   if (typeof b.auto_search === 'boolean') $('screen-search').checked = b.auto_search;
@@ -1347,6 +1362,7 @@ function showScreenBinds(b) {
   if (b.fps && document.activeElement !== $('screen-fps')) $('screen-fps').value = String(b.fps);
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
   $('screen-rawinput').hidden = b.raw_mouse_input !== true; // options.txt rawMouseInput:true -> "set Raw Input: OFF" banner
+  $('screen-rawinput-fix').hidden = !b.found; // only when an options.txt was found
   const table = $('screen-binds');
   table.textContent = '';
   for (const k of b.keys || []) {
@@ -3056,10 +3072,32 @@ $('skill-form').addEventListener('submit', async (e) => {
 });
 document.querySelector('[data-tab="skills"]').addEventListener('click', () => loadSkills().catch((e) => status('skills-status', e.message, 'err')));
 
+// Warm-Start Fresh Brain from Replays: a fresh 0-step brain behaviour-cloned on replays/human_demos/ (POST /api/models/warmstart)
+$('brain-warmstart').addEventListener('click', async () => {
+  const input = $('brain-new-name');
+  const name = input.value.trim();
+  if (!name || !input.checkValidity()) {
+    input.reportValidity();
+    status('brains-status', 'Type a name for the warm-started brain first.', 'err');
+    return;
+  }
+  const b = $('brain-warmstart');
+  b.disabled = true;
+  status('brains-status', `warm-starting "${name}" from your recorded duels (this can take a few minutes)...`);
+  try {
+    status('brains-status', (await post('/api/models/warmstart', { name })).message, 'ok');
+    input.value = '';
+    await loadBrains();
+  } catch (err) {
+    status('brains-status', err.message, 'err');
+  } finally {
+    b.disabled = false;
+  }
+});
 $('brain-new').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('brain-new-name').value.trim();
-  status('brains-status', `creating "${name}"...`);
+  status('brains-status', `creating fresh brain "${name}" (0 steps, tuning snapshot saved)...`);
   try {
     status('brains-status', (await post('/api/models/create', { name })).message, 'ok');
     $('brain-new-name').value = '';
@@ -3245,14 +3283,14 @@ async function loadCoach() {
   } else if (m.engagements && !d.findings.length) {
     list.innerHTML = '<li class="ok"><b>No problems found</b><span class="meta">Spacing, cooldown discipline, pressure and crits all look healthy in the last engagements.</span></li>';
   }
-  advisor.list = d.suggestions || [];
+  advisor.list = advisorChanges(d.suggestions);
   for (const f of d.findings) {
     const li = document.createElement('li');
     li.className = `sev-${f.severity}`;
     li.innerHTML = '<b></b><span class="meta"></span>';
     li.querySelector('b').textContent = f.title;
     li.querySelector('.meta').textContent = f.applied ? `${f.detail} ${f.applied}.` : f.detail;
-    if (f.fix) {
+    if (f.fix && advisor.list.some((x) => x.id === f.id)) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'primary';
@@ -3275,10 +3313,22 @@ const advisor = { list: [], id: null };
 const ADVISOR_SEEN = 'pvprl.advisor.seen';
 const ADVISOR_AUTO = 'pvprl.advisor.auto';
 const advisorValue = (v) => (v === null || v === undefined ? '--' : typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeof v === 'number' ? fmt(v) : String(v));
+/** Suggestions that would really change a value: rows with |current - suggested| < 1e-6 are dropped, an empty one is never shown. */
+function advisorChanges(list) {
+  return (list || []).map((sug) => ({ ...sug, diffs: (sug.diffs || []).filter((d) => !advisorNoop(d.current, d.suggested)) })).filter((sug) => sug.diffs.length);
+}
+function advisorNoop(cur, next) {
+  if (cur === null || cur === undefined) return false;
+  if (typeof cur === 'number' && typeof next === 'number') return Math.abs(cur - next) < 1e-6;
+  return JSON.stringify(cur) === JSON.stringify(next);
+}
 function openAdvisor(id) {
-  const list = advisor.list;
+  const list = advisor.list = advisorChanges(advisor.list);
   const sug = list.find((x) => x.id === id) || list[0];
-  if (!sug) return false;
+  if (!sug) {
+    $('advisor-dialog').hidden = true; // nothing would change: no modal
+    return false;
+  }
   advisor.id = sug.id;
   $('advisor-title').textContent = sug.title;
   $('advisor-sentence').textContent = sug.sentence;
@@ -3348,7 +3398,7 @@ setInterval(async () => {
   if (document.querySelector('.modal:not([hidden]), dialog[open]')) return;
   try {
     const d = paneOpen('coach') ? { suggestions: advisor.list } : await fetch('/api/coach', { cache: 'no-store' }).then((r) => r.json());
-    advisor.list = d.suggestions || [];
+    advisor.list = advisorChanges(d.suggestions);
     const seen = new Set(JSON.parse(sessionStorage.getItem(ADVISOR_SEEN) || '[]'));
     const fresh = advisor.list.find((x) => !seen.has(x.id));
     if (fresh) openAdvisor(fresh.id);
@@ -3682,6 +3732,29 @@ async function gauntletCard(name) {
   const h = (await r.json()).history || [];
   return h.length ? h[h.length - 1] : null;
 }
+/** Compare Brains > Tuning Diff (GET /api/models/tuning-diff): only the rewards / combat values that differ between A and B. */
+async function renderTuningDiff(pick) {
+  const body = $('cmp-tuning').tBodies[0];
+  const note = $('cmp-tuning-note');
+  if (!pick[0] || !pick[1]) {
+    body.innerHTML = '';
+    return;
+  }
+  if (pick[0].name === pick[1].name) {
+    body.innerHTML = '<tr class="none"><td colspan="3">Pick two different brains to see their tuning diff.</td></tr>';
+    return;
+  }
+  const r = await fetch(`/api/models/tuning-diff?a=${encodeURIComponent(pick[0].name)}&b=${encodeURIComponent(pick[1].name)}`, { cache: 'no-store' });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'tuning diff failed');
+  const src = (v) => (v === 'tuning_snapshot' ? 'tuning snapshot' : v === 'rewards_snapshot' ? 'rewards only' : 'no snapshot');
+  note.textContent = `A: ${src(d.sources[0])}, B: ${src(d.sources[1])}. Only the values that differ are listed.`;
+  const val = (v) => (v === null || v === undefined ? '--' : typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeof v === 'number' ? fmt(v) : String(v));
+  const label = (row) => ((row.kind === 'reward' ? rewardMeta : combatMeta)[row.key] || {}).label || row.key;
+  body.innerHTML = '<tr><th>Value</th><th class="a">A</th><th class="b">B</th></tr>' + (d.rows.length
+    ? d.rows.map((row) => `<tr title="${esc(row.key)}"><td class="k">${esc(label(row))}</td><td class="diff-hi">${esc(val(row.a))}</td><td class="diff-hi">${esc(val(row.b))}</td></tr>`).join('')
+    : `<tr class="none"><td colspan="3">${d.sources.every(Boolean) ? 'Identical tuning.' : 'Nothing to compare: a brain has no tuning snapshot yet (create one with + Fresh Brain).'}</td></tr>`);
+}
 async function renderCompare() {
   const pick = [$('cmp-a').value, $('cmp-b').value].map((n) => cmpBrains.find((m) => m.name === n) || null);
   const cards = await Promise.all(pick.map((m) => (m ? gauntletCard(m.name) : null)));
@@ -3701,6 +3774,7 @@ async function renderCompare() {
   $('cmp-table').tBodies[0].innerHTML = '<tr><th></th><th class="a">A</th><th class="b">B</th></tr>' +
     `<tr><td>Brain</td><td>${esc(pick[0] ? pick[0].name : '--')}</td><td>${esc(pick[1] ? pick[1].name : '--')}</td></tr>` +
     rows.map(([label, f]) => `<tr><td>${esc(label)}</td><td>${esc(f(pick[0], cards[0]))}</td><td>${esc(f(pick[1], cards[1]))}</td></tr>`).join('');
+  renderTuningDiff(pick).catch(() => {});
   // radar: every axis scaled to 0..1
   const axes = [
     ['Elo', (m) => (m && m.elo !== null ? clamp(m.elo / 3500, 0, 1) : 0)],

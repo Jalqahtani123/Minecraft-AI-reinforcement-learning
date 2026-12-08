@@ -109,6 +109,7 @@ const CANONICAL_SETTINGS = deepFreeze({
     "max_swing_reach": 3.15,
     "min_attack_charge": 0.9,
     "swing_aim_cone_deg": 20,
+    "simulated_ping_ms": 0,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -503,8 +504,32 @@ const LEGACY_REWARD_DEFAULTS = {
 };
 const ORDERED_REWARD_PAIRS = [['spacing_min', 'spacing_max', (a, b) => a <= b], ['early_swing_penalty', 'missed_swing_penalty', (a, b) => a < b]];
 
-/** Moves renamed reward keys and old shipped default values in a user's rewards.json in place. Returns the number of keys changed. */
-function migrateLegacyRewards(local, defaults = CANONICAL_REWARDS) {
+// A value the Live AI Combat Coach applied (POST /api/coach/fix) is recorded in settings.json `coach_pins` ({rewards: {key: value},
+// settings: {'section.key': value}}) so a later start never "migrates" it back: e.g. missed_swing_penalty -0.18 or
+// early_swing_penalty -0.28 are also old shipped defaults, but once the coach set them on purpose they stay.
+const pinned = (pins, key, value) => !!pins && Object.prototype.hasOwnProperty.call(pins, key) && sameValue(pins[key], value);
+
+/** settings.json coach_pins of a config folder (never throws). */
+function coachPins(dir = CONFIG_DIR) {
+  const s = readObject(path.join(dir, 'settings.json'));
+  const p = s && isObj(s.coach_pins) ? s.coach_pins : {};
+  return { rewards: isObj(p.rewards) ? p.rewards : {}, settings: isObj(p.settings) ? p.settings : {} };
+}
+
+/** Records Coach-applied values in settings `coach_pins` (in place; a rewards / settings patch as POST /api/coach/fix applies it). */
+function pinCoachValues(settings, fix = {}) {
+  const pins = isObj(settings.coach_pins) ? settings.coach_pins : {};
+  pins.rewards = { ...(isObj(pins.rewards) ? pins.rewards : {}), ...(fix.rewards || {}) };
+  const flat = isObj(pins.settings) ? { ...pins.settings } : {};
+  for (const [sec, vals] of Object.entries(fix.settings || {})) for (const [k, v] of Object.entries(vals || {})) flat[`${sec}.${k}`] = v;
+  pins.settings = flat;
+  settings.coach_pins = pins;
+  return pins;
+}
+
+/** Moves renamed reward keys and old shipped default values in a user's rewards.json in place. Returns the number of keys changed.
+ *  pins: coach-applied {key: value} that are kept even when they equal an old shipped default. */
+function migrateLegacyRewards(local, defaults = CANONICAL_REWARDS, pins = null) {
   let n = 0;
   for (const [old, [key, oldDefault]] of Object.entries(LEGACY_REWARD_KEYS)) {
     if (!(old in local)) continue;
@@ -515,7 +540,7 @@ function migrateLegacyRewards(local, defaults = CANONICAL_REWARDS) {
   }
   const before = {};
   for (const [key, olds] of Object.entries(LEGACY_REWARD_DEFAULTS)) {
-    if (!olds.includes(local[key]) || defaults[key] === undefined || olds.includes(defaults[key])) continue;
+    if (!olds.includes(local[key]) || defaults[key] === undefined || olds.includes(defaults[key]) || pinned(pins, key, local[key])) continue;
     before[key] = local[key];
     local[key] = defaults[key];
   }
@@ -555,7 +580,7 @@ const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const LEGACY_SETTING_KEYS = [['combat', 'crit_assist', 'crit_timing_assist', true]];
 
 /** Moves old shipped defaults in a user's settings.json to the current defaults in place. Returns the number of keys changed. */
-function migrateLegacySettings(local, defaults = CANONICAL_SETTINGS) {
+function migrateLegacySettings(local, defaults = CANONICAL_SETTINGS, pins = null) {
   let n = 0;
   for (const [section, old, key, oldDefault] of LEGACY_SETTING_KEYS) {
     const s = local[section];
@@ -567,7 +592,7 @@ function migrateLegacySettings(local, defaults = CANONICAL_SETTINGS) {
   for (const [section, key, oldDefault] of LEGACY_SETTING_DEFAULTS) {
     const s = local[section];
     if (!isObj(s) || !sameValue(s[key], oldDefault) || !isObj(defaults[section]) || defaults[section][key] === undefined) continue;
-    if (sameValue(defaults[section][key], oldDefault)) continue;
+    if (sameValue(defaults[section][key], oldDefault) || pinned(pins, `${section}.${key}`, s[key])) continue;
     s[key] = clone(defaults[section][key]);
     n += 1;
   }
@@ -639,7 +664,8 @@ function ensureConfig(dir = CONFIG_DIR) {
         writeJsonAtomic(file, def);
         report[`${name}.json`] = had ? 'restored' : 'created';
       } else {
-        const moved = name === 'rewards' ? migrateLegacyRewards(local, def) : migrateLegacySettings(local, def);
+        const pins = coachPins(dir); // Coach-applied values are never migrated back
+        const moved = name === 'rewards' ? migrateLegacyRewards(local, def, pins.rewards) : migrateLegacySettings(local, def, pins.settings);
         const added = mergeMissing(local, def) + moved;
         if (added) {
           writeJsonAtomic(file, local);
@@ -687,7 +713,7 @@ function updateSettings(file, mutate) {
 
 module.exports = {
   CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
-  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, LEGACY_REWARD_DEFAULTS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, LEGACY_SETTING_KEYS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+  mergeMissing, coachPins, pinCoachValues, migrateLegacyRewards, LEGACY_REWARD_KEYS, LEGACY_REWARD_DEFAULTS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, LEGACY_SETTING_KEYS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
 };
 
 // `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and

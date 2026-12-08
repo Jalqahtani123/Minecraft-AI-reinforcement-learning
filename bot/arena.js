@@ -52,6 +52,10 @@ const blankEvents = () => ({
   hit_select: false,
   strafe_switch: false,
   miss: false,
+  miss_reason: null, // air swing: out_of_reach | off_aim (Combat Coach root cause)
+  held: null, // click held by the Smart Swing Gate: out_of_reach | off_aim | charging
+  rising_swing: false, // swung while the jump was still rising (no crit)
+  immune_hit: false, // the ray hit an enemy still in its hurtTime immunity (no damage, no shield)
   early_swing: false,
   shield_block: false,
   shield_disable: false,
@@ -477,6 +481,10 @@ class Arena {
         ev.w_tap_combo = hit && e.mech.w_tap_combo;
         ev.hit_select = hit && e.mech.hit_select;
         ev.miss = e.swing && !e.landed; // air swing
+        ev.miss_reason = ev.miss ? e.miss_reason || 'off_aim' : null;
+        ev.held = e.held || null;
+        ev.rising_swing = e.swing && !!e.rising_swing && !e.crit;
+        ev.immune_hit = e.landed && !!victim && !(victim.damage > 0) && !(e.targetBlocking && e.weapon !== 'axe');
         ev.early_swing = e.swing && !!e.early_swing; // swung below the Min swing charge (0.90)
         ev.jump_reset = e.jump_reset;
         ev.strafe_switch = e.strafe_switch;

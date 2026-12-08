@@ -91,6 +91,7 @@
     "max_swing_reach": 3.15,
     "min_attack_charge": 0.9,
     "swing_aim_cone_deg": 20,
+    "simulated_ping_ms": 0,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,

@@ -7,7 +7,7 @@ const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
 const { ServerClock, GameClock, gameClockFor, lockstepOn, lockstepPhysics, serverKey, WALL_CLOCK } = require('./clock');
-const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, MIN_SWING_CHARGE } = require('./mechanics');
+const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, MIN_SWING_CHARGE, pingDelayTicks } = require('./mechanics');
 const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
@@ -26,6 +26,9 @@ const blankPending = () => ({
   mech: { w_tap_combo: false, sprint_crit: false, hit_select: false, combo: 0 },
   early_swing: false, // swung below combat.min_attack_cooldown (0.90: the vanilla crit / sprint-knockback threshold)
   charge: 0, // attack charge at the last swing (Combat Coach: cooldown accuracy)
+  miss_reason: null, // an air swing: out_of_reach (farther than combat.reach) | off_aim (in reach, crosshair off the hitbox)
+  held: null, // a click the Smart Swing Gate held: out_of_reach | off_aim | charging (Combat Coach root cause)
+  rising_swing: false, // swung while airborne and still rising: the jump was not yet falling, so no crit (Combat Coach)
   jump_reset: false,
   strafe_switch: false,
   forward_pressure: false, // W again right after landing a hit
@@ -119,6 +122,7 @@ class Agent extends EventEmitter {
     this.lastHurtAt = -Infinity;
     this.lastMissAt = -Infinity;
     this.lastRayHit = false;
+    this.pingQueue = []; // combat.simulated_ping_ms: decoded controls waiting to reach the server (oldest first)
     this.lastGate = null; // why the Smart Swing Gate held the last click (out_of_reach | off_aim | charging), null = it swung
     this.blocking = false;
     this.shieldDisabledUntil = 0;
@@ -597,6 +601,14 @@ class Agent extends EventEmitter {
     const me = this.entity();
     if (!bot || !me || !this.alive || this.eliminated || this.paused) return;
     const now = this.now();
+    // Simulated ping: the controls decided now are applied `lag` ticks later (the previous ones stay held meanwhile)
+    const lag = pingDelayTicks((this.cfg.combat || {}).simulated_ping_ms);
+    if (lag > 0) {
+      this.pingQueue.push(d);
+      if (this.pingQueue.length > lag + 1) this.pingQueue.splice(0, this.pingQueue.length - lag - 1); // the setting was lowered
+      if (this.pingQueue.length <= lag) return;
+      d = this.pingQueue.shift();
+    } else if (this.pingQueue.length) this.pingQueue.length = 0;
     try {
       this._updateFall(me);
       const geo = target && target.position ? O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position) : null;
@@ -635,7 +647,7 @@ class Agent extends EventEmitter {
       bot.setControlState('right', !!moves.right);
       bot.setControlState('jump', !!moves.jump);
       bot.setControlState('sprint', !!(moves.sprint && moves.forward));
-      const latencyMs = (Number(this.cfg.reaction_delay_ticks ?? 1) || 0) * 50;
+      const latencyMs = (Number(this.cfg.reaction_delay_ticks ?? 1) || 0) * 50 + lag * 50;
       const m = this.mech.onControls(now, moves, { onGround: !!me.onGround, dist: geo ? geo.dist : Infinity, latencyMs });
       for (const k of ['jump_reset', 'strafe_switch', 'forward_pressure', 'retreat', 'empty_jump']) if (m[k]) this.pending[k] = true;
 
@@ -702,7 +714,10 @@ class Agent extends EventEmitter {
     // full charge for the tick the enemy steps into reach (an axe breaking a raised shield may swing early)
     const gate = swingGate(this._gateState(me, target, dist, charge, blocked), c);
     this.lastGate = gate.reason;
-    if (!gate.allow) return;
+    if (!gate.allow) {
+      this.pending.held = gate.reason;
+      return;
+    }
     if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
     this.pending.charge = charge;
     if (isEarlySwing(charge, c.min_attack_cooldown ?? MIN_SWING_CHARGE)) this.pending.early_swing = true;
@@ -711,6 +726,7 @@ class Agent extends EventEmitter {
       this.restoreWeapon = true;
     }
     this.pending.swing = true;
+    if (!me.onGround && me.velocity && me.velocity.y > 0) this.pending.rising_swing = true;
     this.mech.onSwing(now);
     const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
     const hit = target && target.position ? O.rayHitsAabb(eye, O.lookDir(me.yaw, me.pitch), target.position, c.reach, c.hitbox_margin) : null;
@@ -742,6 +758,7 @@ class Agent extends EventEmitter {
       this.bot.attack(target);
     } else {
       this.bot.swingArm('right');
+      this.pending.miss_reason = dist > (c.reach ?? 3) ? 'out_of_reach' : 'off_aim';
       this.lastMissAt = now;
     }
     this.lastAttackAt = now;

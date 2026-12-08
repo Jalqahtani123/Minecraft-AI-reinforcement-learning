@@ -172,7 +172,8 @@ module.exports = String.raw`<!doctype html>
           <!-- shown when Minecraft's options.txt has rawMouseInput:true (rl.keybinds raw_mouse_input) -->
           <p id="screen-rawinput" class="screen-warn" role="alert" hidden><b>Raw Input is ON in Minecraft.</b> It can make the camera ignore or
             misread the mouse movement Screen Control sends. In Minecraft set <b>Options &rarr; Controls &rarr; Mouse Settings &rarr; Raw Input: OFF</b>,
-            then start Screen Control.</p>
+            then start Screen Control. <button type="button" id="screen-rawinput-fix" class="primary" data-control title="Writes rawMouseInput:false into Minecraft's options.txt on this PC (the original is kept once as options.txt.mcrl-backup). Close Minecraft first: it re-saves options.txt when it closes.">Fix Raw Input in options.txt</button>
+            <span id="screen-rawinput-status" class="status" role="status"></span></p>
           <ol class="steps">
             <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Use the arena hotbar: 1 sword, 2 axe, 3 bow, 4 wind charge, 5 pearl, 6 cobweb, 7 golden apple, 8 healing, 9 buff potion (shield in your off-hand); only the items you carry are used.</span></li>
             <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
@@ -406,7 +407,8 @@ module.exports = String.raw`<!doctype html>
           </div>
           <form id="brain-new" class="inline" autocomplete="off">
             <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
-            <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
+            <button type="submit" id="brain-fresh" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps) and saves the current rewards + combat tuning in its metadata.json (tuning_snapshot). Use Duplicate to copy an existing one.">+ Fresh Brain (0 Steps)</button>
+            <button type="button" id="brain-warmstart" data-control title="Creates a fresh 0-step brain with this name and behaviour-clones it on your recorded duels in replays/human_demos/ (Learn From My Duels / Record Takeover), so self-play starts from your moves instead of random ones. No existing brain is changed.">Warm-Start Fresh Brain from Replays</button>
           </form>
           <div class="starter" id="brains-starter-box" hidden><span>models/ has no brain yet.</span><button type="button" class="primary btn-starter" id="brains-starter" title="Creates starter_brain (fresh, untrained weights) and makes it active, or restores your brains from the external backup when it has any">Initialize Starter Brain</button><span class="status starter-status" role="status"></span></div>
           <div class="hub-stage" id="hub-stage" data-control>
@@ -759,6 +761,9 @@ module.exports = String.raw`<!doctype html>
     <canvas id="cmp-radar" height="260" aria-label="Radar chart of the two brains"></canvas>
     <table class="rbreak cmp" id="cmp-table"><tbody></tbody></table>
     <p class="hint">Hit %, Win %, Early-Swing % and Avg Combo come from the brain's last autosave; the tier from its latest 50-Match Pro Gauntlet.</p>
+    <h3 class="cmp-h">Tuning Diff</h3>
+    <p class="hint" id="cmp-tuning-note">The rewards and combat values each brain was created / last saved with (metadata.json tuning_snapshot, else rewards_snapshot.json).</p>
+    <table class="rbreak cmp cmp-tuning" id="cmp-tuning"><tbody></tbody></table>
   </div>
 </div>
 

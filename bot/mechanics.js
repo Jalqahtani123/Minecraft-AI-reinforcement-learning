@@ -214,4 +214,13 @@ function swingGate(state, combat = {}) {
   return { allow: true, reason: null };
 }
 
-module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, SWING_GATE_DEFAULTS, MIN_SWING_CHARGE };
+// Simulated ping (combat.simulated_ping_ms, 0-120 ms): the agent's controls reach the server this many whole ticks late
+// (50 ms per tick, rounded), on top of the observation-side reaction_delay_ticks. 0 = off (the Best Optimization default).
+const PING_LIMITS = { min: 0, max: 120 };
+function pingDelayTicks(ms) {
+  const v = Number(ms);
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return Math.round(Math.min(PING_LIMITS.max, v) / 50);
+}
+
+module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, SWING_GATE_DEFAULTS, MIN_SWING_CHARGE, pingDelayTicks, PING_LIMITS };

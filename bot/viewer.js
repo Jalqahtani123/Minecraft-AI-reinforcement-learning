@@ -25,6 +25,8 @@
 //   GET  /api/history?brain=             POST /api/models/clone {name}     (training_history charts, Clone Brain -> <name>_pro)
 //   POST /api/models/export {name}       POST /api/models/import {id, name?}   (portable exports/<brain>-<time>/ sharing, never in models/)
 //   POST /api/screen/roam {auto_search?, creator_hud?}                    (Roam / Hunter search + Creator HUD, live)
+//   GET  /api/models/tuning-diff?a=&b=   POST /api/models/warmstart {name}  (Compare Brains > Tuning Diff, warm-start from replays)
+//   POST /api/screen/rawinput/fix                                          (rawMouseInput:false in options.txt, this PC only)
 //   POST /api/auth {pin}                                                  (remote visitors)
 
 const fs = require('fs');
@@ -34,6 +36,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
 const { ROOT, persistRequireNameplate, updateSettings, readSettings } = require('./config');
+const { pinCoachValues } = require('./defaults');
 const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { proPresetList, resolvePro } = require('./pro_presets');
@@ -42,7 +45,7 @@ const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = requir
 const { tournamentOptions, validateParticipants, TOURNAMENT_MAX } = require('./tournament');
 const { parseCurriculumRequest, stageList, STAGE_IDS } = require('./curriculum');
 const { Share } = require('./share');
-const { Models } = require('./models');
+const { Models, tuningSnapshot, tuningDiff } = require('./models');
 const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
@@ -783,6 +786,14 @@ class Viewer {
         const shared = typeof this.models.exports === 'function' ? this.models.exports() : [];
         return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()), exports: shared });
       }
+      if (p === '/api/models/tuning-diff') {
+        // Compare Brains > Tuning Diff: the rewards / combat values that differ between two brains' tuning snapshots
+        const names = ['a', 'b'].map((k) => String(url.searchParams.get(k) || ''));
+        const list = this.models.brains();
+        const pick = names.map((n) => list.find((b) => b.name === n));
+        if (pick.some((b) => !b)) return send(res, 404, { error: 'Pick two brains that exist in models/.' });
+        return send(res, 200, { a: names[0], b: names[1], sources: pick.map((b) => (b.tuning ? b.tuning.source : null)), rows: tuningDiff(pick[0].tuning, pick[1].tuning) });
+      }
       if (p === '/api/coach') return send(res, 200, this.coachState());
       if (p === '/api/curriculum') return send(res, 200, this.curriculumState());
       const rec = () => m0().replays || NO_REPLAYS; // a bare manager (tests, older builds) has no recorder
@@ -1055,6 +1066,67 @@ class Viewer {
             : 'Learn From My Duels off: Fight Bot is a pure test again (saved)',
         };
       }
+      case '/api/models/warmstart': {
+        // Warm-Start Fresh Brain from Replays: a new 0-step brain (with its tuning_snapshot) behaviour-cloned on the recorded duels
+        // in replays/human_demos/ (python -m rl.demos finetune). Never touches an existing brain; a failed warm-start moves the
+        // just-created brain to the trash (restorable) so no half-made brain is left behind.
+        const name = String(body.name || '').trim();
+        if (!name) throw fail(400, 'Give the warm-started brain a name.');
+        if (['selfplay', 'scripted', 'mannequin', 'gauntlet', 'tournament'].includes(m.mode)) throw fail(409, 'Stop Training (or the running gauntlet / tournament) first.');
+        if (this._finetuning) throw fail(409, 'A fine-tune is already running.');
+        const demos = this.demosState();
+        if (demos && Number.isFinite(Number(demos.files)) && Number(demos.files) < 1) {
+          throw fail(409, 'No recorded duels yet: turn on Learn From My Duels in Fight Bot (or Record Takeover), fight the bot, then warm-start.');
+        }
+        this._finetuning = true;
+        let out = null;
+        let r;
+        try {
+          await this.models.create(name, this.runPython, { tuning: tuningSnapshot(this.rewards(), readSettings(this.settingsFile)) });
+          r = await this.runPython(['-m', 'rl.demos', 'finetune', name, '--json'], { timeoutMs: 30 * 60000 });
+          const line = String(r.stdout || '').trim().split(/\r?\n/).reverse().find((l) => l.startsWith('{'));
+          try {
+            out = line ? JSON.parse(line) : null;
+          } catch (_) {
+            out = null;
+          }
+        } finally {
+          this._finetuning = false;
+        }
+        if (!out || !out.ok) {
+          try {
+            this.models.softDelete(name);
+          } catch (_) { /* nothing to clean up */ }
+          throw fail(409, `Warm-start failed: ${(out && out.error) || String((r && (r.stderr || r.stdout)) || 'no output').trim().split(/\r?\n/).slice(-1)[0]}`);
+        }
+        this.models.setMeta(name, { warm_start: { t: out.t || new Date().toISOString(), files: out.files, samples: out.samples, agreement: out.agreement_after } });
+        const pct = (v) => `${Math.round(Number(v) * 1000) / 10}%`;
+        return {
+          ...this.models.list(),
+          warmstart: out,
+          message: `Warm-started ${name} from ${out.samples} steps of ${out.files} recorded duel(s): it matches your moves ${pct(out.agreement_after)} of the time. 0 training steps, tuning snapshot saved. Select it and start Training to polish it.`,
+        };
+      }
+      case '/api/screen/rawinput/fix': {
+        // Fix Raw Input in options.txt: rawMouseInput:true -> false (rl/keybinds.py fix_raw_input; atomic, original backed up once)
+        if (!this._isThisPc(req)) throw fail(403, 'Minecraft options.txt is on the host PC: fix Raw Input from http://localhost:3001 on that PC.');
+        const r = await this.runPython(['-m', 'rl.keybinds', '--fix-raw-input'], { timeoutMs: 15000 });
+        let out = null;
+        try {
+          out = JSON.parse(String(r.stdout || '').trim().split(/\r?\n/).pop());
+        } catch (_) {
+          out = null;
+        }
+        if (!out || !out.ok) throw fail(409, (out && out.error) || 'Could not read Minecraft options.txt.');
+        this._binds = null; // re-read the keybinds (the Raw Input banner goes away)
+        return {
+          ...out,
+          raw_mouse_input: false,
+          message: out.changed
+            ? `Raw Input set to OFF in ${out.path} (original kept as ${out.backup}). Close and reopen Minecraft if it is running: it re-saves options.txt when it closes.`
+            : 'Raw Input is already OFF in options.txt.',
+        };
+      }
       case '/api/models/finetune': {
         // Fine-Tune on My Duels: behaviour cloning on replays/human_demos/ (python -m rl.demos finetune), then optional self-play polish
         const name = String(body.name || '').trim() || this.models.selection().active;
@@ -1170,7 +1242,8 @@ class Viewer {
         return { ...this.models.list(), message: `Moved ${body.name} to models/trash_backups/${id} - you can restore it` };
       }
       case '/api/models/create': {
-        const name = await this.models.create(String(body.name || ''));
+        // + Fresh Brain (0 Steps): random weights, 0 steps, and the tuning it starts with in metadata.json tuning_snapshot
+        const name = await this.models.create(String(body.name || ''), undefined, { tuning: tuningSnapshot(this.rewards(), readSettings(this.settingsFile)) });
         const list = this.models.select({ active: name });
         this.skills.syncFromBrain(name);
         const live = m.push({ type: 'brain', source: 'dashboard' });
@@ -1247,6 +1320,8 @@ class Viewer {
             out.values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), f.fix.rewards));
             out.files.push('config/rewards.json');
           }
+          // Coach-applied values survive restarts: startup migration (bot/defaults.js) never resets a pinned value
+          updateSettings(this.settingsFile, (s) => pinCoachValues(s, f.fix));
           if (f.fix.settings) {
             updateSettings(this.settingsFile, (s) => {
               for (const [k, v] of Object.entries(f.fix.settings)) s[k] = { ...(s[k] || {}), ...v };

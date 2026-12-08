@@ -67,7 +67,10 @@ test('early swings, retreat bias and low crit conversion each get a 1-click fix'
   assert.deepStrictEqual(f.early_swing.fix.rewards, { early_swing_penalty: -0.3 });
   assert.strictEqual(f.early_swing.severity, 'high', '40 % early swings');
   assert.deepStrictEqual(f.retreat_bias.fix.rewards, { forward_pressure_bonus: 0.53 });
-  assert.deepStrictEqual(f.crit_conversion.fix.rewards, { falling_crit_bonus: 2.45, empty_jump_penalty: -0.2 });
+  // root cause: the brain jumps (25 empty jumps) but its swings come early -> gentle -0.06 jump cost, +0.5 crit, 0.92 charge
+  assert.strictEqual(f.crit_conversion.cause, 'early_air_swing');
+  assert.deepStrictEqual(f.crit_conversion.fix.rewards, { falling_crit_bonus: 2.3, empty_jump_penalty: -0.06 });
+  assert.deepStrictEqual(f.crit_conversion.fix.settings, { combat: { min_attack_charge: 0.92 } });
   const done = Object.fromEntries(c.findings({ rewards: { ...rewards, early_swing_penalty: -0.4 } }).map((x) => [x.id, x]));
   assert.strictEqual(done.early_swing.fix, null, 'already -0.30 or stronger: nothing to apply');
   assert.match(done.early_swing.applied, /already/);

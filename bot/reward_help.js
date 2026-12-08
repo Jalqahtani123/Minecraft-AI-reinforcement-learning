@@ -269,6 +269,11 @@ const COMBAT_HELP = {
     '1 tick (50 ms): matches a good server connection.',
     '0: the brain learns superhuman reactions it cannot use on real servers.',
     '3 (150 ms): the bot reacts like a laggy player.'),
+  'combat.simulated_ping_ms': h(
+    'Simulated ping: every decided control (keys, clicks, mouse) reaches the server this many milliseconds later (whole ticks of 50 ms), on top of the reaction delay. Train for laggy servers.',
+    '0 ms for local training; 40-80 ms to prepare a brain for a typical public server.',
+    '0: the brain only ever sees instant inputs.',
+    '120 ms: two ticks of input lag, hits and jump-resets land late.'),
   humanize_aim: h(
     'Mouse acceleration plus the vanilla sensitivity grid (GCD): smooth rotations that rotation checks accept.',
     'On: smooth, human-looking rotations.',

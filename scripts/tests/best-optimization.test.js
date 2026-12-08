@@ -35,7 +35,7 @@ const N_REWARDS = 37;
 const BEST_COMBAT = {
   'combat.min_attack_cooldown': 0.9, 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.15, 'combat.min_attack_charge': 0.9,
   'combat.swing_aim_cone_deg': 20, 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_timing_assist': false, 'combat.auto_axe': true,
-  'combat.axe_cooldown_ticks': 22.22, 'combat.heal_threshold_hp': 12, reaction_delay_ticks: 1, humanize_aim: true, 'episode.max_steps': 2400,
+  'combat.axe_cooldown_ticks': 22.22, 'combat.heal_threshold_hp': 12, reaction_delay_ticks: 1, 'combat.simulated_ping_ms': 0, humanize_aim: true, 'episode.max_steps': 2400,
   'episode.stalemate_s': 15, 'aim.sensitivity': 0.65, 'aim.acceleration': 0.8, 'aim.max_yaw_snap_deg': 50, 'aim.max_pitch_snap_deg': 35,
 };
 

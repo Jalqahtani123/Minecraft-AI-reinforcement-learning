@@ -36,6 +36,55 @@ const EXPORT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 const CONTRACT = { obs_per_tick: 43, obs: 172, action_heads: [3, 3, 2, 2, 2, 9, 7, 2, 10], net_arch: { pi: [256, 256], vf: [256, 256] } };
 
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+const EPS = 1e-6;
+const getPath = (obj, key) => key.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
+
+/**
+ * Tuning snapshot of a fresh brain (metadata.json `tuning_snapshot`): every reward of config/rewards.json and every combat / aim /
+ * round tunable of config/settings.json (bot/combat.js SPEC, kit included) at the moment the brain was created, so Compare Brains
+ * can show what each brain was trained with. Pure.
+ */
+function tuningSnapshot(rewards = {}, settings = {}) {
+  const { SPEC } = require('./combat'); // lazy: combat.js reads config on require
+  const combat = {};
+  for (const k of Object.keys(SPEC)) {
+    const v = getPath(settings, k);
+    if (v !== undefined) combat[k] = v;
+  }
+  const rw = {};
+  for (const [k, v] of Object.entries(rewards || {})) if (Number.isFinite(Number(v))) rw[k] = Number(v);
+  return { taken_at: now(), rewards: rw, combat };
+}
+
+/** The tuning a brain was trained with: metadata tuning_snapshot, else its rewards_snapshot.json (rewards only), else null. */
+function brainTuning(meta, folder) {
+  if (meta && meta.tuning_snapshot && typeof meta.tuning_snapshot === 'object') return { source: 'tuning_snapshot', ...meta.tuning_snapshot };
+  const rw = readJson(path.join(folder, 'rewards_snapshot.json'), null);
+  if (rw && typeof rw === 'object' && !Array.isArray(rw)) {
+    const rewards = rw.rewards && typeof rw.rewards === 'object' ? rw.rewards : rw;
+    return { source: 'rewards_snapshot', rewards: Object.fromEntries(Object.entries(rewards).filter(([, v]) => Number.isFinite(Number(v)))), combat: {} };
+  }
+  return null;
+}
+
+/**
+ * Tuning Diff (Compare Brains): every reward / combat key whose value differs between two brain tunings (|a - b| >= 1e-6 for
+ * numbers). Rows: {key, kind: 'reward'|'combat', a, b}; a key missing on one side reads null. Pure.
+ */
+function tuningDiff(a, b) {
+  const rows = [];
+  for (const kind of ['rewards', 'combat']) {
+    const A = (a && a[kind]) || {};
+    const B = (b && b[kind]) || {};
+    for (const key of [...new Set([...Object.keys(A), ...Object.keys(B)])].sort()) {
+      const x = A[key] === undefined ? null : A[key];
+      const y = B[key] === undefined ? null : B[key];
+      const same = typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) < EPS : JSON.stringify(x) === JSON.stringify(y);
+      if (!same) rows.push({ key, kind: kind === 'rewards' ? 'reward' : 'combat', a: x, b: y });
+    }
+  }
+  return rows;
+}
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 function sha256(file) {
@@ -112,6 +161,8 @@ class Models {
           gauntlet_runs: Array.isArray(m.gauntlet_history) ? m.gauntlet_history.length : 0,
           last_history: lastPoint(m), // newest training_history point: Win %, Hit %, Early-Swing %, Avg Combo (Compare Brains)
           best_peak: bestPeak(m, path.join(this.dir, name)), // best_peak/ snapshot (Peak-Elo & Best-Gauntlet Snapshot Guard, rl/brains.py)
+          tuning: brainTuning(m, path.join(this.dir, name)), // Compare Brains > Tuning Diff
+          warm_start: m.warm_start || null,
         };
       })
       .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || a.name.localeCompare(b.name));
@@ -264,14 +315,31 @@ class Models {
     return target;
   }
 
+  /** Merges keys into models/<name>/metadata.json (atomic; every other key kept). */
+  setMeta(name, patch) {
+    if (!this.has(name)) throw fail(404, `brain "${name}" does not exist`);
+    const metaFile = path.join(this.folder(name), META);
+    const meta = readJson(metaFile, {}) || {};
+    Object.assign(meta, patch);
+    writeJsonAtomic(metaFile, meta);
+    return meta;
+  }
+
   /** Creates a genuinely fresh (randomly initialised, 0 steps) brain via `python -m rl.brains create`. Never copies another brain. */
-  async create(name, run = runPython) {
+  async create(name, run = runPython, opts = {}) {
     const folder = this.folder(name);
     if (fs.existsSync(folder)) throw fail(409, `a brain called "${name}" already exists`);
     const r = await run(['-m', 'rl.brains', 'create', String(name), '--models-dir', this.dir]); // Python writes where this store looks
     if (r.code !== 0 || !this.has(name)) {
       const why = (r.stderr || r.stdout || '').trim().split('\n').filter((l) => !/^Picked up|^\[brains\]/.test(l)).pop() || 'Python / PyTorch is not set up yet (run UPDATE_REPAIR.bat, or ./update-repair.sh on Linux / macOS)';
       throw fail(500, `could not create the brain: ${why}`);
+    }
+    if (opts.tuning) {
+      // + Fresh Brain (0 Steps): the rewards + combat tuning it starts with, kept in metadata.json (Python's save keeps the key)
+      const metaFile = path.join(folder, META);
+      const meta = readJson(metaFile, {}) || {};
+      meta.tuning_snapshot = opts.tuning;
+      writeJsonAtomic(metaFile, meta);
     }
     this.backup(); // (Python's save already synced it; cheap when nothing changed)
     return String(name);
@@ -420,4 +488,4 @@ function lastPoint(meta) {
   return { win_pct: num(p.win_pct), hit_pct: num(p.hit_pct), early_pct: num(p.early_pct), avg_combo: num(p.avg_combo), steps: num(p.steps), t: p.t || null };
 }
 
-module.exports = { bestPeak, Models, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN, EXPORT_FORMAT, EXPORT_MANIFEST, CONTRACT };
+module.exports = { bestPeak, Models, tuningSnapshot, tuningDiff, brainTuning, lastGauntlet, lastPoint, NAME_RE, validName, DEFAULT_BRAIN, EXPORT_FORMAT, EXPORT_MANIFEST, CONTRACT };

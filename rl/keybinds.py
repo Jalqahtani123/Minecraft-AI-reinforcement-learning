@@ -1,6 +1,9 @@
 """Minecraft keybinds for Screen Control: find the player's options.txt and map the bound keys.
 
 `python -m rl.keybinds` prints the detected map as JSON (the dashboard's Screen Control panel shows it).
+`python -m rl.keybinds --fix-raw-input` turns `rawMouseInput:true` into `rawMouseInput:false` in that options.txt (atomic write, the
+original kept once as options.txt.mcrl-backup) and prints {"ok", "changed", "path", "backup"} as JSON (dashboard: Fix Raw Input in
+options.txt). Minecraft rewrites options.txt when it closes, so close it first (or it re-saves Raw Input ON).
 Only the standard library is used, so this is cheap to import and runs on every OS; the clean defaults
 are used when no options.txt exists.
 
@@ -185,12 +188,54 @@ def describe(keymap: dict) -> dict:
                      for a, v in keymap["actions"].items()]}
 
 
-def main() -> None:
+BACKUP_SUFFIX = ".mcrl-backup"
+
+
+def fix_raw_input(path) -> dict:
+    """Set `rawMouseInput:false` in options.txt (only that line; every other byte is kept). Atomic: temp file + fsync + rename;
+    the untouched original is copied once to options.txt.mcrl-backup. Returns {ok, changed, path, backup}; ok False + error when
+    the file is missing or unwritable. A file without the line (or already false) is left alone (changed False)."""
+    p = Path(path) if path else None
+    if p is None or not p.is_file():
+        return {"ok": False, "changed": False, "path": str(p) if p else None, "error": "Minecraft options.txt not found"}
+    try:
+        raw = p.read_bytes()
+        text = raw.decode("utf-8", errors="surrogateescape")
+        lines = text.splitlines(keepends=True)
+        changed = False
+        for i, line in enumerate(lines):
+            key, sep, value = line.partition(":")
+            if sep and key.strip() == "rawMouseInput" and value.strip().lower() == "true":
+                end = line[len(line.rstrip("\r\n")):]
+                lines[i] = f"{key}:false{end}"
+                changed = True
+        backup = p.with_name(p.name + BACKUP_SUFFIX)
+        if not changed:
+            return {"ok": True, "changed": False, "path": str(p), "backup": str(backup) if backup.exists() else None}
+        if not backup.exists():
+            backup.write_bytes(raw)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+        with open(tmp, "wb") as fh:
+            fh.write("".join(lines).encode("utf-8", errors="surrogateescape"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, p)
+        return {"ok": True, "changed": True, "path": str(p), "backup": str(backup)}
+    except OSError as exc:
+        return {"ok": False, "changed": False, "path": str(p), "error": f"could not write options.txt: {exc}"}
+
+
+def main(argv=None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
     try:
         from rl.config import load_settings
         settings = load_settings()
     except Exception:
         settings = {}
+    if "--fix-raw-input" in argv:
+        sc = settings.get("screen", {})
+        print(json.dumps(fix_raw_input(find_options(sc.get("options_path") or None))))
+        return
     print(json.dumps(describe(load_keybinds(settings))))
 
 

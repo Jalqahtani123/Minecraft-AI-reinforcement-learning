@@ -747,6 +747,12 @@ button.pill.access b { font-size: 12px; }
 #cmp-radar { display: block; width: 100%; height: 260px; margin: 6px 0 10px; }
 .cmp th.a, .sw.a { color: #ff4757; } .cmp th.b, .sw.b { color: #38bdf8; }
 .cmp td { overflow-wrap: anywhere; }
+.cmp-h { margin: 14px 0 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #94a3b8); }
+.cmp-tuning td.k { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+.cmp-tuning td.diff-hi { color: #fbbf24; font-weight: 600; }
+.cmp-tuning tr.none td { color: var(--muted, #94a3b8); font-style: italic; }
+#brain-new { flex-wrap: wrap; gap: 6px; }
+#screen-rawinput-fix { margin: 6px 6px 0 0; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 6px; vertical-align: -1px; background: currentColor; }
 .sw.win { color: #34d399; } .sw.hit { color: #22d3ee; } .sw.early { color: #fb923c; }
 .chart-h .legend { font-size: 11px; }
