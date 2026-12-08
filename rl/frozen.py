@@ -9,8 +9,45 @@ New rewards for other skills can therefore still move the policy, but not away f
 """
 from __future__ import annotations
 
+import numpy as np
 import torch
 from stable_baselines3 import PPO
+from stable_baselines3.common.buffers import RolloutBuffer
+
+
+class MaskedRolloutBuffer(RolloutBuffer):
+    """Rollout buffer that leaves the `ready: false` filler transitions out of the PPO update.
+
+    While an arena resets between rounds its bots report filler ticks (zero observation, zero reward). They stay in the
+    buffer (GAE still sees the episode boundaries) but no minibatch ever contains them: they add nothing to the policy,
+    value or entropy loss, nor to the advantage normalisation. `valid[t, env]` is set by GuardedPPO from each step's
+    info["filler"]; a rollout of only filler falls back to every transition (PPO always gets at least one minibatch)."""
+
+    def reset(self) -> None:
+        super().reset()
+        self.valid = np.ones((self.buffer_size, self.n_envs), dtype=bool)
+        self.last_filler = 0
+
+    def mark(self, pos: int, valid) -> None:
+        if 0 <= pos < self.buffer_size:
+            self.valid[pos] = np.asarray(valid, dtype=bool).reshape(-1)[: self.n_envs]
+
+    def get(self, batch_size=None):
+        assert self.full, ""
+        total = self.buffer_size * self.n_envs
+        keep = np.flatnonzero(self.valid.swapaxes(0, 1).reshape(total))  # the same order as swap_and_flatten
+        self.last_filler = total - keep.size
+        if keep.size in (0, total):
+            yield from super().get(batch_size)
+            return
+        if not self.generator_ready:
+            for tensor in ("observations", "actions", "values", "log_probs", "advantages", "returns"):
+                self.__dict__[tensor] = self.swap_and_flatten(self.__dict__[tensor])
+            self.generator_ready = True
+        indices = np.random.permutation(keep)
+        batch_size = batch_size or indices.size
+        for start in range(0, indices.size, batch_size):
+            yield self._get_samples(indices[start: start + batch_size])
 
 
 def clone_policy(model):
@@ -102,9 +139,17 @@ class FrozenGuard:
 
 
 class GuardedPPO(PPO):
-    """PPO whose every update is followed by the frozen-skill preservation steps (guard is attached by the trainer)."""
+    """PPO whose every update is followed by the frozen-skill preservation steps (guard is attached by the trainer).
+    With rollout_buffer_class=MaskedRolloutBuffer the `ready: false` filler transitions are left out of every update."""
 
     guard: FrozenGuard | None = None
+
+    def _update_info_buffer(self, infos, dones=None) -> None:
+        """Called by collect_rollouts right before the step is added to the buffer: mark which slots were filler."""
+        buf = getattr(self, "rollout_buffer", None)
+        if isinstance(buf, MaskedRolloutBuffer) and infos is not None:
+            buf.mark(buf.pos, [not (isinstance(i, dict) and i.get("filler")) for i in infos])
+        super()._update_info_buffer(infos, dones)
 
     def collect_rollouts(self, env, callback, rollout_buffer, n_rollout_steps) -> bool:
         """Batched step inference. SB3 evaluates every arena's observation in ONE forward pass per step: the stacked

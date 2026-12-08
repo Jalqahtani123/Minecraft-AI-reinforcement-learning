@@ -198,9 +198,10 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed }) {
     if (kit) this.setKit(kit);
     this.evaluating = !!evaluate; // 50-Match Pro Gauntlet: every arena plays (the Auto Arena Optimizer stays out of the exam)
+    this.ctrlSeed = Number.isFinite(Number(seed)) && seed !== null && seed !== undefined ? Number(seed) : null; // fixed-seed stability benchmark
     if (mode === 'match') {
       // 1v1 Match (no training): Localhost Only = one arena on the local PaperMC (started on demand); Connect to Server = the Red and
       // Blue bots join host:port directly and no local PaperMC is needed. Python drives both teams with their own brains.
@@ -598,7 +599,7 @@ class Manager {
     const t0 = Date.now();
     const gap = this.gapGuard.onStep(t0); // keys were released while the trainer was away: the round clocks skip that time
     if (gap > 0) this.arenas.forEach((a) => a.shiftClock(gap));
-    if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null));
+    if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null, this.ctrlSeed === null || this.ctrlSeed === undefined ? null : this.ctrlSeed + 101 * i));
     if (Array.isArray(redCtrl) || redCtrl === null) this.arenas.forEach((a, i) => a.setRedController && a.setRedController(Array.isArray(redCtrl) ? redCtrl[i] || null : null)); // Tournament: archetype vs archetype
     const live = this.arenas.map((a) => !a.parked && a.isReady());
     this.arenas.forEach((a, i) => {

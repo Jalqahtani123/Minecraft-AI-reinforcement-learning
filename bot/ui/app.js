@@ -852,6 +852,33 @@ function updateLeague(i) {
     })
     .join('');
 }
+let stabilitySig = '';
+/** Telemetry > Training Stability (info.stability from the trainer / the benchmark): LR, target KL, last_good, rollbacks. */
+function updateStability(i) {
+  const st = i.stability || null;
+  const sig = JSON.stringify(st);
+  if (sig === stabilitySig) return;
+  stabilitySig = sig;
+  const num = (v, d = 3) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '--' : Number(v).toFixed(d));
+  const steps = (v) => (v === null || v === undefined ? '--' : `${Math.round(Number(v) / 1000)}k`);
+  const lg = st && st.last_good;
+  const bench = st && st.last_benchmark;
+  const rb = st && st.last_rollback;
+  const text = {
+    lr: st ? `${st.lr ? Number(st.lr).toExponential(2) : '--'} (x${num(st.lr_scale, 3)})` : '--',
+    ppo: st ? `${num(st.target_kl, 2)} / ${num(st.ent_coef, 4)} (floor ${num(st.min_ent_coef, 3)})` : '--',
+    last_good: lg ? `${steps(lg.steps)} steps · ${num(lg.win_pct, 0)}% win · ${num(lg.composite, 3)}` : 'none yet',
+    benchmark: bench ? `${bench.verdict === 'rollback' ? 'ROLLBACK' : 'ok'} · ${num(bench.win_pct, 0)}% win · ${num(bench.composite, 3)}` +
+      (st.next_benchmark_at ? ` · next ${steps(st.next_benchmark_at)}` : '') : (st && st.next_benchmark_at ? `next at ${steps(st.next_benchmark_at)}` : '--'),
+    rollbacks: st ? `${st.rollbacks || 0}${rb ? ` · last: ${(rb.reasons || []).join(', ')}` : ''}` : '--',
+    sparring: st && st.sparring ? `${st.sparring.pinned || 0} / ${st.sparring.blended || 0} of ${st.sparring.arenas || 0}` : '--',
+  };
+  document.querySelectorAll('#stability-table [data-st]').forEach((row) => {
+    const cell = row.cells[1];
+    cell.textContent = text[row.dataset.st] || '--';
+    cell.className = row.dataset.st === 'benchmark' && bench && bench.verdict === 'rollback' ? 'neg' : '';
+  });
+}
 // ---- 50-Match Pro Gauntlet (Brains & Skills + Telemetry) -------------------------------------------
 let gauntletSig = '';
 let gauntletSaved = null; // newest saved scorecard of the active brain (GET /api/gauntlet)
@@ -1010,6 +1037,7 @@ function updateTelemetry(fr) {
   const i = fr.info || {};
   updateRewardBreakdown(i);
   updateLeague(i);
+  updateStability(i);
   const sys = fr.sys || {};
   $('t-backend').textContent = i.gpu ? `${gpuText(i)} (${i.gpu_device || '?'})` : '--';
   $('t-dtype').textContent = i.dtype || (i.gpu ? 'float32' : '--');

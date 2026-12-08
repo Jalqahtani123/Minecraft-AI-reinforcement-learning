@@ -410,6 +410,17 @@ module.exports = String.raw`<!doctype html>
               <tr data-rb="close_engagement"><td>close_engagement</td><td class="ep">--</td><td class="lv">--</td></tr>
             </tbody>
           </table>
+          <h3>Training Stability <small>anti-forgetting: fixed-seed benchmark every 125k steps vs last_good; a regression rolls back weights + optimizer, LR x0.75</small></h3>
+          <table class="rbreak stability" id="stability-table">
+            <tbody>
+              <tr data-st="lr"><td>Learning rate (cosine 3e-4 &rarr; 8e-5)</td><td>--</td></tr>
+              <tr data-st="ppo"><td>PPO target KL / entropy</td><td>--</td></tr>
+              <tr data-st="last_good"><td>last_good checkpoint</td><td>--</td></tr>
+              <tr data-st="benchmark"><td>Last benchmark</td><td>--</td></tr>
+              <tr data-st="rollbacks"><td>Rollbacks</td><td>--</td></tr>
+              <tr data-st="sparring"><td>Pinned pro / blended arenas</td><td>--</td></tr>
+            </tbody>
+          </table>
           <h3>Pro League <small>LEARN 6/6 PFSP opponents: live = last 10 rounds, rolling = last 50; pick = chance per round</small></h3>
           <table class="rbreak league" id="league-table">
             <thead><tr><th>Opponent</th><th>Games</th><th>Live</th><th>Rolling</th><th>Pick</th><th>Arenas</th></tr></thead>

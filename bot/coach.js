@@ -204,6 +204,8 @@ class Coach {
     }
     const anti = antiOverfit(ctx.gauntlet, ctx.league);
     if (anti) out.push(anti);
+    const rb = stabilityRollback(ctx.stability, ctx.stability_cfg);
+    if (rb) out.push(rb);
     return out;
   }
 
@@ -238,4 +240,32 @@ function antiOverfit(history, league = {}) {
   };
 }
 
-module.exports = { Coach, antiOverfit, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };
+/**
+ * Stability rollback (rl/stability.py): the newest fixed-seed benchmark regressed against models/<brain>/last_good/, so the
+ * trainer already restored last_good's weights + optimizer and cut the learning rate x0.75. Shown until a later benchmark
+ * passes. Two or more rollbacks in a row: the 1-click fix raises the pinned pro sparring share (stability.archetype_share).
+ * stab: {state, rollbacks, benchmarks} from Models.stability(active brain); cfg: the stability settings.
+ */
+function stabilityRollback(stab, cfg = {}) {
+  if (!stab || !Array.isArray(stab.benchmarks) || !stab.benchmarks.length) return null;
+  const bench = stab.benchmarks;
+  if (bench[bench.length - 1].verdict !== 'rollback') return null;
+  let streak = 0;
+  for (let k = bench.length - 1; k >= 0 && bench[k].verdict === 'rollback'; k--) streak++;
+  const last = (stab.rollbacks || [])[stab.rollbacks.length - 1] || {};
+  const reasons = (last.reasons || bench[bench.length - 1].reasons || []).join(', ') || 'benchmark regression';
+  const scale = Number((stab.state || {}).lr_scale ?? last.lr_scale ?? 1);
+  const share = Number((cfg || {}).archetype_share ?? 0.25);
+  const next = round2(Math.min(0.5, share + 0.1));
+  return {
+    id: 'stability_rollback',
+    severity: streak >= 2 ? 'high' : 'medium',
+    title: streak >= 2 ? `Stability Rollback x${streak}` : 'Stability Rollback',
+    detail: `The fixed-seed benchmark regressed (${reasons}): weights and optimizer were rolled back to last_good` +
+      `${last.restored_steps ? ` (${Math.round(last.restored_steps / 1000)}k steps)` : ''} and the learning rate scaled to x${round2(scale)}.`,
+    fix: streak >= 2 && next > share ? { label: `More pinned pro sparring arenas ${share} -> ${next}`, settings: { stability: { archetype_share: next } } } : null,
+    applied: streak >= 2 ? null : 'Rolled back automatically: training continues from last_good with a lower learning rate',
+  };
+}
+
+module.exports = { Coach, antiOverfit, stabilityRollback, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };

@@ -338,7 +338,29 @@
         3000,
         0.004
       ]
-    ]
+    ],
+    "target_kl": 0.03,
+    "lr_end": 0.00008,
+    "lr_decay_steps": 20000000,
+    "min_lr": 0.00005
+  },
+  "rl": {
+    "min_ent_coef": 0.008,
+    "cpu_threads": 4,
+    "matmul_precision": "high"
+  },
+  "stability": {
+    "enabled": true,
+    "benchmark_every_steps": 125000,
+    "matches_per_archetype": 6,
+    "seed": 1234,
+    "max_drop": 0.12,
+    "early_swing_jump": 12,
+    "stall_jump": 12,
+    "lr_backoff": 0.75,
+    "archetype_share": 0.25,
+    "blend_share": 0.2,
+    "blend_steps": 100000
   },
   "storage": {
     "model_dir": "models",

@@ -7,7 +7,14 @@ Intel Arc iGPU, and so do the self-play opponents (Team B) through the in-RAM op
 
 Observations pass through a `reaction_delay_ticks` ring buffer (simulated ping) before the
 policy sees them. Arenas that finish reset in the background on the Node side; their bots
-report `ready: false` filler ticks (zero obs, zero reward) until the next round starts.
+report `ready: false` filler ticks (zero obs, zero reward) until the next round starts. Those
+steps carry info["filler"] = True and are left out of the PPO update (rl/frozen.py
+MaskedRolloutBuffer). Reward weights are reloaded only between rollouts (rl/train.py
+TrainCallback._on_rollout_end), never in the middle of one.
+
+`spar` (rl/stability.py sparring_plan): per arena a Node-side Blue controller in every stage - a
+pinned pro archetype (>= 25 % of the arenas) or the previous stage's opponent while a promotion
+is blended in. Those rounds are unrated (no Elo, no curriculum win window).
 """
 from __future__ import annotations
 
@@ -19,6 +26,7 @@ from rl.bridge import BridgeError
 from rl.config import DEFAULT_REACTION_DELAY_TICKS
 from rl.delay import FrameStacker, ObsDelay
 from rl.rewards import RewardCalculator
+from rl.stability import is_archetype, next_archetype
 
 OBS_LIMIT = 10.0  # matches the observation space bounds
 REWARD_LIMIT = 100.0  # no single tick may pay or cost more than this (a bad custom hook / edited file cannot blow up the value loss)
@@ -53,6 +61,7 @@ class ArenaVecEnv(VecEnv):
         self.opponents = None  # OpponentPool when Team B is driven by the policy
         self.league = None  # rl.league.League in the Pro League stages (LEARN 6/6): per-arena PFSP opponents
         self.arena_opp = ["latest"] * self.n_arenas
+        self.spar = [None] * self.n_arenas  # pinned pro archetype / blended stage controller per arena (None = the stage's own)
         self.selfplay = False
         self._actions = None
         self._ready = np.zeros(n, dtype=bool)
@@ -92,16 +101,46 @@ class ArenaVecEnv(VecEnv):
         self.league = league
         self.arena_opp = league.assign(self.n_arenas) if league is not None else ["latest"] * self.n_arenas
 
+    def set_sparring(self, plan) -> None:
+        """Pinned pro sparring / stage blending (rl/stability.py sparring_plan); a running round keeps its opponent's
+        Node controller until it ends only where the plan is unchanged for that arena."""
+        plan = list(plan or [])[: self.n_arenas]
+        plan += [None] * (self.n_arenas - len(plan))
+        for i, want in enumerate(plan):
+            have = self.spar[i]
+            if is_archetype(want) and is_archetype(have):
+                continue  # still a pinned pro arena: it keeps rotating through the archetypes on its own
+            self.spar[i] = want
+
     def _assignment(self) -> list:
         if self.league is not None:
             return list(self.arena_opp)
-        return self.opponents.assignment(self.n_arenas) if self.opponents else ["latest"] * self.n_arenas
+        base = self.opponents.assignment(self.n_arenas) if self.opponents else ["latest"] * self.n_arenas
+        return [f"ctrl:{c}" if c else base[i] for i, c in enumerate(self.spar)]
 
-    def _blue_ctrl(self):
-        """Per-arena Blue controller for Node: an archetype name, or None for the neural opponent."""
-        if not self.selfplay:
+    def _blue_ctrl(self) -> list:
+        """Per-arena Blue controller for Node: an archetype id / stage controller, or None for the stage's own opponent. Always
+        a full list, so Node drops a controller the moment an arena goes back to its stage's opponent."""
+        if self.league is not None and self.selfplay:
+            return [k[5:] if k.startswith("arch:") else None for k in self.arena_opp]
+        return list(self.spar)
+
+    def _round_ratings(self, res) -> list | None:
+        """Per finished arena: the opponent's rating, or None for an unrated round (pinned pro sparring, a blended previous
+        stage, a Pro League archetype). The pinned pro arenas move on to the next core archetype."""
+        league = self._league_round_end(res)
+        if league is not None:
+            return league
+        if not any(self.spar):
             return None
-        return [k[5:] if self.league is not None and k.startswith("arch:") else None for k in self.arena_opp]
+        own = self.stats.opp_rating if self.stats is not None else 1000.0
+        ratings = [own] * len(res)
+        for i, r in enumerate(res):
+            if i < self.n_arenas and self.spar[i]:
+                ratings[i] = None
+                if r.get("done") and r.get("reason") != "parked" and is_archetype(self.spar[i]):
+                    self.spar[i] = next_archetype(self.spar[i])
+        return ratings
 
     def _league_round_end(self, res) -> list | None:
         """Pro League bookkeeping for the arenas that just finished: per-opponent result, Elo rating of that opponent
@@ -168,9 +207,7 @@ class ArenaVecEnv(VecEnv):
     def step_wait(self):
         msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions(), "blue_ctrl": self._blue_ctrl()}
         res = self._results(self.bridge.request(msg, timeout=120))
-        self._ticks += 1
-        if self._ticks % 400 == 0:
-            self.rewards.reload()
+        self._ticks += 1  # (reward weights are reloaded between rollouts only: never in the middle of one)
         red_obs, blue_obs, bots, blues = self._split(res)
 
         n = self.num_envs
@@ -180,6 +217,7 @@ class ArenaVecEnv(VecEnv):
         events = []
         fresh = []
         blue_fresh = []
+        acted_on_filler = ~self._ready  # this step's action was chosen on a filler observation (arena between rounds)
         for j, b in enumerate(bots):
             ready = bool(b.get("ready"))
             ev = b.get("events") or {}
@@ -193,6 +231,7 @@ class ArenaVecEnv(VecEnv):
                 self.rewards.end_round(j)
                 infos[j]["TimeLimit.truncated"] = res[j // self.team_size].get("reason") in ("timeout", "stalemate", "parked")
             infos[j]["ev"] = ev
+            infos[j]["filler"] = bool(acted_on_filler[j]) and not dones[j]
             self._ready[j] = ready and not dones[j]
         for j, bl in enumerate(blues):
             if bl.get("done") or not bl.get("ready"):
@@ -210,7 +249,7 @@ class ArenaVecEnv(VecEnv):
             seen[j] = 0.0
         self._push_blue(blue_obs, blue_fresh)
 
-        ratings = self._league_round_end(res)
+        ratings = self._round_ratings(res)
         if self.stats is not None:
             winners = [r.get("winner") if r.get("done") else None for r in res]
             self.stats.record_tick(rewards, events, dones, winners, ratings)

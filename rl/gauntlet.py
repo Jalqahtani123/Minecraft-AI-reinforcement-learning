@@ -11,6 +11,11 @@ Scorecard: tier F / D / C / B / A / S / S+, overall win %, win % per archetype, 
 crit rate % (falling crits / landed hits), damage dealt / taken ratio, cooldown accuracy % (swings at >= 0.90 charge) and
 shield-break conversion % (shield stuns followed by a landed hit within 1.5 s). The card is added to the brain's
 metadata.json `gauntlet_history` (newest last, at most 20; every other key and weights.pt untouched).
+
+Stability benchmark (request `benchmark: true`, scheduled by rl/stability.py every 125,000 training steps): the same exam with
+the 5 core archetypes x stability.matches_per_archetype (6) = 30 matches and the archetypes seeded (hello `seed`). Its card goes
+to metadata.json `benchmark_history` instead, and rl/stability.py apply_benchmark either makes the weights the new
+models/<brain>/last_good/ or rolls weights.pt back to it (learning rate x 0.75). Training then resumes.
 """
 from __future__ import annotations
 
@@ -46,7 +51,7 @@ class ArenaTally:
     def __init__(self, archetype: str, target: int):
         self.archetype, self.target = archetype, int(target)
         self.wins = self.losses = self.draws = 0
-        self.hits = self.falling = self.swings = self.charged = 0
+        self.hits = self.falling = self.swings = self.charged = self.early = 0
         self.dealt = self.taken = 0.0
         self.chains: list[int] = []
         self.chain = 0
@@ -75,6 +80,8 @@ class ArenaTally:
             ch = ev.get("charge")
             if (ch >= CHARGE_OK) if ch is not None else not ev.get("early_swing"):
                 self.charged += 1
+            if ev.get("early_swing"):
+                self.early += 1
         if self.open_stun is not None:
             self.open_stun -= 1
             if ev.get("hit"):
@@ -147,6 +154,8 @@ def scorecard(brain: str, tallies: list[ArenaTally], meta: dict | None = None, k
         "damage_dealt": round(dealt, 1),
         "damage_taken": round(taken, 1),
         "cooldown_accuracy_pct": cooldown,
+        "early_swing_pct": pct(sum(t.early for t in tallies), swings),
+        "draw_pct": pct(sum(t.draws for t in tallies), played),
         "shield_break_conversion_pct": pct(sum(t.converted for t in tallies), stuns),
         "seconds": round(seconds, 1),
     }
@@ -170,6 +179,8 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     pick = request.get("archetypes") or cfg.get("archetypes") or DEFAULT_ARCHETYPES
     archetypes = [a for a in pick if isinstance(a, str)] or list(DEFAULT_ARCHETYPES)
     auto = bool(request.get("auto"))  # the scheduled 15-Match gauntlet of LEARN 6/6: training resumes afterwards
+    bench = bool(request.get("benchmark"))  # the anti-forgetting stability benchmark (rl/stability.py): last_good or rollback
+    seed = int(request.get("seed") or 0) if bench else None
     resume = request.get("resume") if auto and isinstance(request.get("resume"), dict) else None
     after = resume or {"mode": "idle"}
 
@@ -188,6 +199,8 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     kit = request.get("kit") or cfg.get("kit") or (settings.get("kit") or {}).get("preset")
     n = len(archetypes)
     hello = {"type": "hello", "mode": "selfplay", "variant": "stand", "n_arenas": n, "team_size": 1, "eval": True}
+    if bench:
+        hello["seed"] = seed  # the archetypes' random choices repeat: a fixed-seed benchmark
     if kit:
         hello["kit"] = kit
     try:
@@ -201,7 +214,8 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     tallies = [ArenaTally(a, per) for a in archetypes]
     started = time.time()
     meta = store.read_meta(brain)
-    title = f"{per * n}-MATCH PRO GAUNTLET{' (scheduled)' if auto else ''}"
+    title = (f"{per * n}-MATCH STABILITY BENCHMARK (seed {seed})" if bench
+             else f"{per * n}-MATCH PRO GAUNTLET{' (scheduled)' if auto else ''}")
     print(f"\n{title}: {brain} (Elo {meta.get('elo', '--')}) vs {', '.join(archetypes)} - {per} rounds each, "
           "deterministic, inference only.")
     bridge.notify({"type": "hud", "stage": "gauntlet", "deterministic": True, "gauntlet": _progress(tallies, brain, started)})
@@ -249,6 +263,8 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
         except Exception:
             pass
     card = scorecard(brain, tallies, meta, kit, time.time() - started)
+    if bench:
+        return _finish_benchmark(bridge, store, brain, card, seed, settings, tallies, started, after)
     if auto:
         card["auto"] = True
     try:
@@ -261,4 +277,33 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     print(f"\n{text}")
     bridge.notify({"type": "hud", "stage": "gauntlet", "gauntlet": _progress(tallies, brain, started, card, "done")})
     bridge.notify({"type": "notice", "level": "info", "text": text + (" - training resumes" if resume else "")})
+    return after
+
+
+def _finish_benchmark(bridge, store, brain, card, seed, settings, tallies, started, after) -> dict:
+    """Stability benchmark: last_good promotion or rollback (rl/stability.py), reported to the HUD, the terminal and the Coach."""
+    from rl.stability import apply_benchmark, hud_state
+
+    card.update({"benchmark": True, "seed": seed})
+    try:
+        verdict = apply_benchmark(store, brain, card, settings)
+    except Exception as exc:  # the brain's files stay as they were; training resumes
+        text = f"Stability benchmark {brain}: not applied ({exc})"
+        print(f"\n{text}")
+        bridge.notify({"type": "notice", "level": "error", "text": text})
+        return after
+    m = verdict["metrics"]
+    if verdict["action"] == "rollback":
+        text = (f"Stability rollback {brain}: {', '.join(verdict['reasons'])} - weights and optimizer restored from last_good "
+                f"({verdict.get('restored_steps') or 0:,} steps), learning rate x{verdict['lr_scale']:.3f} = {verdict['lr']:.2e}")
+        level = "warn"
+    else:
+        text = (f"Stability benchmark {brain}: {m['win_pct']:.0f}% wins, composite {m['composite']:.3f} - "
+                f"{'first last_good saved' if verdict.get('first') else 'new last_good'}")
+        level = "info"
+    print(f"\n{text}")
+    meta = store.read_meta(brain) if store.exists(brain) else {}
+    bridge.notify({"type": "hud", "stage": "gauntlet", "gauntlet": _progress(tallies, brain, started, card, "done"),
+                   "stability": hud_state(meta, {"verdict": verdict["action"], "reasons": verdict["reasons"]})})
+    bridge.notify({"type": "notice", "level": level, "text": text + (" - training resumes" if after.get("mode") != "idle" else "")})
     return after

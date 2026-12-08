@@ -3,6 +3,25 @@
 const { Agent } = require('./agent');
 const { Mannequin, ScriptedFighter, SparPartner } = require('./opponents');
 const { createArchetype, isArchetype } = require('./archetypes');
+
+/** Blue controllers that can play in any arena mode: a pro archetype id (bot/archetypes.js) or a curriculum stage's own
+ *  opponent - 'spar' (LEARN 1/6 partner), 'scripted' (ScriptedFighter), 'mannequin:stand|strafe|jump'. Used by the Pro
+ *  League / Gauntlet / Tournament and by training's pinned pro sparring arenas and curriculum stage blending (rl/stability.py). */
+function isBlueController(id) {
+  if (typeof id !== 'string' || !id) return false;
+  if (isArchetype(id)) return true;
+  if (id === 'spar' || id === 'scripted') return true;
+  const m = /^mannequin:(stand|strafe|jump)$/.exec(id);
+  return !!m;
+}
+
+/** A fresh controller for one Blue bot: `{ next(agent, target, now), reset() }`; `seed` makes an archetype repeatable. */
+function makeBlueController(id, seed) {
+  if (isArchetype(id)) return createArchetype(id, Number.isFinite(seed) ? { seed } : {});
+  if (id === 'spar') return new SparPartner();
+  if (id === 'scripted') return new ScriptedFighter();
+  return new Mannequin(id.split(':')[1]);
+}
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const { gameClockFor } = require('./clock');
@@ -79,7 +98,7 @@ class Arena {
     this.parked = false; // Auto Arena Optimizer: connected but idle (no steps, no resets) until unparked
     this.parkNotice = false;
     this.resetSince = null;
-    this.blueCtrl = null; // Pro League / Gauntlet: a scripted pro archetype plays Blue in place of the network (self-play only)
+    this.blueCtrl = null; // a Node-side Blue controller (isBlueController) in place of the arena mode's own opponent
     this.archCtrls = [];
     this.mode = 'selfplay'; // mannequin | scripted | selfplay
     this.variant = 'stand';
@@ -171,6 +190,7 @@ class Arena {
   async setMode(mode, variant) {
     this.mode = mode;
     this.variant = variant;
+    this.setBlueController(null); // a new mode starts with its own opponent; the trainer sends the sparring plan again
     this.mannequins.forEach((m) => m.setVariant(variant));
     this.needsReset = true;
     await this.reset();
@@ -227,7 +247,7 @@ class Arena {
       }
       this.mannequins.forEach((m) => m.reset());
       this.scripted.forEach((s) => s.reset());
-      this.archCtrls.forEach((s) => s.reset());
+      this.archCtrls.forEach((s) => s.reset && s.reset());
       this.prevNearest.clear();
       this.lastRetreat.clear();
       this.retreatCount.clear();
@@ -316,12 +336,14 @@ class Arena {
     return list.filter((o) => !o.eliminated && o.entity() && o.entity().position.distanceTo(me.position) <= NEAR_BLOCKS).length;
   }
 
-  /** Blue's controller in self-play: an archetype id (bot/archetypes.js) or null for the neural opponent. */
-  setBlueController(id) {
-    const want = id && isArchetype(id) ? id : null;
+  /** Blue's controller in any mode: an archetype id, 'spar', 'scripted', 'mannequin:<variant>' (isBlueController) or null for
+   *  the arena mode's own opponent (the network in self-play). `seed` (hello `seed`, the stability benchmark) makes the
+   *  archetypes' random choices repeatable: bot k of this arena gets seed + k. */
+  setBlueController(id, seed = null) {
+    const want = isBlueController(id) ? id : null;
     if (want === this.blueCtrl) return;
     this.blueCtrl = want;
-    this.archCtrls = want ? this.blue.map(() => createArchetype(want)) : [];
+    this.archCtrls = want ? this.blue.map((_, k) => makeBlueController(want, Number.isFinite(seed) ? seed + k : undefined)) : [];
   }
 
   /** Red's controller (Tournament Bracket: two scripted pro archetypes can meet): an archetype id or null for the network. */
@@ -346,9 +368,9 @@ class Arena {
       if (a.eliminated) return;
       const target = this.nearestEnemy(a);
       let controls;
-      if (this.mode === 'mannequin') controls = this.mannequins[k].next();
+      if (this.blueCtrl && this.archCtrls[k]) controls = this.archCtrls[k].next(a, target, now); // pinned sparring / blending / league
+      else if (this.mode === 'mannequin') controls = this.mannequins[k].next();
       else if (this.mode === 'scripted') controls = (this.variant === 'spar' ? this.spar[k] : this.scripted[k]).next(a, target);
-      else if (this.blueCtrl && this.archCtrls[k]) controls = this.archCtrls[k].next(a, target, now);
       else controls = decodeAction(blueActs && blueActs[k], env);
       a.act(controls, target);
     });
@@ -539,4 +561,4 @@ class Arena {
   }
 }
 
-module.exports = { Arena, blankEvents, teamNames };
+module.exports = { isBlueController, makeBlueController, Arena, blankEvents, teamNames };

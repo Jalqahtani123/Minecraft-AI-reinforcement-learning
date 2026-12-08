@@ -25,6 +25,10 @@
   (atomic, then read-only), so self-play variance can never lose the best weights. The first save of a brain that has no
   snapshot yet keeps the weights it is about to replace (its saved Elo) first. metadata.json `best_peak` holds the records;
   `python -m rl.brains peak <brain>` copies the snapshot into a NEW brain folder (nothing is overwritten).
+* models/<name>/last_good/{weights.pt, metadata.json}: the anti-forgetting checkpoint (rl/stability.py), separate from
+  best_peak/: policy + Adam state + learning-rate state of the last benchmark that did not regress, plus its metric snapshot.
+  A regressed benchmark rolls weights.pt back to it (the step counter keeps counting; metadata.json rollback_history).
+* models/<name>/pool/{opp_<n>.pt, index.json}: the self-play opponent pool (older selves) persisted across restarts.
 
 `models/.active.json` remembers the active brain and the optional sparring opponent brain.
 """
@@ -51,6 +55,8 @@ DEFAULT_BRAIN = "default_brain"
 LEGACY_LATEST, LEGACY_STARTER = "checkpoint_latest.zip", "checkpoint_starter.zip"  # the starter zip was shipped, never user progress
 RESERVED = {TRASH, BACKUP, "backups"}
 FROZEN_DIR, SNAPSHOT_META, SNAPSHOT_POLICY = "frozen_skills", "skill_snapshot.json", "policy.pt"
+LAST_GOOD = "last_good"  # models/<name>/last_good/: anti-forgetting rollback checkpoint (rl/stability.py)
+POOL_DIR = "pool"  # models/<name>/pool/: persisted self-play opponent pool (rl/opponent.py)
 BEST_PEAK = "best_peak"  # models/<name>/best_peak/: the best weights so far (Peak-Elo & Best-Gauntlet Snapshot Guard)
 PEAK_MIN_STEPS = 50_000  # an Elo peak counts from this many training steps on (early Elo swings are noise)
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -188,6 +194,25 @@ def write_json_read_only(path: Path, data) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         _replace_read_only(Path(tmp), path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save_torch_atomic(payload, path: Path) -> None:
+    """torch.save through a temp file + fsync + rename (a crash leaves the old file or the new one, never half of one)."""
+    import torch
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)  # e.g. .weights.pt.k2j3.tmp
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            torch.save(payload, fh)  # torch's container is stored uncompressed
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        fsync_dir(path.parent)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -565,20 +590,7 @@ class BrainStore:
         }, path)
 
     def _write_weights_payload(self, payload: dict, path: Path) -> None:
-        import torch
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)  # e.g. .weights.pt.k2j3.tmp
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                torch.save(payload, fh)  # torch's container is stored uncompressed
-                fh.flush()
-                os.fsync(fh.fileno())  # on disk before the rename: a power cut leaves the old file or the new one, never half of one
-            os.replace(tmp, path)
-            fsync_dir(path.parent)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        save_torch_atomic(payload, path)
 
     def read_weights(self, name) -> dict:
         import torch
@@ -640,6 +652,82 @@ class BrainStore:
             print(f"[best_peak] gauntlet snapshot skipped: {exc}")
         backup_to_vault(self.dir)
         return meta
+
+    # ---- Anti-forgetting last_good/ checkpoint (rl/stability.py) -----------------------------------------------------
+    def last_good_path(self, name) -> Path:
+        return self.path(name) / LAST_GOOD
+
+    def read_last_good(self, name) -> dict | None:
+        """last_good/metadata.json (with its `metrics` snapshot), or None when the brain has no usable last_good yet."""
+        folder = self.last_good_path(name)
+        if not (folder / WEIGHTS).is_file():
+            return None
+        meta = read_json(folder / META, None)
+        return meta if isinstance(meta, dict) and isinstance(meta.get("metrics"), dict) else None
+
+    def save_last_good(self, name, metrics: dict, lr_state: dict | None = None) -> dict:
+        """The brain's saved weights.pt (policy + Adam state + step counter) become last_good, with the benchmark metrics and the
+        learning-rate state next to them. Atomic; best_peak/ and every other file are untouched."""
+        import torch
+
+        folder = self.path(name)
+        if not (folder / WEIGHTS).is_file():
+            raise ValueError(f"brain '{name}' has no {WEIGHTS}")
+        data = torch.load(folder / WEIGHTS, map_location="cpu", weights_only=True)
+        meta = self.read_meta(name)
+        lr_state = dict(lr_state or {})
+        save_torch_atomic({**data, "lr_state": lr_state}, folder / LAST_GOOD / WEIGHTS)
+        record = {"at": now_iso(), "brain": name, "steps": int(data.get("num_timesteps", meta.get("total_steps") or 0)),
+                  "elo": meta.get("elo"), "metrics": dict(metrics), "lr_state": lr_state}
+        write_json_atomic(folder / LAST_GOOD / META, record)
+        fsync_dir(folder)
+        state = dict(meta.get("stability") or {})
+        state["last_good"] = {"at": record["at"], "steps": record["steps"], "elo": record["elo"],
+                              "win_pct": metrics.get("win_pct"), "composite": metrics.get("composite")}
+        state.setdefault("lr_scale", float(lr_state.get("lr_scale", 1.0)))
+        write_json_atomic(folder / META, {**self.read_meta(name), "stability": state})
+        backup_to_vault(self.dir)
+        return record
+
+    def rollback_to_last_good(self, name, lr_scale: float, reasons=(), metrics: dict | None = None) -> dict:
+        """Put last_good's policy + Adam state back into weights.pt (the step counter keeps its current value, so schedules
+        continue), restore last_good's Elo, store the new learning-rate scale and log the rollback in rollback_history."""
+        import torch
+
+        from rl.stability import ROLLBACK_MAX
+
+        folder = self.path(name)
+        lg_meta = self.read_last_good(name)
+        if lg_meta is None:
+            raise ValueError(f"brain '{name}' has no {LAST_GOOD}/ checkpoint")
+        lg = torch.load(folder / LAST_GOOD / WEIGHTS, map_location="cpu", weights_only=True)
+        if not isinstance(lg, dict) or "policy_state_dict" not in lg:
+            raise ValueError(f"{name}/{LAST_GOOD}/{WEIGHTS} is not a brain file")
+        cur = self.read_weights(name)
+        steps = int(cur.get("num_timesteps", 0))
+        old = self.read_meta(name)
+        peak = self._seed_best_peak(folder, old)  # a brain without a best_peak/ keeps the weights this rollback replaces
+        payload = {k: v for k, v in lg.items() if k != "lr_state"}
+        payload["num_timesteps"] = steps
+        save_torch_atomic(payload, folder / WEIGHTS)
+        state = dict(old.get("stability") or {})
+        state["lr_scale"] = float(lr_scale)
+        state["rollbacks"] = int(state.get("rollbacks", 0)) + 1
+        entry = {"at": now_iso(), "steps": steps, "restored_steps": lg_meta.get("steps"), "restored_elo": lg_meta.get("elo"),
+                 "elo_before": old.get("elo"), "reasons": list(reasons), "lr_scale": float(lr_scale), "metrics": dict(metrics or {}),
+                 "last_good_metrics": lg_meta.get("metrics")}
+        meta = {**old, "stability": state, "last_updated": now_iso(),
+                "rollback_history": append_history(old.get("rollback_history"), entry, ROLLBACK_MAX)}
+        if lg_meta.get("elo") is not None:
+            meta["elo"] = lg_meta["elo"]
+        if peak:
+            meta["best_peak"] = peak
+        write_json_atomic(folder / META, meta)
+        backup_to_vault(self.dir)
+        return {"steps": lg_meta.get("steps"), "elo": lg_meta.get("elo")}
+
+    def pool_path(self, name) -> Path:
+        return self.path(name) / POOL_DIR
 
     # ---- Peak-Elo & Best-Gauntlet Snapshot Guard (models/<name>/best_peak/) ------------------------------------------
     def best_peak_path(self, name) -> Path:

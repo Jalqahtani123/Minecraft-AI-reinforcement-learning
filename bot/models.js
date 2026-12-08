@@ -109,6 +109,14 @@ class Models {
     return Array.isArray(m.gauntlet_history) ? m.gauntlet_history.filter((c) => c && typeof c === 'object') : [];
   }
 
+  /** Anti-forgetting state of a brain (rl/stability.py): metadata.json stability, rollback_history and benchmark_history. */
+  stability(name) {
+    if (!this.has(name)) throw fail(404, `brain "${name}" does not exist`);
+    const m = readJson(path.join(this.dir, name, META), {}) || {};
+    const list = (v) => (Array.isArray(v) ? v.filter((c) => c && typeof c === 'object') : []);
+    return { state: m.stability && typeof m.stability === 'object' ? m.stability : {}, rollbacks: list(m.rollback_history), benchmarks: list(m.benchmark_history) };
+  }
+
   selection() {
     const sel = readJson(path.join(this.dir, ACTIVE_FILE), {}) || {};
     const names = this.names();

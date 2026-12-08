@@ -17,7 +17,7 @@ import time
 
 import torch
 
-from rl.frozen import FrozenGuard, GuardedPPO
+from rl.frozen import FrozenGuard, GuardedPPO, MaskedRolloutBuffer
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecFrameStack
 
@@ -32,6 +32,8 @@ from rl.league import League, Snapshots, active_for, ckpt_key, due_milestones, p
 from rl.netinfo import dashboard_banner
 from rl.opponent import OpponentPool
 from rl.scaling import pick_batch_size, player_slots_needed, server_max_players, validate_arenas, validate_team_size
+from rl.stability import (STAGE_CTRL, benchmark_due, cfg_of, entropy_with_floor, hud_state, lr_for, min_ent_coef,
+                          sparring_plan, training_cfg, warmup_phase)
 from rl.stats import TrainingStats
 from rl.terminal import HELP, Terminal
 
@@ -67,6 +69,13 @@ class Session:
         self.pending_device = None  # (compute_device, custom_device) from the dashboard, applied between rollouts
         self.hw = None  # ResolvedDevice of the last dashboard switch
         self.auto_gauntlet_at = None  # next step count for the scheduled 15-Match Pro Gauntlet (gauntlet.auto_interval_steps)
+        # anti-forgetting / PPO stability (rl/stability.py)
+        self.lr_scale = 1.0  # learning-rate scale after rollbacks (metadata.json stability.lr_scale)
+        self.benchmark_at = None  # next step count for the fixed-seed stability benchmark
+        self.last_benchmark_steps = None  # steps of the brain's newest benchmark_history entry (the schedule survives restarts)
+        self.blend = None  # {"from": previous stage, "at": steps} after a curriculum promotion (20 % blending, fading out)
+        self.spar_counts = {"pinned": 0, "blended": 0, "arenas": 0}
+        self._stab_meta = ({}, 0.0)
 
     # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
@@ -87,13 +96,65 @@ class Session:
         self.stats.reset_results()
         print(f"\n[stage] {stage} ({node_mode}/{variant}) on {self.n} arena(s) of {self.team}v{self.team}")
         self.setup_league()
+        self.apply_sparring(announce=True)
+
+    def apply_sparring(self, announce: bool = False) -> None:
+        """Pinned pro sparring (>= 25 % of the arenas, every stage but the LEARN 1/6 warm-up spar phase, a fixed mannequin run
+        and the Pro League, whose PFSP already mixes the pros in) and the fading 20 % blend of the previous stage's opponent."""
+        c = cfg_of(self.settings)
+        steps = int(self.model.num_timesteps) if self.model is not None else 0
+        blend = self.blend if isinstance(self.blend, dict) else None
+        prev = STAGE_CTRL.get(blend.get("from")) if blend else None
+        if prev is not None and prev == STAGE_CTRL.get(self.stage) and self.node_mode != "selfplay":
+            prev = None  # the same opponent as now: nothing to blend
+        elapsed = steps - int(blend.get("at", steps)) if blend else None
+        plan = sparring_plan(self.n, c, warmup=self.fixed or warmup_phase(self), league=self.league is not None,
+                             blend_ctrl=prev, blend_elapsed=elapsed)
+        if blend and (elapsed is None or elapsed >= int(c["blend_steps"])):
+            self.blend = None  # the previous stage has faded out
+        self.venv.set_sparring(plan)
+        counts = {"pinned": sum(1 for x in plan if isinstance(x, str) and x.startswith("Pro_")),
+                  "blended": sum(1 for x in plan if x is not None and not str(x).startswith("Pro_")), "arenas": self.n}
+        if announce or counts != self.spar_counts:
+            if counts["pinned"] or counts["blended"]:
+                print(f"\n[sparring] {counts['pinned']} pinned pro arena(s), {counts['blended']} blended {blend['from'] if blend else ''} "
+                      f"arena(s) of {self.n} (unrated)")
+        self.spar_counts = counts
+
+    def apply_lr(self) -> float:
+        """Cosine LR decay (training.learning_rate -> training.lr_end) x the rollback scale, never below training.min_lr."""
+        lr = lr_for(int(self.model.num_timesteps), training_cfg(self.settings), self.lr_scale)
+        self.model.learning_rate = lr
+        self.model.lr_schedule = lambda _progress, _lr=lr: _lr  # SB3 reads it in train() -> _update_learning_rate
+        return lr
+
+    def benchmark_request(self, steps: int) -> dict | None:
+        return benchmark_due(self, steps)
+
+    def stability_info(self) -> dict:
+        """info.stability for the dashboard (metadata.json is re-read at most every 15 s)."""
+        meta, at = self._stab_meta
+        if time.time() - at > 15.0:
+            try:
+                meta = self.ckpts.read_meta(self.loaded_name) if self.ckpts.exists(self.loaded_name) else {}
+            except Exception:
+                meta = {}
+            self._stab_meta = (meta, time.time())
+        t = training_cfg(self.settings)
+        live = {"lr": float(self.model.learning_rate) if self.model is not None else None, "lr_scale": self.lr_scale,
+                "target_kl": getattr(self.model, "target_kl", None), "ent_coef": float(getattr(self.model, "ent_coef", 0.0) or 0.0),
+                "min_ent_coef": min_ent_coef(self.settings), "lr_end": t["lr_end"], "min_lr": t["min_lr"],
+                "next_benchmark_at": self.benchmark_at, "sparring": dict(self.spar_counts)}
+        return hud_state(meta, live)
 
     def anneal_entropy(self) -> None:
-        """training.ent_anneal: the entropy bonus follows the brain's Elo (training.ent_schedule), applied between rollouts."""
+        """training.ent_anneal: the entropy bonus follows the brain's Elo (training.ent_schedule), applied between rollouts.
+        It never drops below rl.min_ent_coef (0.008): a strong brain keeps exploring enough not to collapse onto one line."""
         t = self.settings["training"]
-        if not t.get("ent_anneal", False) or self.model is None:
+        if self.model is None:
             return
-        want = round(ent_coef_for(float(self.stats.elo), t.get("ent_schedule"), t["ent_coef"]), 5)
+        base = ent_coef_for(float(self.stats.elo), t.get("ent_schedule"), t["ent_coef"]) if t.get("ent_anneal", False) else t["ent_coef"]
+        want = round(entropy_with_floor(base, min_ent_coef(self.settings)), 5)
         if abs(float(self.model.ent_coef) - want) > 1e-6:
             if abs(float(self.model.ent_coef) - want) >= 0.0005:
                 print(f"\n[ppo] entropy bonus {float(self.model.ent_coef):.4f} -> {want:.4f} (Elo {self.stats.elo:.0f})")
@@ -197,7 +258,7 @@ class Session:
     def carry(self) -> dict:
         """State to resume with after a restart (team size / arena count change)."""
         base = {"arenas": self.n, "team_size": self.team, "kit": self.kit, "resume": True, "paused": self.paused,
-                "warmed": self.warmed}  # continue this model
+                "warmed": self.warmed, "blend": self.blend}  # continue this model
         if self.fixed:
             return {**base, "mode": "mannequin", "variant": self.variant}
         return {**base, "mode": "train", "stage": self.cur.stage, "curriculum": self.cur.enabled}
@@ -270,6 +331,7 @@ class Session:
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
             "reward_breakdown": self.venv.rewards.breakdown(),
             "league": {"rows": self.league.table()} if self.league is not None else None,
+            "stability": self.stability_info(),
             **memory_info(self.device),
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
@@ -284,6 +346,8 @@ class Session:
                 if self.ckpts.exists(self.loaded_name):  # (a brain deleted from the dashboard is not re-created)
                     self.save()  # progress made on the outgoing brain is kept in its own folder
                 self.ckpts.load_into(self.model, sel["active"])
+                self.lr_scale = float((self.ckpts.read_meta(sel["active"]).get("stability") or {}).get("lr_scale", 1.0) or 1.0)
+                self.apply_lr()
             except Exception as exc:  # bad / incompatible / missing brain: keep training with the current one
                 print(f"\n[brain] {exc}")
                 self.bridge.notify({"type": "notice", "level": "error", "text": f"Could not load that brain: {exc}"})
@@ -298,6 +362,9 @@ class Session:
                 self.stats.elo = float(meta["elo"])  # each brain keeps its own rating
             self.episodes_base = int(meta.get("episodes", 0)) - self.stats.episodes
             print(f"\n[brain] switched to {sel['active']}")
+            if self.pool is not None:
+                self.pool.attach(self.ckpts.pool_path(self.loaded_name))  # the new brain's own older selves
+            self._stab_meta = ({}, 0.0)
         if self.pool is not None:
             self.pool.refresh(self.model.policy)
             self.pin_sparring()
@@ -556,7 +623,15 @@ class TrainCallback(BaseCallback):
         reason = s.process() or s.wait_while_paused()
         if reason:
             return self._stop(reason)
+        bench = s.benchmark_request(self.num_timesteps)
         auto = s.auto_gauntlet_request(self.num_timesteps)
+        if bench is not None:
+            if auto is not None:
+                bench["resume"] = auto  # both due: benchmark, then the scheduled gauntlet, then training resumes
+            print(f"\n[stability] {self.num_timesteps:,} steps: saving and running the fixed-seed "
+                  f"{bench['matches_per_archetype'] * len(bench['archetypes'])}-match benchmark against last_good, then training resumes")
+            s.next_request = bench
+            return self._stop("restart")
         if auto is not None:
             print(f"\n[gauntlet] {self.num_timesteps:,} steps: saving and running the scheduled "
                   f"{auto['matches_per_archetype'] * len(auto['archetypes'] or [0] * 5)}-Match Pro Gauntlet, then training resumes")
@@ -570,10 +645,12 @@ class TrainCallback(BaseCallback):
                 print(f"\n[curriculum] win rate {rate:.0%} > {s.cur.cfg['promote_win_rate']:.0%} -> promoting to {new}")
                 size = team_size_for(new, s.team, s.cur.cfg)
                 if size != s.team:  # team stage: rebuild the env with bigger teams, same model
+                    s.blend = {"from": s.stage, "at": int(self.num_timesteps)}
                     print(f"[curriculum] {new} needs {size}v{size} teams - restarting the arenas")
                     s.next_request = {**s.carry(), "team_size": size}
                     return self._stop("restart")
                 node, variant = s.cur.node_mode(new)
+                s.blend = {"from": s.stage, "at": int(self.num_timesteps)}  # 20 % of the arenas keep the old opponent, fading out
                 s.apply_stage(node, variant, new)
             elif (not s.fixed and s.node_mode == "scripted" and s.variant == "spar"
                   and warmup_done(s.cur.stage, s.stats.hit_pct, s.stats.swing_count)):
@@ -596,6 +673,8 @@ class TrainCallback(BaseCallback):
             self._last_opp = self.num_timesteps
         s.maybe_league_snapshot()
         s.anneal_entropy()
+        s.apply_lr()
+        s.apply_sparring()
         if self.num_timesteps - self._last_ckpt >= self.every:
             s.save()
             self._last_ckpt = self.num_timesteps
@@ -646,6 +725,8 @@ def _fresh_model(env, settings, n_envs, device):
         gae_lambda=t["gae_lambda"],
         clip_range=t["clip_range"],
         ent_coef=t["ent_coef"],
+        target_kl=training_cfg(settings).get("target_kl"),  # early-stop an update's epochs past 1.5 x 0.03 KL
+        rollout_buffer_class=MaskedRolloutBuffer,  # `ready: false` filler transitions never reach the loss
         policy_kwargs=dict(net_arch=dict(pi=net, vf=net)),
         device=device,  # "xpu" -> Intel Arc iGPU, float32
         seed=t["seed"],
@@ -721,7 +802,18 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
         sess.loaded_name = ckpts.selection()["active"]
         sess.episodes_base = 0
     sess.pool = OpponentPool(model.policy, device, settings["opponent_pool"]["size"], settings["opponent_pool"]["arena_fraction"])
+    loaded = sess.pool.attach(ckpts.pool_path(sess.loaded_name))
+    if loaded:
+        print(f"[pool] {loaded} older self(s) loaded from models/{sess.loaded_name}/pool/")
     venv.opponents = sess.pool
+    stab_meta = ckpts.read_meta(sess.loaded_name) if ckpts.exists(sess.loaded_name) else {}
+    sess.lr_scale = float((stab_meta.get("stability") or {}).get("lr_scale", 1.0) or 1.0)
+    hist = [b for b in (stab_meta.get("benchmark_history") or []) if isinstance(b, dict) and b.get("steps") is not None]
+    sess.last_benchmark_steps = int(hist[-1]["steps"]) if hist else None
+    sess.blend = request.get("blend") if isinstance(request.get("blend"), dict) else None
+    lr = sess.apply_lr()
+    if sess.lr_scale < 1.0:
+        print(f"[stability] learning rate {lr:.2e} (x{sess.lr_scale:.3f} after rollbacks)")
     sess.anneal_entropy()  # a 3,000+ Elo brain starts with its annealed entropy bonus, not the beginner one
     sess.pin_sparring()
     sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team

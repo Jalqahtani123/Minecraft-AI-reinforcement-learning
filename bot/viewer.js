@@ -423,8 +423,15 @@ class Viewer {
     } catch (_) {
       gauntlet = [];
     }
+    let stability = null;
+    try {
+      const active = this.models && this.models.selection ? this.models.selection().active : null;
+      stability = active && this.models.stability ? this.models.stability(active) : null;
+    } catch (_) {
+      stability = null;
+    }
     const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null,
-      gauntlet, league: this.cfg.league || {}, combat: this.cfg.combat || {} };
+      gauntlet, stability, stability_cfg: this.cfg.stability || {}, league: this.cfg.league || {}, combat: this.cfg.combat || {} };
     return m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
   }
 

@@ -96,6 +96,8 @@ class ScriptedFighter {
 /** LEARN 1/6 warm-up partner: turns to face the learner and walks up to sparring range, then stands its ground.
  *  It never swings, blocks, strafes or jumps, so Red always has a close, active target to track and hit. */
 class SparPartner {
+  reset() {} // stateless: nothing to forget between rounds
+
   next(agent, target) {
     const c = neutralControls();
     const me = agent.entity();
