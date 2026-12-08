@@ -6,12 +6,18 @@
 //   retreat_bias     S after landing a hit instead of W           -> forward_pressure_bonus x1.5
 //   crit_conversion  few falling crits per landed hit             -> falling_crit_bonus up, empty_jump_penalty stronger
 //   tick_jitter      steps drop or lag at 20+ arenas              -> Auto Arena Optimizer on, starting at 5 arenas
+//   low_hit_pct      HIT % < 30 over the last 20 rounds           -> Smart Swing Gate on + missed_swing_penalty -0.18
+//   too_passive      HITS/MIN < 18 while HIT % > 50               -> forward_pressure_bonus and the combo chain bonuses up
+// HIT % = landed / swung melee hits of the learner; HITS/MIN = landed hits per game minute per arena (20 steps = 1 s of game
+// time, so 20x training does not inflate it).
 
 const WINDOW = 100;
 const MIN_ENGAGEMENTS = 20;
-const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60, overfit_elo: 150, overfit_drop: 10 }; // %, %, %, %, ms, Elo, win % points
+const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60, overfit_elo: 150, overfit_drop: 10, low_hit: 30, passive_hpm: 18, passive_hit: 50 }; // %, %, %, %, ms, Elo, win % points, %, hits/min, %
+const RECENT = 20; // rounds behind the HIT % / HITS/MIN diagnostics
+const TICK_S = 0.05; // one environment step = one game tick
 
-const blankRound = () => ({ swings: 0, early: 0, hits: 0, falling: 0, forward: 0, retreat: 0, empty: 0, chains: [], chain: 0, dealt: 0, taken: 0 });
+const blankRound = () => ({ swings: 0, early: 0, hits: 0, falling: 0, forward: 0, retreat: 0, empty: 0, chains: [], chain: 0, dealt: 0, taken: 0, ticks: 0 });
 const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
 
@@ -40,6 +46,7 @@ class Coach {
         cur = blankRound();
         this.open.set(a.index, cur);
       }
+      cur.ticks += 1;
       for (const bot of r.red || []) {
         const ev = bot.events || {};
         if (ev.swing) cur.swings += 1;
@@ -68,21 +75,25 @@ class Coach {
     });
   }
 
-  metrics() {
-    const t = this.rounds.reduce((s, r) => {
-      for (const k of ['swings', 'early', 'hits', 'falling', 'forward', 'retreat', 'empty', 'dealt', 'taken']) s[k] += r[k];
+  /** Window metrics; `last` = only the newest `last` rounds (the HIT % / HITS/MIN diagnostics use the last 20). */
+  metrics(last = null) {
+    const rounds = last ? this.rounds.slice(-last) : this.rounds;
+    const t = rounds.reduce((s, r) => {
+      for (const k of ['swings', 'early', 'hits', 'falling', 'forward', 'retreat', 'empty', 'dealt', 'taken', 'ticks']) s[k] += r[k] || 0;
       s.chains.push(...r.chains);
       s.won += r.won ? 1 : 0;
       s.decided += r.won || r.lost ? 1 : 0;
       return s;
     }, { ...blankRound(), won: 0, decided: 0 });
     return {
-      engagements: this.rounds.length,
+      engagements: rounds.length,
       swings: t.swings,
       hits: t.hits,
       retreats: t.retreat,
       early_pct: pct(t.early, t.swings),
       hit_pct: pct(t.hits, t.swings),
+      hits_per_min: t.ticks ? Math.round((10 * t.hits) / ((t.ticks * TICK_S) / 60)) / 10 : null,
+      game_minutes: round2((t.ticks * TICK_S) / 60),
       retreat_pct: pct(t.retreat, t.retreat + t.forward),
       crit_pct: pct(t.falling, t.hits),
       empty_jumps: t.empty,
@@ -140,6 +151,39 @@ class Coach {
         applied: null,
       });
     }
+    const recent = this.metrics(RECENT);
+    const enoughRecent = recent.engagements >= RECENT;
+    if (enoughRecent && recent.swings >= 30 && recent.hit_pct !== null && recent.hit_pct < LIMITS.low_hit) {
+      const gateOn = ((ctx.combat || {}).smart_swing_gate) !== false;
+      const miss = Number(rw.missed_swing_penalty);
+      const need = !gateOn || !(miss <= -0.18);
+      out.push({
+        id: 'low_hit_pct',
+        severity: recent.hit_pct < 15 ? 'high' : 'medium',
+        title: 'Excessive Out-of-Range Swings (Low Hit %)',
+        detail: `Only ${recent.hit_pct}% of swings landed in the last ${recent.engagements} rounds (${recent.hits} / ${recent.swings}): the brain is air-clicking out of reach or off aim, which resets the weapon cooldown before it arrives.`,
+        fix: need ? { label: 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards: { missed_swing_penalty: Math.min(-0.18, Number.isFinite(miss) ? miss : -0.18) }, settings: { combat: { smart_swing_gate: true } } } : null,
+        applied: need ? null : 'Smart Swing Gate is on and missed_swing_penalty is -0.18 or stronger: give it a few rollouts',
+      });
+    }
+    if (enoughRecent && recent.hits >= 20 && recent.hit_pct !== null && recent.hit_pct > LIMITS.passive_hit && recent.hits_per_min !== null && recent.hits_per_min < LIMITS.passive_hpm) {
+      const fp = Number(rw.forward_pressure_bonus) || 0;
+      const next = {
+        forward_pressure_bonus: round2(Math.min(2, Math.max(fp + 0.15, fp * 1.3))),
+        combo_2_bonus: round2(Math.min(3, (Number(rw.combo_2_bonus) || 0) + 0.2)),
+        combo_3_bonus: round2(Math.min(3, (Number(rw.combo_3_bonus) || 0) + 0.25)),
+        combo_4_bonus: round2(Math.min(4, (Number(rw.combo_4_bonus) || 0) + 0.3)),
+      };
+      const grows = Object.entries(next).some(([k, v]) => v > (Number(rw[k]) || 0));
+      out.push({
+        id: 'too_passive',
+        severity: recent.hits_per_min < 10 ? 'high' : 'medium',
+        title: 'Too Passive (Low Hits/Min)',
+        detail: `Accurate (${recent.hit_pct}% hit) but only ${recent.hits_per_min} hits per minute: the brain waits instead of chaining hits. Target: 18+ hits/min at 50-75 % hit.`,
+        fix: grows ? { label: `Boost forward pressure ${fp} -> ${next.forward_pressure_bonus} and the combo chain bonuses`, rewards: next } : null,
+        applied: grows ? null : 'forward pressure and combo bonuses are at their maximum',
+      });
+    }
     const p = ctx.pacer || {};
     const arenas = Number(ctx.arenas) || 0;
     const opt = ctx.optimizer || {};
@@ -161,7 +205,7 @@ class Coach {
 
   summary(ctx = {}) {
     const metrics = this.metrics();
-    return { window: this.window, min_engagements: this.min, since: this.since, metrics, findings: this.findings(ctx) };
+    return { window: this.window, min_engagements: this.min, since: this.since, metrics, recent: this.metrics(RECENT), findings: this.findings(ctx) };
   }
 }
 
@@ -190,4 +234,4 @@ function antiOverfit(history, league = {}) {
   };
 }
 
-module.exports = { Coach, antiOverfit, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW };
+module.exports = { Coach, antiOverfit, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };

@@ -206,7 +206,7 @@ class Viewer {
     this.screenDebugAt = 0;
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
-    this.hitBuckets = []; // [{t (second), swings, hits}] over the last 60 s, all arenas
+    this.hitBuckets = []; // [{t (second), swings, hits, ticks, redHits}] over the last 60 s, all arenas
     this.arenaSeen = new Map(); // arena index -> last batched step (ms)
     this._sys = { t: 0, value: null, tpsAge: null, tpsT: 0, tps: null };
     this.server = null;
@@ -236,7 +236,7 @@ class Viewer {
     const sec = Math.floor(now / 1000);
     let b = this.hitBuckets[this.hitBuckets.length - 1];
     if (!b || b.t !== sec) {
-      b = { t: sec, swings: 0, hits: 0 };
+      b = { t: sec, swings: 0, hits: 0, ticks: 0, redHits: 0 };
       this.hitBuckets.push(b);
       while (this.hitBuckets.length > 60) this.hitBuckets.shift();
     }
@@ -244,7 +244,9 @@ class Viewer {
       const r = results[i];
       if (!r || !r.ready) return;
       this.arenaSeen.set(a.index, now);
-      for (const bot of [...r.red, ...r.blue]) {
+      if (r.reason !== 'parked') b.ticks += 1; // one arena step = one game tick (50 ms of game time)
+      for (const bot of r.red || []) if (bot.ready && bot.events && bot.events.hit) b.redHits += 1;
+      for (const bot of [...(r.red || []), ...(r.blue || [])]) {
         if (!bot.ready || !bot.events) continue;
         if (bot.events.swing) b.swings += 1;
         if (bot.events.hit) b.hits += 1;
@@ -254,8 +256,14 @@ class Viewer {
 
   hitStats() {
     const cutoff = Math.floor(Date.now() / 1000) - 60;
-    const t = this.hitBuckets.filter((b) => b.t >= cutoff).reduce((s, b) => ({ swings: s.swings + b.swings, hits: s.hits + b.hits }), { swings: 0, hits: 0 });
-    return { swings: t.swings, hits: t.hits, pct: t.swings ? t.hits / t.swings : null };
+    const t = this.hitBuckets.filter((b) => b.t >= cutoff).reduce(
+      (s, b) => ({ swings: s.swings + b.swings, hits: s.hits + b.hits, ticks: s.ticks + (b.ticks || 0), redHits: s.redHits + (b.redHits || 0) }),
+      { swings: 0, hits: 0, ticks: 0, redHits: 0 },
+    );
+    // HITS/MIN: the learner's (Team A) landed hits per minute of game time per arena: 20x training does not inflate it
+    const gameMin = (t.ticks * 0.05) / 60;
+    const perMin = gameMin > 0 ? Math.round((10 * t.redHits) / gameMin) / 10 : null;
+    return { swings: t.swings, hits: t.hits, pct: t.swings ? t.hits / t.swings : null, per_min: perMin };
   }
 
   /** RAM, PaperMC TPS (from the referee's world-age packets) and per-arena worker health; refreshed once a second. */
@@ -416,7 +424,7 @@ class Viewer {
       gauntlet = [];
     }
     const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null,
-      gauntlet, league: this.cfg.league || {} };
+      gauntlet, league: this.cfg.league || {}, combat: this.cfg.combat || {} };
     return m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
   }
 
@@ -923,19 +931,28 @@ class Viewer {
         const f = st.findings.find((x) => x.id === String(body.id || ''));
         if (!f) throw fail(409, 'That coach finding is no longer active: nothing was changed.');
         if (!f.fix) throw fail(409, f.applied || 'Nothing to apply for this finding.');
-        if (f.fix.rewards) {
-          const values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), f.fix.rewards));
-          m.coach.reset(); // re-measure from scratch with the new rewards
-          return { values, id: f.id, message: `${f.fix.label}: saved to config/rewards.json and used from the next rollout. The coach starts a fresh window.` };
-        }
-        if (f.fix.settings) {
-          // e.g. the Anti-Overfit fix: league.archetype_share (merged into config/settings.json; the trainer re-reads it)
-          updateSettings(this.settingsFile, (s) => {
-            for (const [k, v] of Object.entries(f.fix.settings)) s[k] = { ...(s[k] || {}), ...v };
-          });
-          for (const [k, v] of Object.entries(f.fix.settings)) this.cfg[k] = { ...(this.cfg[k] || {}), ...v };
-          m.push({ type: 'settings', source: 'coach' });
-          return { id: f.id, message: `${f.fix.label}: saved to config/settings.json and used from the next rollout.` };
+        if (f.fix.rewards || f.fix.settings) {
+          // rewards (config/rewards.json) and / or settings (config/settings.json, e.g. combat.smart_swing_gate or the Anti-Overfit
+          // league.archetype_share) in one click; both atomic, the trainer re-reads them at the next rollout
+          const out = { id: f.id, files: [] };
+          if (f.fix.rewards) {
+            out.values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), f.fix.rewards));
+            out.files.push('config/rewards.json');
+          }
+          if (f.fix.settings) {
+            updateSettings(this.settingsFile, (s) => {
+              for (const [k, v] of Object.entries(f.fix.settings)) s[k] = { ...(s[k] || {}), ...v };
+            });
+            for (const [k, v] of Object.entries(f.fix.settings)) {
+              if (this.cfg[k] && typeof this.cfg[k] === 'object') Object.assign(this.cfg[k], v); // in place: agents / arenas share cfg
+              else this.cfg[k] = { ...v };
+            }
+            m.push({ type: 'settings', source: 'coach' });
+            out.files.push('config/settings.json');
+          }
+          if (f.fix.rewards) m.coach.reset(); // re-measure from scratch with the new rewards
+          out.message = `${f.fix.label}: saved to ${out.files.join(' and ')} and used from the next rollout.${f.fix.rewards ? ' The coach starts a fresh window.' : ''}`;
+          return out;
         }
         if (f.fix.auto_optimize) {
           updateSettings(this.settingsFile, (s) => {

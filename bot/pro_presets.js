@@ -10,13 +10,13 @@ const PRO_PRESETS = {
   sword_pure: {
     label: 'Sword Pure (Tournament)',
     about: 'Iron sword only: W-tap combos, falling crits, hit-selecting at the 3-block edge, strict 0.90 charge discipline.',
-    rewards: { falling_crit_bonus: 2.0, combo_3_bonus: 1.1, combo_4_bonus: 1.6, forward_pressure_bonus: 0.4, empty_jump_penalty: -0.12, early_swing_penalty: -0.3, hit_select_bonus: 0.6 },
+    rewards: { falling_crit_bonus: 2.0, combo_3_bonus: 1.45, combo_4_bonus: 1.95, forward_pressure_bonus: 0.5, empty_jump_penalty: -0.12, early_swing_penalty: -0.3, hit_select_bonus: 0.6 },
     combat: { 'kit.preset': 'sword', 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_assist': true, 'combat.auto_axe': false },
   },
   axe_shield: {
     label: 'Axe & Shield (1.21 Duel)',
     about: 'Sword + axe + shield: 22.22-tick axe cooldown, axe swap to break a raised shield (5 s stun), then back to the sword.',
-    rewards: { shield_disable_bonus: 2.0, shield_block_bonus: 0.45, hit_select_bonus: 0.7, forward_pressure_bonus: 0.4 },
+    rewards: { shield_disable_bonus: 2.0, shield_block_bonus: 0.45, hit_select_bonus: 0.7, forward_pressure_bonus: 0.5 },
     combat: { 'kit.preset': 'axe_shield', 'combat.axe_cooldown_ticks': 22.22, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true },
   },
   uhc: {
@@ -28,7 +28,7 @@ const PRO_PRESETS = {
   smp: {
     label: 'SMP / Utility Chaos',
     about: 'Diamond sword / axe / shield + 8 ender pearls + 16 wind charges + golden apples: chase, escape and launch combos.',
-    rewards: { pearl_play_bonus: 1.3, wind_charge_play_bonus: 0.5, smart_heal_bonus: 0.9, combo_2_bonus: 0.7 },
+    rewards: { pearl_play_bonus: 1.3, wind_charge_play_bonus: 0.5, smart_heal_bonus: 0.9, combo_2_bonus: 0.95 },
     combat: { 'kit.preset': 'smp', 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true, 'episode.stalemate_s': 20 },
   },
   mace: {

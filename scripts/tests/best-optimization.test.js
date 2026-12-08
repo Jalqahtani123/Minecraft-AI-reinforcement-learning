@@ -23,16 +23,17 @@ const readJson = (...p) => JSON.parse(fs.readFileSync(path.join(...p), 'utf8'));
 
 // The tuned values, written out once so a silent change to a default file fails here.
 const BEST_REWARDS = {
-  hit_landed: 1.3, sprint_crit_bonus: 2, falling_crit_bonus: 1.8, w_tap_combo_bonus: 1.1, combo_2_bonus: 0.6, combo_3_bonus: 1, combo_4_bonus: 1.4,
-  forward_pressure_bonus: 0.35, jump_reset_bonus: 0.5, hit_select_bonus: 0.5, strafe_switch_bonus: 0.05,
+  hit_landed: 1.3, sprint_crit_bonus: 2, falling_crit_bonus: 1.8, w_tap_combo_bonus: 1.1, combo_2_bonus: 0.85, combo_3_bonus: 1.35, combo_4_bonus: 1.85,
+  forward_pressure_bonus: 0.45, jump_reset_bonus: 0.5, hit_select_bonus: 0.5, strafe_switch_bonus: 0.05,
   shield_disable_bonus: 1.8, shield_block_bonus: 0.3, wind_charge_play_bonus: 0.5, pearl_play_bonus: 1.3, cobweb_trap_bonus: 0.6, bow_hit_bonus: 1,
   smart_heal_bonus: 0.8, wasted_heal_penalty: -0.5, outnumbered_retreat_bonus: 0.1, kill_win: 15, death_loss: -10, damage_taken: -0.8,
-  ring_out_penalty: -22, missed_swing: -0.05, early_swing_penalty: -0.28, empty_jump_penalty: -0.1, passive_stall_per_s: -0.15,
-  optimal_spacing_per_tick: 0.03, facing_away_per_tick: -0.05, spacing_min: 2.75, spacing_max: 3.15, facing_away_angle_deg: 45, stall_grace_s: 2.5,
+  ring_out_penalty: -22, missed_swing_penalty: -0.18, early_swing_penalty: -0.28, empty_jump_penalty: -0.1, passive_stall_per_s: -0.15,
+  optimal_spacing_per_tick: 0.03, close_engagement_bonus: 0.03, facing_away_per_tick: -0.05, spacing_min: 2.75, spacing_max: 3.15, facing_away_angle_deg: 45, stall_grace_s: 2.5,
 };
-const N_REWARDS = 34;
+const N_REWARDS = 35;
 const BEST_COMBAT = {
-  'combat.min_attack_cooldown': 0.9, 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_assist': true, 'combat.auto_axe': true,
+  'combat.min_attack_cooldown': 0.9, 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.35, 'combat.min_attack_charge': 0.9,
+  'combat.swing_aim_cone_deg': 38, 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_assist': true, 'combat.auto_axe': true,
   'combat.axe_cooldown_ticks': 22.22, 'combat.heal_threshold_hp': 12, reaction_delay_ticks: 1, humanize_aim: true, 'episode.max_steps': 2400,
   'episode.stalemate_s': 15, 'aim.sensitivity': 0.65, 'aim.acceleration': 0.8, 'aim.max_yaw_snap_deg': 50, 'aim.max_pitch_snap_deg': 35,
 };
@@ -50,8 +51,10 @@ test('the shipped defaults are the Best Optimization values (file, built-in copy
   assert.strictEqual(s.combat.axe_cooldown_ticks, 22.22, 'vanilla iron axe: 0.9 attacks/s = 20 / 0.9 ticks');
   assert.strictEqual(s.kit.preset, 'utility');
   assert.strictEqual(s.parallel_arenas, 20);
-  // the anti-pacifist values stay pinned (spam-clicking -0.28: the pro-tuned rebalance)
-  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.05, -0.05, -0.28]);
+  // the anti-pacifist values stay pinned (spam-clicking -0.28, a clean miss -0.18: hit confirmation instead of air-clicking)
+  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing_penalty, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.18, -0.05, -0.28]);
+  // relentless continuous pressure: the combo chain and pressure rebalance
+  assert.deepStrictEqual([BEST_REWARDS.combo_2_bonus, BEST_REWARDS.combo_3_bonus, BEST_REWARDS.combo_4_bonus, BEST_REWARDS.forward_pressure_bonus, BEST_REWARDS.close_engagement_bonus], [0.85, 1.35, 1.85, 0.45, 0.03]);
   assert.deepStrictEqual([BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.passive_stall_per_s, BEST_REWARDS.stall_grace_s], [-0.1, -0.15, 2.5]);
   // Snappy is the recommended aim preset and equals the Best aim values
   const snappy = combat.AIM_PRESETS.snappy;
@@ -99,7 +102,8 @@ function exploitFree(id, r) {
     assert.ok(r.wind_charge_play_bonus * 16 < r.kill_win, `${id}: a full stack of wind charges never out-pays a win`);
     assert.ok(r.smart_heal_bonus * 9 < r.kill_win, `${id}: 3 potions + 6 golden apples never out-pay a win`);
     assert.ok(r.cobweb_trap_bonus * 8 < r.kill_win, `${id}: cobwebs never out-pay a win`);
-    assert.ok(r.missed_swing < 0 && r.early_swing_penalty < r.missed_swing, `${id}: spam-clicking costs more than an air swing`);
+    assert.ok(r.missed_swing_penalty < 0 && r.early_swing_penalty < r.missed_swing_penalty, `${id}: spam-clicking costs more than a clean miss`);
+    assert.ok(r.close_engagement_bonus * 200 < r.kill_win / 2, `${id}: closing in (paid at most 200 calm ticks) never out-pays half a win`);
     assert.ok(r.spacing_min < r.spacing_max && r.spacing_max <= 3.3, `${id}: the spacing band is inside sword reach`);
     assert.ok(r.empty_jump_penalty < 0 && r.passive_stall_per_s < 0, `${id}: jumping for nothing and stalling cost something`);
     assert.ok(r.combo_2_bonus <= r.combo_3_bonus && r.combo_3_bonus <= r.combo_4_bonus, `${id}: longer combos pay more`);
@@ -167,7 +171,7 @@ function setup({ brains = [], active = null, pending = false, settings = {} } = 
   return { viewer, models, cfgDir, settingsFile, dir, close: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('POST /api/tuning/best restores and saves all 34 rewards + every combat / aim / round value in one click; the kit and other settings are kept', async () => {
+test('POST /api/tuning/best restores and saves all 35 rewards + every combat / aim / round value in one click; the kit and other settings are kept', async () => {
   const s = setup();
   try {
     const post = (p, b) => s.viewer._post(p, b, {});

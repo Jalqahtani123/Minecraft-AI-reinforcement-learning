@@ -45,7 +45,7 @@ class BreakdownTests(unittest.TestCase):
         c.compute({"early_swing": True}, 0)
         live = c.breakdown()["terms"]
         self.assertAlmostEqual(live["damage_dealt"]["live"], v["hit_landed"], places=2)
-        self.assertAlmostEqual(live["missed_swing"]["live"], v["missed_swing"], places=2)
+        self.assertAlmostEqual(live["missed_swing"]["live"], v["missed_swing_penalty"], places=2)  # term missed_swing, weight missed_swing_penalty
         self.assertAlmostEqual(live["early_swing_penalty"]["live"], v["early_swing_penalty"], places=2)
         self.assertIsNone(live["damage_dealt"]["episode"])
         c.end_round(0)

@@ -9,7 +9,8 @@
 //   Hit-select      no swing for bait_ms before the enemy whiffs, then a hit within counter_ms
 //   Strafe switch   A <-> D direction change near an enemy after holding a side >= min_hold
 //   Combo chain     hits landed within combo_chain_ms (1.25 s) of each other without taking damage: 2nd, 3rd, 4th+ hit
-//   Forward press.  after landing a hit: W again (no S held for retreat_ticks) within pressure_window_ms = pressure,
+//   Forward press.  after landing a hit: W again (no S held for retreat_ticks) within pressure_window_ms, inside
+//                   pressure_blocks (3.2) or closing the gap = pressure,
 //                   S held for retreat_ticks instead = retreat (analytics for the Combat Coach)
 //   Empty jump      a jump from the ground that is neither a jump-reset nor followed by a falling crit within
 //                   crit_jump_window_ms (0.65 s) while engaged (<= engage_blocks), or any jump out of range that is not a
@@ -27,6 +28,7 @@ const DEFAULTS = {
   strafe_near_blocks: 4.5,
   combo_chain_ms: 1250,
   pressure_window_ms: 600,
+  pressure_blocks: 3.2,
   retreat_ticks: 3,
   crit_jump_window_ms: 650,
   engage_blocks: 4.5,
@@ -86,8 +88,8 @@ class Mechanics {
           ev.retreat = true;
           this.pressure = null;
         }
-      } else if (d.forward && !d.back && now > p.at) {
-        ev.forward_pressure = true;
+      } else if (d.forward && !d.back && now > p.at && (!Number.isFinite(dist) || dist <= c.pressure_blocks || this.prevDist - dist >= 0.04)) {
+        ev.forward_pressure = true; // W again after the hit, inside 3.2 blocks or closing the knockback gap
         this.pressure = null;
       }
     }
@@ -185,4 +187,31 @@ function isEarlySwing(cooldownProgress, minCooldown = MIN_SWING_CHARGE) {
   return cooldownProgress < minCooldown;
 }
 
-module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, MIN_SWING_CHARGE };
+/**
+ * Smart Swing Gate (combat.smart_swing_gate, default on): a melee click only becomes a swing when it can land, so the weapon
+ * keeps its full charge for the tick the enemy steps into reach instead of being reset by an air swing 5-12 blocks away.
+ *   out_of_reach  the enemy is farther than combat.max_swing_reach (3.35 blocks), measured now and one tick ahead (both
+ *                 players' velocity: a sprinting closer is allowed to swing on the tick it arrives)
+ *   off_aim       the crosshair is more than combat.swing_aim_cone_deg (38) off the enemy, sideways or up / down
+ *   charging      the attack charge is below combat.min_attack_charge (0.90), unless the swing breaks a raised shield with an axe
+ * Inside reach, on aim and charged, every click swings at once: a full-charge sword hit every ~0.625 s, chained with the
+ * W-tap sprint reset. state: {dist, leadDist, yawErrDeg, pitchErrDeg, charge, shieldBreak}. Pure: unit-tested.
+ */
+const SWING_GATE_DEFAULTS = { max_swing_reach: 3.35, swing_aim_cone_deg: 38, min_attack_charge: MIN_SWING_CHARGE };
+
+function swingGate(state, combat = {}) {
+  if (!combat || combat.smart_swing_gate === false) return { allow: true, reason: null };
+  const num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
+  const reach = num(combat.max_swing_reach, SWING_GATE_DEFAULTS.max_swing_reach);
+  const cone = num(combat.swing_aim_cone_deg, SWING_GATE_DEFAULTS.swing_aim_cone_deg);
+  const minCharge = num(combat.min_attack_charge, SWING_GATE_DEFAULTS.min_attack_charge);
+  const dist = Math.min(num(state.dist, Infinity), num(state.leadDist, Infinity));
+  if (!(dist <= reach)) return { allow: false, reason: 'out_of_reach' };
+  const off = Math.max(Math.abs(num(state.yawErrDeg, 0)), Math.abs(num(state.pitchErrDeg, 0)));
+  if (off > cone) return { allow: false, reason: 'off_aim' };
+  const charge = num(state.charge, 1);
+  if (charge < minCharge && !state.shieldBreak) return { allow: false, reason: 'charging' };
+  return { allow: true, reason: null };
+}
+
+module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, SWING_GATE_DEFAULTS, MIN_SWING_CHARGE };

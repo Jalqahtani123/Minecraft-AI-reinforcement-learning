@@ -7,7 +7,7 @@ const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
 const { ServerClock, GameClock, gameClockFor, lockstepOn, lockstepPhysics, serverKey, WALL_CLOCK } = require('./clock');
-const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, MIN_SWING_CHARGE } = require('./mechanics');
+const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, MIN_SWING_CHARGE } = require('./mechanics');
 const log = require('./log');
 
 const registry = new Map(); // username -> Agent, so other bots' internal state is observable
@@ -119,6 +119,7 @@ class Agent extends EventEmitter {
     this.lastHurtAt = -Infinity;
     this.lastMissAt = -Infinity;
     this.lastRayHit = false;
+    this.lastGate = null; // why the Smart Swing Gate held the last click (out_of_reach | off_aim | charging), null = it swung
     this.blocking = false;
     this.shieldDisabledUntil = 0;
     this.theirShield = new Map(); // human name -> shield disabled until
@@ -666,6 +667,23 @@ class Agent extends EventEmitter {
     }
   }
 
+  /** What the Smart Swing Gate looks at: distance now and one tick ahead (both velocities), aim error to the chest, charge. */
+  _gateState(me, target, dist, charge, blocked) {
+    const st = { dist, leadDist: dist, yawErrDeg: 0, pitchErrDeg: 0, charge, shieldBreak: false };
+    if (!me || !target || !target.position) return st;
+    const mv = me.velocity || { x: 0, y: 0, z: 0 };
+    const tv = target.velocity || { x: 0, y: 0, z: 0 };
+    const dx = target.position.x + (tv.x || 0) - (me.position.x + (mv.x || 0));
+    const dy = target.position.y + (tv.y || 0) - (me.position.y + (mv.y || 0));
+    const dz = target.position.z + (tv.z || 0) - (me.position.z + (mv.z || 0));
+    st.leadDist = Math.hypot(dx, dy, dz);
+    const geo = O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
+    st.yawErrDeg = geo.relYaw * O.RAD2DEG;
+    st.pitchErrDeg = geo.pitchErr * O.RAD2DEG;
+    st.shieldBreak = !!(blocked && (this.heldKind() === 'axe' || this.cfg.combat.auto_axe) && this.hasRealAxe());
+    return st;
+  }
+
   /** Swing; the attack packet is only sent when the eye ray actually hits the enemy hitbox in reach. */
   _attack(target, now) {
     const me = this.entity();
@@ -673,12 +691,21 @@ class Agent extends EventEmitter {
     // No opponent within melee range: the click does nothing (no swing, no early-swing / missed-swing penalty, no HIT % sample).
     // Only a real attempt - an enemy close enough to be hit - can be a miss.
     const dist = target && target.position && me ? me.position.distanceTo(target.position) : Infinity;
-    if (this.paused || dist > (c.reach ?? 3) + MELEE_SWING_SLACK) return;
-    if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
+    if (this.paused) return;
+    if (dist > (c.reach ?? 3) + MELEE_SWING_SLACK) {
+      this.lastGate = 'out_of_reach';
+      return;
+    }
     const charge = this.cooldownProgress();
-    this.pending.charge = charge;
-    if (isEarlySwing(this.cooldownProgress(), c.min_attack_cooldown ?? MIN_SWING_CHARGE)) this.pending.early_swing = true;
     const blocked = target ? this.targetBlocking(target) : false;
+    // Smart Swing Gate (combat.smart_swing_gate): no air swing out of reach / off aim / under-charged, so the weapon stays at
+    // full charge for the tick the enemy steps into reach (an axe breaking a raised shield may swing early)
+    const gate = swingGate(this._gateState(me, target, dist, charge, blocked), c);
+    this.lastGate = gate.reason;
+    if (!gate.allow) return;
+    if (this.blocking) this._setBlock(false); // lower the shield cleanly before swinging
+    this.pending.charge = charge;
+    if (isEarlySwing(charge, c.min_attack_cooldown ?? MIN_SWING_CHARGE)) this.pending.early_swing = true;
     if (blocked && c.auto_axe && this.weapon !== 'axe' && this.hasRealAxe()) {
       this._select('axe'); // shield stun: axe for this hit, sword again next tick
       this.restoreWeapon = true;

@@ -91,6 +91,10 @@ const CANONICAL_SETTINGS = deepFreeze({
     "reach": 3.0,
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
+    "smart_swing_gate": true,
+    "max_swing_reach": 3.35,
+    "min_attack_charge": 0.9,
+    "swing_aim_cone_deg": 38,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -350,10 +354,10 @@ const CANONICAL_REWARDS = deepFreeze({
   "sprint_crit_bonus": 2,
   "falling_crit_bonus": 1.8,
   "w_tap_combo_bonus": 1.1,
-  "combo_2_bonus": 0.6,
-  "combo_3_bonus": 1.0,
-  "combo_4_bonus": 1.4,
-  "forward_pressure_bonus": 0.35,
+  "combo_2_bonus": 0.85,
+  "combo_3_bonus": 1.35,
+  "combo_4_bonus": 1.85,
+  "forward_pressure_bonus": 0.45,
   "jump_reset_bonus": 0.5,
   "hit_select_bonus": 0.5,
   "strafe_switch_bonus": 0.05,
@@ -370,11 +374,12 @@ const CANONICAL_REWARDS = deepFreeze({
   "death_loss": -10,
   "damage_taken": -0.8,
   "ring_out_penalty": -22,
-  "missed_swing": -0.05,
+  "missed_swing_penalty": -0.18,
   "early_swing_penalty": -0.28,
   "empty_jump_penalty": -0.1,
   "passive_stall_per_s": -0.15,
   "optimal_spacing_per_tick": 0.03,
+  "close_engagement_bonus": 0.03,
   "facing_away_per_tick": -0.05,
   "spacing_min": 2.75,
   "spacing_max": 3.15,
@@ -401,6 +406,23 @@ function mergeMissing(local, defaults) {
     } else if (isObj(v)) added += mergeMissing(local[k], v);
   }
   return added;
+}
+
+// Renamed reward keys: old name -> [new name, the old shipped default]. A value you tuned yourself moves to the new key; the old
+// shipped default is replaced by the new default (missed_swing -0.05 -> missed_swing_penalty -0.18). The old key is removed.
+const LEGACY_REWARD_KEYS = { missed_swing: ['missed_swing_penalty', -0.05] };
+
+/** Moves renamed reward keys in a user's rewards.json in place. Returns the number of keys changed. */
+function migrateLegacyRewards(local) {
+  let n = 0;
+  for (const [old, [key, oldDefault]] of Object.entries(LEGACY_REWARD_KEYS)) {
+    if (!(old in local)) continue;
+    const v = Number(local[old]);
+    if (!(key in local) && Number.isFinite(v) && v !== oldDefault) local[key] = v;
+    delete local[old];
+    n += 1;
+  }
+  return n;
 }
 
 /** 2-space JSON, written to a temp file, flushed to disk (fsync) and renamed so a crash never leaves a half-written file. */
@@ -468,7 +490,8 @@ function ensureConfig(dir = CONFIG_DIR) {
         writeJsonAtomic(file, def);
         report[`${name}.json`] = had ? 'restored' : 'created';
       } else {
-        const added = mergeMissing(local, def);
+        const moved = name === 'rewards' ? migrateLegacyRewards(local) : 0;
+        const added = mergeMissing(local, def) + moved;
         if (added) {
           writeJsonAtomic(file, local);
           report[`${name}.json`] = added;
@@ -515,7 +538,7 @@ function updateSettings(file, mutate) {
 
 module.exports = {
   CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
-  mergeMissing, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
 };
 
 // `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and

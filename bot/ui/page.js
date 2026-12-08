@@ -52,7 +52,7 @@ module.exports = String.raw`<!doctype html>
   <section id="hero" aria-label="Key numbers and quick controls">
     <div class="kpis">
       <div class="kpi"><label>Elo</label><b id="kpi-elo">--</b><small id="kpi-elo-sub">&nbsp;</small></div>
-      <div class="kpi"><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub">last 60 s</small></div>
+      <div class="kpi"><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub" title="Landed / swung melee hits in the last 60 s; HITS/MIN = the learner's landed hits per minute of game time per arena (target 50-75 % and 18+ hits/min)">last 60 s</small></div>
       <div class="kpi"><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 env steps/s per learner bot = 1x) and the local server's target / current tick rate">--</small></div>
       <div class="kpi"><label>Active Arenas</label><b id="kpi-arenas">--</b><small>running / total</small></div>
     </div>
@@ -322,7 +322,7 @@ module.exports = String.raw`<!doctype html>
           <div id="best-opt" class="best-opt" data-state="active">
             <div class="best-copy">
               <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
-              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 34 rewards balanced-aggressive.</p>
+              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
               <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
@@ -383,13 +383,14 @@ module.exports = String.raw`<!doctype html>
               <tr data-rb="optimal_spacing_per_tick"><td>optimal_spacing_per_tick</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="facing_away_per_tick"><td>facing_away_per_tick</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="damage_dealt"><td>damage_dealt</td><td class="ep">--</td><td class="lv">--</td></tr>
-              <tr data-rb="missed_swing"><td>missed_swing</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="missed_swing"><td>missed_swing (penalty)</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="early_swing_penalty"><td>early_swing_penalty</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="combo"><td>combo (x2 / x3 / x4+)</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="falling_crit"><td>falling_crit</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="forward_pressure"><td>forward_pressure</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="empty_jump"><td>empty_jump</td><td class="ep">--</td><td class="lv">--</td></tr>
               <tr data-rb="passive_stall"><td>passive_stall</td><td class="ep">--</td><td class="lv">--</td></tr>
+              <tr data-rb="close_engagement"><td>close_engagement</td><td class="ep">--</td><td class="lv">--</td></tr>
             </tbody>
           </table>
           <h3>Pro League <small>LEARN 6/6 PFSP opponents: live = last 10 rounds, rolling = last 50; pick = chance per round</small></h3>

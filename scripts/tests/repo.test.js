@@ -35,7 +35,7 @@ test('the repository root stays clean: only the allowed entries, no .zip anywher
 });
 
 test('rewards: one source of defaults (rewards.default.json), anti-pacifist values pinned, JS / Python / events / presets agree', () => {
-  const want = { optimal_spacing_per_tick: 0.03, facing_away_per_tick: -0.05, missed_swing: -0.05, early_swing_penalty: -0.28 };
+  const want = { optimal_spacing_per_tick: 0.03, facing_away_per_tick: -0.05, missed_swing_penalty: -0.18, early_swing_penalty: -0.28 };
   const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'rewards.default.json'), 'utf8'));
   for (const [k, v] of Object.entries(want)) {
     assert.strictEqual(shipped[k], v, `rewards.default.json ${k}`);
@@ -48,7 +48,7 @@ test('rewards: one source of defaults (rewards.default.json), anti-pacifist valu
   for (const key of Object.values(EVENT_REWARD)) assert.ok(key in shipped, `event reward ${key} exists`);
   for (const [id, p] of Object.entries(REWARD_PRESETS)) for (const [k, v] of Object.entries(p.values)) assert.ok(v >= REWARD_META[k].min && v <= REWARD_META[k].max, `preset ${id}.${k} within slider range`);
   assert.deepStrictEqual(REWARD_PRESETS.best.values, shipped, 'Best Optimization (Recommended) == the defaults');
-  assert.throws(() => mergeRewards({}, { missed_swing: 3 }), /between/, 'a positive missed_swing (rewarding air swings) is refused');
+  assert.throws(() => mergeRewards({}, { missed_swing_penalty: 3 }), /between/, 'a positive missed_swing_penalty (rewarding air swings) is refused');
   assert.throws(() => mergeRewards({}, { nope: 1 }), /unknown reward/);
 });
 

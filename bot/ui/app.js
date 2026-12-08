@@ -705,7 +705,9 @@ function updateHero(fr) {
   const hit = fr.hit || {};
   $('kpi-elo').textContent = i.elo !== null && i.elo !== undefined ? Math.round(i.elo) : '--';
   $('kpi-hit').textContent = hit.pct === null || hit.pct === undefined ? '--' : `${Math.round(hit.pct * 100)}%`;
-  $('kpi-hit-sub').textContent = hit.swings ? `${hit.hits}/${hit.swings} swings, last 60 s` : 'last 60 s';
+  $('kpi-hit-sub').textContent = hit.swings
+    ? `${hit.hits}/${hit.swings} swings${hit.per_min !== null && hit.per_min !== undefined ? ` · ${hit.per_min} hits/min` : ''}, last 60 s`
+    : 'last 60 s';
   $('kpi-sps').textContent = i.sps ? Math.round(i.sps) : '--';
   const bots = Math.max(1, (fr.active_arenas || 0) * (fr.team_size || 1)); // learner bots; real time = 20 steps/s each
   $('kpi-speed').textContent = speedText(i.sps, bots, fr.speed, i.pacer || {});
@@ -2223,7 +2225,8 @@ async function loadCoach() {
       chip('Early swings', numText(m.early_pct, '%'), 'swings below the 0.90 attack charge') +
       chip('Retreat', numText(m.retreat_pct, '%'), 'S instead of W right after landing a hit') +
       chip('Falling crits', numText(m.crit_pct, '%'), 'share of landed hits') +
-      chip('Hit %', numText(m.hit_pct, '%')) +
+      chip('Hit %', numText(m.hit_pct, '%'), 'landed / swung melee hits (target 50-75 %)') +
+      chip('Hits/min', numText(m.hits_per_min), 'landed hits per minute of game time per arena (target 18+)') +
       chip('Win %', numText(m.win_pct, '%')) +
       chip('Avg combo', numText(m.avg_combo)) +
       chip('Dmg ratio', numText(m.damage_ratio), 'damage dealt / damage taken')

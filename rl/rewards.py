@@ -55,7 +55,7 @@ EVENT_REWARD = {
     "win": "kill_win",
     "death": "death_loss",
     "ring_out": "ring_out_penalty",
-    "miss": "missed_swing",
+    "miss": "missed_swing_penalty",
     "early_swing": "early_swing_penalty",
 }
 
@@ -74,13 +74,18 @@ COMBO_KEYS = {2: "combo_2_bonus", 3: "combo_3_bonus", 4: "combo_4_bonus"}
 # STALL_RANGE blocks nor closing the gap (>= STALL_CLOSING blocks per tick) costs passive_stall_per_s x TICK_S.
 STALL_RANGE = 3.1
 STALL_CLOSING = 0.04
+# Close engagement: every tick this bot faces the enemy (angle <= facing_away_angle_deg) and closes the gap (>= STALL_CLOSING
+# blocks per tick) inside CLOSE_BAND blocks pays close_engagement_bonus: it hunts instead of backing up. Like spacing it stops
+# after SPACING_STALL_TICKS engaged ticks without a hit either way, so it cannot be farmed.
+CLOSE_BAND = (1.8, 3.2)
 TICK_S = 0.05
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
     "optimal_spacing_per_tick": "optimal_spacing_per_tick",
     "facing_away_per_tick": "facing_away_per_tick",
     "damage_dealt": "hit_landed",
-    "missed_swing": "missed_swing",
+    "missed_swing": "missed_swing_penalty",
+    "close_engagement": "close_engagement_bonus",
     "early_swing_penalty": "early_swing_penalty",
     "combo": "combo_bonus",
     "falling_crit": "falling_crit_bonus",
@@ -171,6 +176,7 @@ class RewardCalculator:
             r += v["damage_taken"]
         angle = ev.get("angle_deg")
         dist = ev.get("dist")
+        closing = False
         if slot is not None:
             if ev.get("hit") or ev.get("damage_taken", 0) > 0 or ev.get("win") or ev.get("death"):
                 self._calm[slot] = 0  # real fighting: the stall clock restarts
@@ -189,6 +195,11 @@ class RewardCalculator:
                         self._away[slot] = self._away.get(slot, 0.0) + pay
                     r += pay
                     self._note(slot, "passive_stall", pay)
+        if (angle is not None and dist and closing and angle <= v["facing_away_angle_deg"]
+                and CLOSE_BAND[0] <= dist <= CLOSE_BAND[1] and self._calm.get(slot, 0) <= SPACING_STALL_TICKS
+                and ok("close_engagement_bonus")):
+            r += v["close_engagement_bonus"]
+            self._note(slot, "close_engagement", v["close_engagement_bonus"])
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 if ok("facing_away_per_tick"):
