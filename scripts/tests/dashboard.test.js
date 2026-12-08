@@ -148,13 +148,13 @@ test('dashboard has the connection badge, offline help, core skill row, save chi
   assert.match(STYLE, /tabular-nums/);
 });
 
-test('one clean layout: Brains & Skills and the Advanced tabs live in the single right-hand drawer (Control Hub), nothing floats over the 3D view', () => {
+test('one clean layout: Brains, Skills and the Advanced tabs live in the single right-hand drawer (Control Hub), nothing floats over the 3D view', () => {
   const html = PAGE;
   const css = STYLE;
   const js = read('bot', 'ui', 'app.js');
   assert.doesNotMatch(html, /class="floating"|id="deploy"/, 'no floating Deploy box');
   assert.doesNotMatch(css, /\.floating/);
-  assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to Brains & Skills');
+  assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to the Brains tab');
   assert.match(html, /data-tab="brains"[^>]*>Brains<\/button>\s*<button role="tab" data-tab="skills">Skills</, 'Brains and Skills are drawer tabs');
   const drawer = html.slice(html.indexOf('<aside id="drawer"'), html.indexOf('</aside>'));
   for (const pane of ['brains', 'skills', 'coach', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);

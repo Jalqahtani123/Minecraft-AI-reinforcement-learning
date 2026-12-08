@@ -106,7 +106,7 @@ test('a gauntlet hello keeps every arena playing while the Auto Arena Optimizer 
   assert.strictEqual(calls.length, 2);
 });
 
-test('the Run 50-Match Pro Gauntlet button and scorecard are in Brains & Skills and Telemetry', () => {
+test('the Run 50-Match Pro Gauntlet button and scorecard are in Brains and Telemetry', () => {
   const html = require('../../bot/ui/page');
   const pane = (name) => {
     const i = html.indexOf(`data-pane="${name}"`);

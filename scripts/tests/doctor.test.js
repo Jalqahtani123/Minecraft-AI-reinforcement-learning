@@ -236,7 +236,7 @@ test('Mode Guide: 4 read-only cards for the 4 top-bar modes (no second switcher)
   for (const c of cards) assert.match(PAGE, new RegExp(`id="mode-go"[\\s\\S]*data-go="${c}"`), `${c} is a top-bar mode`);
   assert.doesNotMatch(guide, /data-go=|data-pick=|data-mode=|startMode\(/, 'the cards never start a mode: the top-bar switch is the only one');
   assert.match(guide, /id="btn-starter"[^>]*>Initialize Starter Brain</);
-  assert.match(PAGE, /id="brains-starter"[^>]*>Initialize Starter Brain</, 'also in Brains & Skills');
+  assert.match(PAGE, /id="brains-starter"[^>]*>Initialize Starter Brain</, 'also in Brains');
   for (const k of ['elo', 'hit', 'sps', 'arenas']) assert.match(PAGE, new RegExp(`class="kpi" data-help="${k}" title="[^"]{40,}"`), `KPI tooltip ${k}`);
   assert.match(APP, /function refreshGuide\(\)[\s\S]*b\.dataset\.ui === 'simple' && b\.classList\.contains\('idle'\)/, 'Simple mode + idle only');
   assert.match(APP, /post\('\/api\/models\/starter', \{\}\)/);

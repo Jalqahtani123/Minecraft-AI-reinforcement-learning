@@ -1051,7 +1051,7 @@ class Viewer {
         return {
           demos: this.demosState(),
           message: on
-            ? 'Learn From My Duels on: your Fight Bot duels are recorded to replays/human_demos/ (saved). Use Brains & Skills > Fine-Tune on My Duels afterwards.'
+            ? 'Learn From My Duels on: your Fight Bot duels are recorded to replays/human_demos/ (saved). Use Brains > Fine-Tune on My Duels afterwards.'
             : 'Learn From My Duels off: Fight Bot is a pure test again (saved)',
         };
       }
@@ -1181,7 +1181,7 @@ class Viewer {
         // any; otherwise a fresh, untrained "starter_brain" is created and made active (never named default_brain, so a
         // backed-up default_brain of yours can never be refreshed with a blank one). Refused while any brain exists.
         const had = this.models.names();
-        if (had.length) throw fail(409, `models/ already has ${had.length === 1 ? `a brain (${had[0]})` : `${had.length} brains`}: pick one in Brains & Skills.`);
+        if (had.length) throw fail(409, `models/ already has ${had.length === 1 ? `a brain (${had[0]})` : `${had.length} brains`}: pick one in Brains.`);
         if (m.hasTrainer && m.hasTrainer()) throw fail(409, 'Training is running: stop it first.');
         const st = vault.status(this.vaultScope());
         if (st.enabled && st.brains.length) {
@@ -1196,7 +1196,7 @@ class Viewer {
           }
         }
         const name = [STARTER_BRAIN, ...[2, 3, 4, 5].map((n) => `${STARTER_BRAIN}_${n}`)].find((n) => !fs.existsSync(path.join(this.models.dir, n)));
-        if (!name) throw fail(409, `models/ has leftover ${STARTER_BRAIN} folders without weights: remove them or use Brains & Skills > New Brain.`);
+        if (!name) throw fail(409, `models/ has leftover ${STARTER_BRAIN} folders without weights: remove them or use Brains > New Brain.`);
         await this.models.create(name);
         const list = this.models.select({ active: name });
         this.skills.syncFromBrain(name);
@@ -1280,7 +1280,7 @@ class Viewer {
         return { ...this.models.list(), message: `Restored ${name}` };
       }
       case '/api/models/vault-restore': {
-        // Brains & Skills > Restore From External Backup: copies back whatever this folder is missing (brains, custom skills,
+        // Brains > Restore From External Backup: copies back whatever this folder is missing (brains, custom skills,
         // a settings.json that is still the shipped defaults). Never overwrites a brain, skill or setting of yours.
         const st = vault.status(this.vaultScope());
         if (!st.enabled) throw fail(409, 'The external backup vault is off (MCRL_VAULT=off).');

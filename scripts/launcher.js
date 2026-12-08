@@ -275,7 +275,7 @@ function shouldOpenBrowser(opts = {}, env = process.env, settings = {}) {
 
 /**
  * Brain for the menu entries that use one, chosen WITHOUT any terminal prompt: brains are picked, created, renamed and switched
- * on the dashboard (http://localhost:3001: the BRAIN dropdown and Brains & Skills). --brain / --new-brain still work for scripts.
+ * on the dashboard (http://localhost:3001: the BRAIN dropdown and Control Hub > Brains). --brain / --new-brain still work for scripts.
  * Otherwise: the saved active brain (models/.active.json), else default_brain, else the first brain in models/; a new
  * `default_brain` is started only when models/ has no brain at all.
  */
@@ -356,7 +356,7 @@ async function main() {
 
   if (opts.serverRam && !opts.dryRun) persistServerRam(opts.serverRam); // read by scripts/supervisor.js at every PaperMC start
   const pick = chooseBrain(choice, opts, models); // silent: the saved active brain (brains are managed on the dashboard)
-  console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Brains & Skills).`);
+  console.log(`\nBrain: ${pick.create || pick.name}${pick.create ? ' (new, created on the first save)' : ''} - pick, create or switch brains on the dashboard (BRAIN / Control Hub > Brains).`);
   if (!opts.dryRun) vaultSay(vault.describeSync(models.backup()).filter((l) => !/vault is off/.test(l))); // every start refreshes the external backup
   if (choice === 1) {
     // --arenas wins; otherwise the explicit terminal start asks (Enter = 20). The count is saved to config/settings.json.

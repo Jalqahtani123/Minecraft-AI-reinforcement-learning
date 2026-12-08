@@ -10,7 +10,7 @@
 //                packet, the yaw / pitch change snapped to env.yaw_bins_deg / pitch_bins_deg, shield up, weapon switch).
 // Each duel (until someone goes down, the mode changes, or `demos.max_frames`) becomes one file
 // replays/human_demos/<time>-<player>.json (temp file + fsync + rename; outside models/). Nothing here touches a brain:
-// `python -m rl.demos finetune <brain>` (Brains & Skills > Fine-Tune on My Duels) reads them.
+// `python -m rl.demos finetune <brain>` (Brains > Fine-Tune on My Duels) reads them.
 
 const path = require('path');
 const O = require('./obs');

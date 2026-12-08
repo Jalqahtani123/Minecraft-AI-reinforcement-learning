@@ -1,6 +1,6 @@
 'use strict';
 // The end-to-end showcase test (npm run test:showcase = scripts/e2e_showcase_test.js + python -m rl.showcase) stays wired up:
-// the npm script, Tests A-E, the vault switched off before anything is required, the models/ guard, and the Python half's
+// the npm script, Tests A-F, the vault switched off before anything is required, the models/ guard, and the Python half's
 // fastest check (every reward category frozen pays 0) run on a temp config. The full showcase is not run here.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,19 +15,19 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const RUNNER = fs.readFileSync(path.join(ROOT, 'scripts', 'e2e_showcase_test.js'), 'utf8');
 const PY = fs.readFileSync(path.join(ROOT, 'rl', 'showcase.py'), 'utf8');
 
-test('npm run test:showcase runs scripts/e2e_showcase_test.js: Tests A-E, temp folders, vault off, models/ guard', () => {
+test('npm run test:showcase runs scripts/e2e_showcase_test.js: Tests A-F, temp folders, vault off, models/ guard', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.strictEqual(pkg.scripts['test:showcase'], 'node scripts/e2e_showcase_test.js');
   const firstRequire = RUNNER.indexOf('require(');
   for (const env of ["process.env.MCRL_VAULT = 'off'", "process.env.MCRL_OVERLAY = 'off'", "process.env.MCPVP_FAKE_SCREEN = '1'"]) {
     assert.ok(RUNNER.includes(env) && RUNNER.indexOf(env) < firstRequire, `${env} before the first require`);
   }
-  for (const id of ['A', 'B', 'C', 'D', 'E']) assert.match(RUNNER, new RegExp(`async function test${id}\\(\\)`), `Test ${id}`);
+  for (const id of ['A', 'B', 'C', 'D', 'E', 'F']) assert.match(RUNNER, new RegExp(`async function test${id}\\(\\)`), `Test ${id}`);
   assert.match(RUNNER, /fingerprint\(models\)/, 'the repository models/ is fingerprinted before and after');
   assert.match(RUNNER, /\/\\\.zip\$\/i\.test\(f\)/, 'and checked for .zip files');
   assert.match(RUNNER, /fs\.mkdtempSync\(path\.join\(os\.tmpdir\(\)/, 'every test works in a temp folder');
   assert.doesNotMatch(RUNNER, /[A-Za-z]:\\\\/, 'no drive-letter paths');
-  for (const cmd of ['categories', 'ppo', 'throughput', 'screen']) assert.match(PY, new RegExp(`"${cmd}"`), `rl.showcase ${cmd}`);
+  for (const cmd of ['categories', 'ppo', 'throughput', 'screen', 'roam']) assert.match(PY, new RegExp(`"${cmd}"`), `rl.showcase ${cmd}`);
   assert.match(PY, /tempfile\.TemporaryDirectory\(\)/, 'the PPO brain store is a temp folder');
 });
 

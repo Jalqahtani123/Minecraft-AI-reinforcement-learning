@@ -267,7 +267,7 @@ test('vault rules: never overwrites a brain, skill or setting of yours; rename /
   }
 });
 
-test('dashboard: Brains & Skills shows the external backup and Restore From External Backup copies back what is missing', async () => {
+test('dashboard: Brains shows the external backup and Restore From External Backup copies back what is missing', async () => {
   const V = tmp('vault');
   const R = tmp('dash');
   process.env.MCRL_VAULT = V;
@@ -332,7 +332,7 @@ try {
   /* optional: the live drawer check runs where Playwright is installed */
 }
 
-test('live dashboard: Brains & Skills rows show the name and stats (never squeezed to 0 px), the backup row fits, Restore From External Backup brings a brain back', { skip: !chromium && 'playwright not installed' }, async () => {
+test('live dashboard: Brains rows show the name and stats (never squeezed to 0 px), the backup row fits, Restore From External Backup brings a brain back', { skip: !chromium && 'playwright not installed' }, async () => {
   const V = tmp('vault');
   const R = tmp('live');
   process.env.MCRL_VAULT = V;
@@ -361,7 +361,7 @@ test('live dashboard: Brains & Skills rows show the name and stats (never squeez
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(`http://127.0.0.1:${viewer.server.address().port}/`);
-      await page.click('#save-chip'); // the brain status shortcut opens Control Hub > Brains & Skills
+      await page.click('#save-chip'); // the brain status shortcut opens Control Hub > Brains
       await page.waitForFunction(() => /missing here: pro_brain_with_a_long_name/.test(document.getElementById('vault-info').textContent));
       await page.waitForTimeout(400); // drawer slide-in
       const rows = await page.evaluate(() => [...document.querySelectorAll('#brain-list li')].map((li) => {

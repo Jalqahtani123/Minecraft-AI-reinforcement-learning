@@ -1010,7 +1010,7 @@ function updateStability(i) {
     cell.className = row.dataset.st === 'benchmark' && bench && bench.verdict === 'rollback' ? 'neg' : '';
   });
 }
-// ---- 50-Match Pro Gauntlet (Brains & Skills + Telemetry) -------------------------------------------
+// ---- 50-Match Pro Gauntlet (Brains + Telemetry) -------------------------------------------
 let gauntletSig = '';
 let gauntletSaved = null; // newest saved scorecard of the active brain (GET /api/gauntlet)
 const archName = (id) => String(id || '').replace(/^Pro_/, '').replace(/_/g, ' ');
@@ -1094,7 +1094,7 @@ document.querySelectorAll('.btn-gauntlet').forEach((b) => b.addEventListener('cl
   }
 }));
 
-// ---------------- 8-Brain Round-Robin Tournament Bracket (Brains & Skills; rl/tournament.py) ----------------
+// ---------------- 8-Brain Round-Robin Tournament Bracket (Brains; rl/tournament.py) ----------------
 const TOURNEY_KIND = { brain: 'brain', peak: 'best_peak', archetype: 'pro', baseline: 'baseline' };
 let tourneyMax = 8;
 let tourneySig = '';
@@ -1465,7 +1465,7 @@ function openFight() {
   $('fight-dialog').hidden = false;
   loadDemos().catch(() => {});
 }
-// Learn From My Duels (Fight Bot dialog) and the recorded-duel count shown in Brains & Skills
+// Learn From My Duels (Fight Bot dialog) and the recorded-duel count shown in Brains
 let demosState = { enabled: false, files: 0 };
 async function loadDemos() {
   const r = await fetch('/api/demos', { cache: 'no-store' });
@@ -1983,7 +1983,7 @@ $('btn-stop').addEventListener('click', async () => {
 });
 
 // ---- drawer, quick commands ----------------------------------------------------------------------
-/** The one collapsible right-hand panel (Control Hub): Brains & Skills and the Advanced tabs. Nothing floats over the 3D view. */
+/** The one collapsible right-hand panel (Control Hub): Brains, Skills and the Advanced tabs. Nothing floats over the 3D view. */
 function setDrawer(open) {
   $('drawer').classList.toggle('closed', !open);
   $('btn-drawer').setAttribute('aria-expanded', String(open));
@@ -2860,7 +2860,7 @@ function showExports(list) {
     ul.appendChild(brainRow(x.display_name || x.name, meta, '', btns));
   }
 }
-/** Brains & Skills > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
+/** Brains > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
 function showVault(v) {
   const info = $('vault-info');
   const btn = $('vault-restore');

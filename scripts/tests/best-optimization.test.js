@@ -1,7 +1,7 @@
 'use strict';
 // "Best Optimization (Recommended)": the shipped defaults ARE the tuned 1.21.11 PvP values, every in-code fallback agrees,
 // the one-click restore saves them all (kit kept), every reward preset is exploit-free, and the 1v1 Match dropdowns are
-// never blank. Also: one mode switcher (top bar), no Deploy tab, Brains & Skills only in Control Hub.
+// never blank. Also: one mode switcher (top bar), no Deploy tab, Brains only in Control Hub.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -275,7 +275,7 @@ test('page: one mode switcher, the 1v1 Match panel has pre-selected defaults, no
   assert.doesNotMatch(PAGE, /id="btn-manage"/);
   assert.strictEqual((PAGE.match(/>Brains</g) || []).length, 2, 'Brains: the drawer tab and its brain-list sub-tab, nothing else');
   assert.match(PAGE, /<button role="tab" data-tab="brains" class="on">Brains<\/button>\s*<button role="tab" data-tab="skills">Skills<\/button>/, 'Skills is a top-row drawer tab next to Brains');
-  assert.match(PAGE, /<button type="button" id="save-chip"/, 'the brain status chip is a button (opens Brains & Skills)');
+  assert.match(PAGE, /<button type="button" id="save-chip"/, 'the brain status chip is a button (opens Brains)');
   assert.match(APP, /\$\('save-chip'\)\.addEventListener\('click', \(\) => openBrains\('brains'\)\)/);
   for (const side of ['red', 'blue']) {
     const sel = PAGE.slice(PAGE.indexOf(`id="match-${side}"`), PAGE.indexOf('</select>', PAGE.indexOf(`id="match-${side}"`)));

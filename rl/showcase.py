@@ -4,6 +4,7 @@
     python -m rl.showcase ppo [--steps 2048] [--arenas 8]   (npm run test:showcase; the defaults are 256 steps on 4 arenas)
     python -m rl.showcase throughput [--arenas 1,20,60] [--steps 60]
     python -m rl.showcase screen [--frames 120]          (MCPVP_FAKE_SCREEN=1 on Linux / macOS: no key or mouse is sent)
+    python -m rl.showcase roam                           (Roam / Hunter search, instant cancel, anti-snap, static blocks)
 
 Each prints ONE JSON line: {"checks": [{"name", "ok", "detail"}], ...measurements}. Everything is written to a temp folder (a
 throw-away models/ store for the PPO run): the repository's models/, config/ and the external vault are never touched. The
@@ -260,9 +261,131 @@ def run_screen(frames: int = 120) -> dict:
     return {"checks": out, "vision_fps": round(vision_fps), "observations": len(seen_rows)}
 
 
+class _Keys:
+    """A recording input backend (the dry run sends nothing to the OS): which keys / buttons are down, every mouse move."""
+
+    failures = 0
+
+    def __init__(self):
+        self.down, self.moves = set(), []
+
+    def key(self, scan, down):
+        (self.down.add if down else self.down.discard)(("key", scan))
+
+    def button(self, which, down):
+        (self.down.add if down else self.down.discard)(("mouse", which))
+
+    def move(self, dx, dy):
+        self.moves.append((dx, dy))
+
+    def check(self):
+        return True
+
+    def f8_pressed(self):
+        return False
+
+    def foreground_title(self):
+        return "Minecraft* 1.21.11 (dry run)"
+
+
+def _glass_tower(blocks: int = 3, dist: float = 5.0) -> np.ndarray:
+    from rl.screen_vision import focal_px
+    f = _frame(-1000)  # sky + grass, no player
+    b = focal_px(H, 70) / dist
+    top = H / 2 + 0.6 * b - blocks * b
+    x0, x1 = int(W / 2 - 20 - b / 2), int(W / 2 - 20 + b / 2)
+    t = max(2, int(b / 16))
+    for k in range(blocks):
+        y0, y1 = int(top + k * b), int(top + (k + 1) * b)
+        f[y0:y1, x0:x1] = np.clip(f[y0:y1, x0:x1].astype(np.int16) * 0.85 + np.array([40, 40, 30]), 0, 255).astype(np.uint8)
+        f[y0:y0 + t, x0:x1] = f[y1 - t:y1, x0:x1] = (250, 250, 245)
+        f[y0:y1, x0:x0 + t] = f[y0:y1, x1 - t:x1] = (250, 250, 245)
+    return f
+
+
+def run_roam() -> dict:
+    """Roam / Hunter Screen Control on the shipped settings: lock hysteresis, the search sweep (W + Sprint, jumps, +-85 degrees at
+    ~140 degrees/s), its cancel on the frame a target appears, anti-snap, static blocks, hotbar 1-9, startup and the Creator HUD."""
+    from rl.overlay import overlay_frame, overlay_scene
+    from rl.play import screen_subticks
+    from rl.screen_control import PREWARM_BUDGET_MS, make_screen_controller
+    from rl.screen_vision import ListSource, detect_target
+
+    out: list = []
+    settings = shipped_settings()
+    sc = settings["screen"]
+    check(out, "shipped: auto_search on, 350 ms hysteresis, 6.5 deg / frame, smoothing 0.38, creator HUD, 120 FPS",
+          sc["auto_search"] is True and sc["lock_hysteresis_ms"] == 350 and sc["max_turn_deg_per_frame"] == 6.5 and sc["aim_smoothing"] == 0.38
+          and sc["creator_hud"] is True and sc["fps"] == 120, {k: sc[k] for k in ("auto_search", "lock_hysteresis_ms", "max_turn_deg_per_frame", "aim_smoothing")})
+    empty = _frame(-1000)
+    player = _frame(W / 2 + 40)
+    frames = [empty] * 400
+    src = ListSource(frames)
+    ctl = make_screen_controller(settings, active=False, source=src)
+    keys = _Keys()
+    ctl.backend = keys
+    warm = ctl.prewarm(lambda: None)
+    check(out, "pre-warmed vision on standby", warm is not None, f"{warm} ms")
+    t = [100.0]
+    ctl.clock = lambda: t[0]
+    ctl.start()
+    ctl.apply([1, 0, 0, 1, 0, 4, 3, 0, 0])  # first brain tick after F8: W + Sprint
+    check(out, "F8 -> first input under 150 ms", ctl.startup_ms is not None and ctl.startup_ms < PREWARM_BUDGET_MS, f"{ctl.startup_ms} ms")
+    for n in range(1, 10):
+        ctl.apply([0, 0, 0, 0, 0, 4, 3, 0, n])
+    check(out, "hotbar slots 1-9 all reachable", ctl.me.slot == 9, f"slot {ctl.me.slot}")
+    ctl.apply([0, 0, 0, 0, 0, 4, 3, 0, 1])
+    ob = ctl.pipeline.observer
+    ctl.pipeline.step(now=t[0])
+    check(out, "nobody on screen: not visible after the 350 ms hysteresis", not ob.visible(t[0] + 0.36))
+    # a search: 3 s of sweeping on an empty field
+    yaw_total, jumps, offsets = 0.0, 0, []
+    for i in range(60):
+        t[0] += 0.05
+        ctl.take_turn()
+        ctl.apply(None, "No target visible in crosshair view", lost=True)
+        while ctl.subtick():
+            pass
+        yaw_total += ctl.take_turn()[0]
+        offsets.append(math.degrees(yaw_total))
+        jumps += "jump" in ctl.held
+    hud = overlay_frame(ctl, "showcase_brain", 1500.0)  # the Creator HUD while roaming
+    check(out, "search holds W + Sprint and jumps now and then", {"forward", "sprint"} <= ctl.held and jumps >= 2, f"held {sorted(ctl.held)}, {jumps} jump ticks")
+    peak = max(abs(v) for v in offsets)
+    check(out, "camera sweeps +-85 degrees at ~140 degrees/s", 78 <= peak <= 86 and abs(offsets[0] - 7.0) < 0.6,
+          f"peak {peak:.1f} deg, first tick {offsets[0]:.1f} deg")
+    # the target appears on a sub-tick frame: the search stops right there
+    src.frames = [player] * 50
+    src.i = 0
+    screen_subticks(ctl, time.monotonic(), sleep=lambda s: None)
+    check(out, "target on a sub-tick frame cancels the search in < 8 ms", not ctl.search.active and ctl.cancel_ms is not None and ctl.cancel_ms < 8.0
+          and not (ctl.held & {"forward", "sprint", "jump"}), f"detection -> cancel {ctl.cancel_ms} ms, every search key released")
+    # anti-snap: the hardest turn at 30 FPS is held to 6.5 degrees per captured frame
+    slow = make_screen_controller({**settings, "screen": {**sc, "fps": 30}}, active=True, source=ListSource([empty]))
+    slow.backend = _Keys()
+    for _ in range(4):
+        slow.apply([0, 0, 0, 0, 0, 0, 3, 0, 0])
+        while slow.subtick():
+            pass
+    per_tick = sum(abs(m[0]) for m in slow.backend.moves[-slow.subticks:]) / slow.cpd
+    check(out, "anti-snap: <= 6.5 degrees per captured frame", per_tick <= 6.5 * 1.5 + 0.2, f"{per_tick:.2f} deg per tick at 30 FPS (limit 9.75)")
+    check(out, "aim smoothing 0.38 eases each turn", abs(ctl.accel - 0.62) < 1e-9, f"accel {ctl.accel:.2f}")
+    stats: dict = {}
+    tower = detect_target(_glass_tower(), stats=stats)
+    raw = detect_target(_glass_tower(), static_filter=False)
+    check(out, "static-block filter: a glass tower is ignored, a player is not", tower is None and raw is not None and detect_target(player) is not None,
+          f"{stats.get('static', 0)} static candidate(s) dropped")
+    texts = [p[3] for p in overlay_scene({**hud, "creator": True}, 1280, 720) if p[0] == "text"]
+    check(out, "Creator HUD lower third (ROAMING chip, hits, sweep gauge)", "MC-RL-bot AI" in texts and "ROAMING" in texts and any("Hits" in x for x in texts),
+          f"lock {hud.get('lock')}")
+    info = ctl.roam_info()
+    ctl.release()
+    return {"checks": out, "roam": {k: info[k] for k in ("searches", "cancel_ms", "startup_ms", "warm_ms", "static_rejected")}}
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="python -m rl.showcase")
-    p.add_argument("cmd", choices=["categories", "ppo", "throughput", "screen"])
+    p.add_argument("cmd", choices=["categories", "ppo", "throughput", "screen", "roam"])
     p.add_argument("--settings")
     p.add_argument("--rewards")
     p.add_argument("--steps", type=int)
@@ -277,6 +400,8 @@ def main(argv=None) -> None:
             res = run_ppo(a.steps or 256, int(a.arenas or 4))
         elif a.cmd == "throughput":
             res = run_throughput(tuple(int(x) for x in (a.arenas or "1,20,60").split(",")), a.steps or 60)
+        elif a.cmd == "roam":
+            res = run_roam()
         else:
             res = run_screen(a.frames)
     except Exception as exc:  # report, never hang the Node runner

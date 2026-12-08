@@ -303,7 +303,7 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
   .team { width: 150px; }
 }
 
-/* Brains & Skills manager */
+/* Brains manager */
 form.inline { display: flex; gap: 6px; margin: 8px 0; }
 form.inline input { flex: 1; min-width: 0; }
 #skill-list .cat { color: var(--cyan); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
@@ -521,7 +521,7 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
   .kpi b { font-size: 15px; }
   .kpi small { display: none; }
   .quick { flex: none; flex-wrap: nowrap; }
-  #hero .coreline { display: none; } /* skills stay one tap away in the drawer's Brains & Skills tab */
+  #hero .coreline { display: none; } /* skills stay one tap away in the drawer's Skills tab */
   #arenas { height: 32px; }
   #app { grid-template-rows: auto auto 32px minmax(0, 1fr); }
   #stage-area { border-top: 0; }
@@ -590,7 +590,7 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   color: #fde68a; font-size: 13px; line-height: 1.4; }
 .screen-warn b { color: #fff; }
 
-/* Brains & Skills: external backup vault row */
+/* Brains: external backup vault row */
 .vault { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .vault .meta { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; opacity: 0.85; }
 /* Brains > Shared Brains (exports/): portable exports and folders received from friends */
@@ -614,7 +614,7 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
 body.idle #mode-go { box-shadow: 0 0 0 1px rgba(56, 214, 240, .35), 0 0 18px rgba(56, 214, 240, .16); }
 body.idle #mode-go button:not(:disabled) { color: var(--text); }
 
-/* brain status shortcut (the save chip): a click opens Control Hub > Brains & Skills */
+/* brain status shortcut (the save chip): a click opens Control Hub > Brains */
 button.savechip { cursor: pointer; font-weight: 500; line-height: 1.3; text-align: left; }
 button.savechip:hover:not(:disabled) { border-color: var(--cyan); background: var(--panel2); }
 button.savechip::after { content: "\203A"; flex: none; margin-left: 2px; color: var(--dim); font-size: 15px; line-height: 1; transition: color var(--ease), transform var(--ease); }
@@ -693,7 +693,7 @@ body.spectator #match-panel > .view-only { display: block; }
 #rewards legend small { padding: 0 6px; border-radius: 999px; border: 1px solid var(--line2); font-size: 10.5px; }
 .grp-about { margin: -2px 0 6px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
 .tune-row .buttons button.on { background: rgba(56, 214, 240, .12); }
-/* 8-Brain Round-Robin Tournament Bracket (Brains & Skills) */
+/* 8-Brain Round-Robin Tournament Bracket (Brains) */
 .tourney { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
 .tourney .hint { margin: 6px 0; }
 .tourney-pick { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 150px; overflow-y: auto; }
@@ -705,7 +705,7 @@ body.spectator #match-panel > .view-only { display: block; }
 .tourney-board { margin-top: 8px; overflow-x: auto; }
 .tourney-board td.champ b { color: #fbbf24; }
 .champ-badge { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: linear-gradient(135deg, #fde68a, #fbbf24); color: #03121a; font: 700 10px var(--mono); }
-/* 50-Match Pro Gauntlet scorecard (Brains & Skills + Telemetry) */
+/* 50-Match Pro Gauntlet scorecard (Brains + Telemetry) */
 .gauntlet { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
 .g-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .g-head b { color: #fff; font-size: 13.5px; }
@@ -740,7 +740,7 @@ button.pill.access b { font-size: 12px; }
 .modal-box { max-height: calc(100vh - 16px - var(--safe-bottom)); max-height: calc(100dvh - 16px - var(--safe-bottom)); }
 #confirm-dialog, #pin-dialog { max-height: calc(100dvh - 2 * var(--safe-bottom)); }
 
-/* Brains & Skills: Compare Brains */
+/* Brains: Compare Brains */
 .brain-tools { margin: 0 0 6px; }
 .cmp-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cmp-pick select { width: 100%; }

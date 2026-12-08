@@ -236,7 +236,7 @@ test('Anti-Overfit: Elo +150 while the gauntlet win % drops 10 points raises a h
   }
 });
 
-test('the dashboard has the Arena card in Tuning and the Tournament Bracket in Brains & Skills', () => {
+test('the dashboard has the Arena card in Tuning and the Tournament Bracket in Brains', () => {
   const html = require('../../bot/ui/page');
   const app = fs.readFileSync(path.join(ROOT, 'bot', 'ui', 'app.js'), 'utf8');
   assert.match(html, /id="arena-layout"[\s\S]*id="arena-width"[\s\S]*id="arena-height"/);

@@ -1,6 +1,6 @@
 """50-Match Pro Gauntlet: a deterministic exam of one brain against the scripted pro archetypes (bot/archetypes.js).
 
-    Control Hub > Brains & Skills (or Telemetry) > Run 50-Match Pro Gauntlet   ->   POST /api/gauntlet/start
+    Control Hub > Brains (or Telemetry) > Run 50-Match Pro Gauntlet   ->   POST /api/gauntlet/start
     -> {"mode": "gauntlet", "brain": ""}  (runner: rl.match.run_match dispatches here)
 
 One local arena per archetype (gauntlet.archetypes, default Pro_WTap_Rusher, Pro_HitSelect_Baiter, Pro_Crit_JumpReset,

@@ -147,7 +147,7 @@ def finetune(store, name: str, settings: dict, folder=None, epochs=None, confirm
     if not store.exists(name):
         raise ValueError(f"brain '{name}' does not exist")
     if name == PROTECTED and not confirm:
-        raise ValueError(f"{PROTECTED} is your main brain: Clone Brain first (Brains & Skills) and fine-tune the clone, or confirm")
+        raise ValueError(f"{PROTECTED} is your main brain: Clone Brain first (Brains) and fine-tune the clone, or confirm")
     cfg = settings.get("demos") or {}
     X, A, files = load_dataset(settings, folder)
     if len(X) < MIN_SAMPLES:

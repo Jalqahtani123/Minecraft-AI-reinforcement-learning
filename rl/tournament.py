@@ -1,4 +1,4 @@
-"""8-Brain Round-Robin Tournament Bracket (Control Hub > Brains & Skills > Tournament Bracket, POST /api/tournament/start).
+"""8-Brain Round-Robin Tournament Bracket (Control Hub > Brains > Tournament Bracket, POST /api/tournament/start).
 
 Up to 8 participants, any mix of:
     "<brain>"              a saved brain in models/

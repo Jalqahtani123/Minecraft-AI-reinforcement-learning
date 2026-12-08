@@ -189,7 +189,7 @@ async function idleDashboard(binds) {
 
 const BINDS = (raw) => ({ found: true, path: '/home/me/.minecraft/options.txt', sensitivity: 0.5, raw_mouse_input: raw, keys: [{ label: 'Attack', display: 'Left Mouse', supported: true }] });
 
-test('live dashboard: START.bat opens it idle; the top-bar switch is the only mode switcher (Training, 1v1 Match, Fight Bot, Screen Control), Brains & Skills via Control Hub or the save chip', { skip: !chromium && 'playwright not installed' }, async () => {
+test('live dashboard: START.bat opens it idle; the top-bar switch is the only mode switcher (Training, 1v1 Match, Fight Bot, Screen Control), Brains via Control Hub or the save chip', { skip: !chromium && 'playwright not installed' }, async () => {
   const d = await idleDashboard(BINDS(true));
   const browser = await chromium.launch();
   try {
@@ -215,7 +215,7 @@ test('live dashboard: START.bat opens it idle; the top-bar switch is the only mo
       assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', '1v1 Match', 'Fight Bot', 'Screen Control'], where);
       for (const b of m.buttons) assert.ok(b.visible && !b.cut && !b.off && b.inBar, `${where}: ${JSON.stringify(b)}`);
       assert.strictEqual(m.switches, 1, 'one mode switcher');
-      assert.deepStrictEqual(m.leftovers, [], `${where}: no second mode row, no Deploy tab, no 1v1 Match drawer tab, no quick-row Brains & Skills button`);
+      assert.deepStrictEqual(m.leftovers, [], `${where}: no second mode row, no Deploy tab, no 1v1 Match drawer tab, no quick-row Brains button`);
       assert.deepStrictEqual(m.brainsButtons, ['brains', 'skills'], 'Brains and Skills are only Control Hub drawer tabs');
       assert.strictEqual(m.scrollbar[0], 'thin', `${where}: the arena strip has a slim scrollbar`);
       assert.notStrictEqual(m.scrollbar[1], 'auto', `${where}: dark scrollbar colours, never the bright default`);
@@ -254,7 +254,7 @@ test('live dashboard: START.bat opens it idle; the top-bar switch is the only mo
       await page.keyboard.press('Escape');
       await page.waitForSelector('#fight-dialog', { state: 'hidden' });
 
-      // Brains & Skills: the brain status chip and Control Hub open the drawer on it
+      // Brains: the brain status chip and Control Hub open the drawer on it
       await page.click('#save-chip');
       await page.waitForSelector('#drawer:not(.closed) [data-pane="brains"]:not([hidden])');
       await page.click('#drawer-close');

@@ -13,6 +13,10 @@
  *   D  Screen Control dry run (MCPVP_FAKE_SCREEN=1): 120 FPS capture, detector speed, 43 fields, window title rejection, overlay.
  *   E  Training: a real short PPO run, rollback with LR x0.75, the rl.min_ent_coef floor, 1 / 20 / 60 arena throughput, and the
  *      dashboard's 0 Hz idle skip (no client = no frame built).
+ *   F  Studio + server bot + Roam / Hunter: the Manual Curriculum Stage Selector (1/6-6/6 + Auto), Best Optimization (Recommended)
+ *      values, the 2-column Red / Blue reward feed, the green save banner, the Visual AI Smart Suggestion Advisor, the accordion
+ *      Rewards Studio, the Skills modal and the 390 px compact layout in a real browser; the Standalone Server Bot (Auto-Hunt,
+ *      Auto-Queue & Re-Match); portable exports/ brain sharing; and Roam / Hunter Screen Control (python -m rl.showcase roam).
  *
  * Everything runs in temp folders: the repository's models/, config/, local_server/ and the external backup vault
  * (MCRL_VAULT=off) are never touched, and a final guard proves models/ is byte-for-byte unchanged and holds no .zip.
@@ -42,6 +46,8 @@ const { HumanDemoRecorder } = require('../bot/demos');
 const { OBS_DIM } = require('../bot/obs');
 const { findPython } = require('../bot/python');
 const { REWARD_CATEGORIES, RELENTLESS_RUSH } = require('../bot/rewards');
+const { Coach } = require('../bot/coach');
+const { RequeueLoop, nearestPlayer } = require('../bot/hunter');
 
 const DEF = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.default.json'), 'utf8'));
 const CONTRACT = { obs: [172], heads: [3, 3, 2, 2, 2, 9, 7, 2, 10], arch: [256, 256] };
@@ -57,6 +63,7 @@ const GROUPS = {
   C: 'Bot Takeover (F7) in the dashboard',
   D: 'Screen Control dry run (120 FPS)',
   E: 'Training: PPO, rollback, throughput, idle skip',
+  F: 'Studio, server bot, exports, Roam / Hunter',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -608,6 +615,165 @@ async function testE() {
   }
 }
 
+// ---- F: studio, standalone server bot, exports, Roam / Hunter -----------------------------------------------------------------
+const BEST = { combat: { max_swing_reach: 3.15, swing_aim_cone_deg: 20, min_attack_charge: 0.9, crit_timing_assist: false },
+  rewards: { missed_swing_penalty: -0.12, facing_away_angle_deg: 25, empty_jump_penalty: -0.02, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85 } };
+
+async function testF() {
+  const root = projectRoot('f');
+  const coach = new Coach();
+  const m = lightManager({ mode: 'selfplay', hasTrainer: () => true, coach, launch: 'train' });
+  const d = await startViewer(root, m);
+  const settings = () => readJson(d.settingsFile);
+  const rewards = () => readJson(d.rewardsFile);
+  let browser = null;
+  try {
+    await check('F', 'Curriculum Stage Selector: 1/6-6/6 + Auto, a live jump while training', async () => {
+      for (const stage of [1, 2, 3, 4, 5, 6]) {
+        const r = await d.post('/api/curriculum/stage', { stage, auto: false });
+        assert(r.status === 200, `stage ${stage}: HTTP ${r.status} ${r.json.error}`);
+      }
+      const last = m.pushed.filter((x) => x.type === 'curriculum').at(-1);
+      assert(last && last.stage === 'team_selfplay' && last.auto === false, JSON.stringify(last));
+      const auto = await d.post('/api/curriculum/stage', { stage: 'auto' });
+      assert(auto.status === 200 && settings().curriculum.enabled === true, 'Auto not saved');
+      const bad = await d.post('/api/curriculum/stage', { stage: 7 });
+      return { ok: bad.status === 400, detail: `6 stages pushed live, Auto saved, 7 refused (${bad.status})` };
+    });
+    await check('F', 'Best Optimization (Recommended): gate 3.15 / 20 deg / 0.90, crit assist off, crosshair rewards', async () => {
+      const r = await d.post('/api/tuning/best', {});
+      assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+      const c = settings().combat;
+      const w = rewards();
+      const bad = [...Object.entries(BEST.combat).filter(([k, v]) => c[k] !== v).map(([k]) => `combat.${k}=${c[k]}`),
+        ...Object.entries(BEST.rewards).filter(([k, v]) => w[k] !== v).map(([k]) => `${k}=${w[k]}`)];
+      return { ok: !bad.length, detail: bad.length ? bad.join(', ') : '9 values saved to config/settings.json + rewards.json' };
+    });
+    await check('F', 'Standalone Server Bot: own login, Auto-Hunt + Auto-Queue in the start request and live switches', async () => {
+      const tk = lightManager({ arenaSetting: 0, count: 0, takeoverHunt: (on) => on, takeoverRequeue: (on) => on, takeoverState: () => null });
+      const d2 = await startViewer(projectRoot('f2'), tk);
+      try {
+        const r = await d2.post('/api/start', { mode: 'takeover', server: 'pvp.example.net:25566', kit: 'sword', username: 'Clutch_Bot', auth: 'offline', auto_hunt: true, auto_requeue: true });
+        assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+        const start = tk.pushed.find((x) => x.type === 'mode' && x.takeover);
+        assert(start && start.host === 'pvp.example.net' && start.port === 25566 && start.username === 'Clutch_Bot' && start.auto_hunt && start.auto_requeue, JSON.stringify(start));
+        const h = await d2.post('/api/takeover/hunt', { enabled: true });
+        const q = await d2.post('/api/takeover/requeue', { enabled: true });
+        const saved = readJson(d2.settingsFile).takeover;
+        return { ok: h.status === 200 && q.status === 200 && saved.auto_hunt && saved.auto_requeue, detail: `${h.json.message} | ${q.json.message}` };
+      } finally {
+        d2.stop();
+      }
+    });
+    await check('F', 'Auto-Queue macro after a death, reconnect after a kick; Auto-Hunt picks the nearest player', () => {
+      const loop = new RequeueLoop({ enabled: true, command: '/queue sword', delay_s: 1, reconnect_delay_s: 10 });
+      const log = [];
+      const io = { chat: (t) => log.push(t), reconnect: () => log.push('reconnect') };
+      loop.onEvent('death', 0);
+      loop.tick(1000, io);
+      loop.onEvent('end', 2000);
+      loop.tick(12000, io);
+      const near = nearestPlayer({ x: 0, y: 64, z: 0 }, [{ username: 'Far', position: { x: 0, y: 64, z: -40 } }, { username: 'Near', position: { x: 3, y: 64, z: 0 } }]);
+      return { ok: log.join() === '/queue sword,reconnect' && near.entity.username === 'Near', detail: `${log.join(' -> ')}; nearest ${near.entity.username} at ${near.dist} blocks` };
+    });
+    await check('F', 'exports/: Export Brain + Import as New Brain (checksums), next to models/, no .zip', async () => {
+      const dir = path.join(d.models.dir, 'share_me');
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'weights.pt'), crypto.randomBytes(4096));
+      fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({ elo: 1500, total_steps: 1000 }));
+      const e = await d.post('/api/models/export', { name: 'share_me' });
+      assert(e.status === 200, `export HTTP ${e.status}: ${e.json.error}`);
+      const i = await d.post('/api/models/import', { id: e.json.export.id, name: 'share_me_friend' });
+      assert(i.status === 200, `import HTTP ${i.status}: ${i.json.error}`);
+      const same = fs.readFileSync(path.join(dir, 'weights.pt')).equals(fs.readFileSync(path.join(d.models.dir, 'share_me_friend', 'weights.pt')));
+      const zips = Object.keys(fingerprint(root)).filter((f) => /\.zip$/i.test(f));
+      const inside = fs.existsSync(path.join(d.models.dir, 'exports'));
+      return { ok: same && !zips.length && !inside && fs.existsSync(path.join(root, 'exports', e.json.export.id, 'brain.json')), detail: `exports/${e.json.export.id}/ -> models/share_me_friend/` };
+    });
+    await pyShowcase('F', 'roam');
+
+    let chromium = null;
+    if (!NO_BROWSER) {
+      try {
+        ({ chromium } = require('playwright'));
+      } catch (_) {
+        chromium = null;
+      }
+    }
+    if (!chromium) {
+      await check('F', 'Playwright not installed (or --no-browser): dashboard studio checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(() => localStorage.setItem('pvprl.ui', 'advanced'));
+    await page.goto(`http://127.0.0.1:${d.port}/`);
+    await check('F', '2-column Red / Blue reward feed', async () => {
+      d.viewer.feed.push('red', 'Red_01', [{ reason: 'Missed Swing', delta: -0.12 }]);
+      d.viewer.feed.push('blue', 'Blue_01', [{ reason: 'Hit Landed', delta: 1.6 }]);
+      await page.waitForFunction(() => /Missed Swing/.test(document.querySelector('#rf-red .rf-items').textContent) && /Hit Landed/.test(document.querySelector('#rf-blue .rf-items').textContent));
+      const cols = await page.evaluate(() => [document.getElementById('rf-red').getBoundingClientRect().left, document.getElementById('rf-blue').getBoundingClientRect().left]);
+      return { ok: cols[1] > cols[0], detail: 'TEAM A penalties | TEAM B rewards side by side' };
+    });
+    await check('F', 'save notice is a green banner', async () => {
+      m.notice = { level: 'info', text: 'Saved models/default_brain/ on restart: 4,405 steps, Elo 971', t: Date.now() };
+      await page.waitForSelector('#banner:not([hidden])');
+      const cls = await page.evaluate(() => document.getElementById('banner').className);
+      m.notice = null;
+      await page.evaluate(() => { document.getElementById('banner').hidden = true; });
+      return { ok: cls === 'banner ok', detail: cls };
+    });
+    await check('F', 'Visual AI Smart Suggestion Advisor: Allow & Apply / I\'ll Change Them Myself', async () => {
+      for (let k = 0; k < 25; k++) {
+        const a = { index: 1 };
+        [{ swing: true, early_swing: true }, { swing: true, early_swing: true }, { swing: true, hit: true }].forEach((ev, n) =>
+          coach.record([a], [{ ready: true, done: n === 2, winner: n === 2 ? 'red' : null, red: [{ events: ev }], blue: [{ events: {} }] }]));
+      }
+      await page.waitForSelector('#advisor-dialog:not([hidden])', { timeout: 20000 });
+      const both = await page.evaluate(() => !!document.getElementById('advisor-apply') && !!document.getElementById('advisor-manual') && !!document.querySelector('#advisor-graphic svg'));
+      await page.click('#advisor-apply');
+      await page.waitForFunction(() => /early-swing penalty/.test(document.getElementById('advisor-status').textContent));
+      return { ok: both && rewards().early_swing_penalty < -0.15, detail: `early_swing_penalty -> ${rewards().early_swing_penalty}` };
+    });
+    await check('F', 'accordion Rewards Studio: 5 cards, search, Show Modified Only', async () => {
+      await page.evaluate(() => { const dlg = document.getElementById('advisor-dialog'); if (dlg && !dlg.hidden) document.getElementById('advisor-close') ? document.getElementById('advisor-close').click() : (dlg.hidden = true); });
+      if (await page.isVisible('#btn-drawer')) await page.click('#btn-drawer').catch(() => {});
+      await page.click('[data-tab="tuning"]');
+      await page.waitForSelector('#rewards details.rs-cat', { state: 'attached' });
+      const cards = await page.$$eval('#rewards details.rs-cat .rs-title', (t) => t.map((x) => x.textContent));
+      await page.fill('#rs-search', 'reach');
+      const found = await page.$$eval('#rewards [data-key]:not([hidden])', (r) => r.map((x) => x.dataset.key));
+      await page.fill('#rs-search', '');
+      return { ok: cards.length === 5 && found.includes('combat.max_swing_reach') && (await page.isVisible('#rs-modified')), detail: cards.join(' | ') };
+    });
+    await check('F', 'Skills tab: + Edit / Add Skill opens "Which skill do you want to edit?"', async () => {
+      await page.click('[data-tab="skills"]');
+      await page.waitForSelector('#skill-list li .nm');
+      await page.click('#skill-edit');
+      await page.waitForSelector('#skill-dialog:not([hidden])');
+      const title = await page.textContent('#skill-dialog-title');
+      const picks = await page.$$eval('#skill-pick .sk-pick b', (b) => b.map((x) => x.textContent));
+      return { ok: title === 'Which skill do you want to edit?' && picks.at(-1) === '+ Create New Custom Skill' && picks.length >= 4, detail: picks.join(', ') };
+    });
+    await check('F', '390 px phone: no horizontal overflow', async () => {
+      const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await phone.goto(`http://127.0.0.1:${d.port}/`);
+      await phone.waitForSelector('#mode-go');
+      await phone.waitForTimeout(400);
+      const mm = await phone.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+      await phone.close();
+      return { ok: mm.scroll <= mm.client, detail: `scrollWidth ${mm.scroll} <= ${mm.client}` };
+    });
+    await check('F', 'no page errors in the dashboard', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -618,7 +784,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;
