@@ -38,6 +38,32 @@ CATEGORIES = ("combat", "movement", "utility", "team")
 MODES = ("active", "frozen", "off")
 ITEM_ACTIONS = (None, "sword", "axe", "bow", "wind_charge", "ender_pearl", "cobweb", "golden_apple", "heal_potion", "buff_potion")
 
+# Category Reward Freeze Switches: config/settings.json `rewards_enabled` {category: bool} (all true by default). Every reward key
+# of a category that is switched off is unioned into SkillSet.blocked_rewards, so it pays 0 from the next rollout while the saved
+# weights in config/rewards.json stay untouched. Mirrors REWARD_CATEGORIES in bot/rewards.js (a test keeps them equal).
+REWARD_CATEGORIES = {
+    "aim_crosshair": ("facing_away_per_tick", "facing_away_angle_deg", "close_engagement_bonus"),
+    "melee_combos": ("hit_landed", "combo_2_bonus", "combo_3_bonus", "combo_4_bonus", "forward_pressure_bonus", "missed_swing_penalty",
+                     "early_swing_penalty", "sprint_crit_bonus", "falling_crit_bonus", "w_tap_combo_bonus", "hit_select_bonus"),
+    "movement_spacing": ("jump_reset_bonus", "strafe_switch_bonus", "empty_jump_penalty", "optimal_spacing_per_tick", "spacing_min",
+                         "spacing_max", "passive_stall_per_s", "stall_grace_s"),
+    "shields_utility": ("shield_disable_bonus", "shield_block_bonus", "wind_charge_play_bonus", "pearl_play_bonus", "cobweb_trap_bonus",
+                        "bow_hit_bonus", "smart_heal_bonus", "wasted_heal_penalty"),
+    "survival_match": ("kill_win", "death_loss", "damage_taken", "ring_out_penalty", "outnumbered_retreat_bonus"),
+}
+
+
+def normalize_categories(saved) -> dict[str, bool]:
+    """{category: bool} with every category present: anything but an explicit false is on."""
+    saved = saved if isinstance(saved, dict) else {}
+    return {cid: saved.get(cid) is not False for cid in REWARD_CATEGORIES}
+
+
+def category_blocked(saved) -> set[str]:
+    """The reward keys a rewards_enabled map freezes."""
+    on = normalize_categories(saved)
+    return {k for cid, keys in REWARD_CATEGORIES.items() if not on[cid] for k in keys}
+
 
 class SkillError(ValueError):
     pass
@@ -172,6 +198,7 @@ class SkillSet:
         self.manifests: dict[str, dict] = {}
         self.enabled: list[str] = []  # active + frozen
         self.modes: dict[str, str] = {}
+        self.categories: dict[str, bool] = normalize_categories(None)  # rewards_enabled (Category Reward Freeze Switches)
         if enabled is None and modes is None:
             self.reload(force=True)
         else:
@@ -196,14 +223,21 @@ class SkillSet:
             return False
         self._mtimes = stamp
         try:
-            saved = json.loads(self.settings_file.read_text(encoding="utf-8")).get("skills")
+            data = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            saved, cats = data.get("skills"), data.get("rewards_enabled")
         except (OSError, ValueError, AttributeError):
-            saved = None
-        before = dict(self.modes)
+            saved, cats = None, None
+        before = (dict(self.modes), dict(self.categories))
         self.manifests = discover(self.skills_dir)
         self.modes = resolve_modes(self.manifests, saved)
+        self.categories = normalize_categories(cats)
         self._derive()
-        return before != self.modes
+        return before != (self.modes, self.categories)
+
+    def set_categories(self, saved) -> None:
+        """Apply a rewards_enabled map directly (tests, the trainer's settings push)."""
+        self.categories = normalize_categories(saved)
+        self._derive()
 
     def _derive(self) -> None:
         self.enabled = [s for s, m in self.modes.items() if m != "off"]
@@ -212,8 +246,10 @@ class SkillSet:
         usable = [self.manifests[s] for s in self.enabled]
         claimed_r = {k for m in self.manifests.values() for k in m["rewards"]}
         claimed_i = {k for m in self.manifests.values() for k in m["items"]}
-        # Only ACTIVE skills are paid: a frozen skill keeps acting but its rewards can no longer reshape it.
-        self.blocked_rewards = claimed_r - {k for m in active for k in m["rewards"]}
+        # Only ACTIVE skills are paid: a frozen skill keeps acting but its rewards can no longer reshape it. A frozen reward
+        # category (rewards_enabled) is unioned in: its keys pay 0 whatever the skills say.
+        self.blocked_by_category = category_blocked(self.categories)
+        self.blocked_rewards = (claimed_r - {k for m in active for k in m["rewards"]}) | self.blocked_by_category
         self.blocked_items = claimed_i - {k for m in usable for k in m["items"]}
         self._item_mask = [i != 0 and ITEM_ACTIONS[i] in self.blocked_items for i in range(len(ITEM_ACTIONS))]
         self._hooks = {}

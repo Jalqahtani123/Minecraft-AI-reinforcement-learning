@@ -8,6 +8,7 @@ const path = require('path');
 const { CONFIG_DIR, readSettings, updateSettings } = require('./config');
 const { loadDefaults } = require('./defaults');
 const { PRESETS, presetName } = require('./kit');
+const { COMBAT_HELP } = require('./reward_help');
 
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
 
@@ -19,11 +20,11 @@ const SPEC = {
   'combat.smart_swing_gate': { type: 'bool', label: 'Smart Swing Gate (no air swings out of reach / off aim / under-charged)', group: 'Combat',
     about: 'A click only swings when it can land: the enemy within Max swing reach, the crosshair within the aim cone and the weapon at Min attack charge (an axe breaking a raised shield may swing early). The weapon stays at 1.00 charge for the tick the enemy steps into 3-block reach, then every charged click swings at once with the W-tap reset.' },
   'combat.max_swing_reach': { type: 'number', min: 3, max: 4.5, step: 0.05, label: 'Max swing reach (blocks, with velocity lead)', group: 'Combat',
-    about: '3.35: vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.35 plus a one-tick velocity lead lets a sprinting bot swing on the exact tick it arrives. Anything farther is an air swing that resets the cooldown.' },
+    about: '3.65 (Relentless Rush): vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.65 plus a one-tick velocity lead lets a sprinting bot swing on the exact tick it arrives inside reach. Anything farther is an air swing that resets the cooldown.' },
   'combat.min_attack_charge': { type: 'number', min: 0.5, max: 1, step: 0.01, label: 'Min attack charge (swing gate)', group: 'Combat',
-    about: '0.90: below it the Smart Swing Gate holds the click (crits, sprint knockback and sweeps need more than 90 % charge). Full-charge sword hits come every ~0.625 s.' },
+    about: '0.85 (Relentless Rush): below it the Smart Swing Gate holds the click; at 85 % a swing still deals nearly full damage and comes a tick sooner. Full-charge sword hits come every ~0.625 s.' },
   'combat.swing_aim_cone_deg': { type: 'number', min: 10, max: 90, step: 1, label: 'Swing aim cone (degrees off target)', group: 'Combat',
-    about: '38: a click with the crosshair more than 38 degrees off the enemy (sideways or up / down) cannot hit and is held.' },
+    about: '52 (Relentless Rush): a click with the crosshair more than 52 degrees off the enemy (sideways or up / down) cannot hit and is held; inside reach the hitbox is wide enough for fast strafes.' },
   'combat.sprint_reset': { type: 'enum', options: ['wtap', 'stap', 'off'], label: 'Sprint-reset engine (after every sprint hit)', group: 'Combat',
     about: 'wtap: let go of W for 1 tick right after a sprint hit, stap: tap S instead, off: only what the brain presses. The next press re-sends sprint, so every hit of a combo carries sprint knockback.' },
   'combat.sprint_reset_ticks': { type: 'int', min: 1, max: 2, step: 1, label: 'Sprint-reset length (ticks)', group: 'Combat',
@@ -55,6 +56,9 @@ const SPEC = {
   'aim.max_pitch_snap_deg': { type: 'number', min: 5, max: 60, step: 1, label: 'Max pitch snap (deg/tick)', group: 'Aim',
     about: 'Largest up / down turn in one tick (the brain asks for at most 12 degrees).' },
 };
+
+// The four-field "?" help (What it does / Recommended / If too low / If too high) of every slider, from bot/reward_help.js.
+for (const [k, spec] of Object.entries(SPEC)) spec.help = COMBAT_HELP[k] || null;
 
 const AIM_PRESETS = {
   smooth: { label: 'Smooth', about: 'Gentle, slow-turning mouse.', values: { 'aim.sensitivity': 0.35, 'aim.acceleration': 0.35, 'aim.max_yaw_snap_deg': 25, 'aim.max_pitch_snap_deg': 18 } },

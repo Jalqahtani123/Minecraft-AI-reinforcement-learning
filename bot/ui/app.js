@@ -1603,6 +1603,7 @@ let combatMeta = {};
 let rewardPresets = {}; // id -> {label, about, values}: "best" is the shipped default
 let aimPresets = {};
 let bestCombatValues = {}; // the Best Optimization combat / aim / round values (config/settings.default.json)
+let rushPreset = null; // RELENTLESS_RUSH {rewards, combat} from GET /api/rewards
 const saved = { rewards: {}, combat: {} }; // last values known to be on disk
 const dirty = { rewards: {}, combat: {} }; // edits not saved yet
 const inputs = { rewards: {}, combat: {} }; // key -> {rows, set(value)}
@@ -1621,6 +1622,149 @@ function edit(kind, key, value) {
   inputs[kind][key].set(value);
   markDirty(kind, key, value);
 }
+// ---- "?" help popover on every slider: What it does / Recommended / If too low / If too high ----------------------------
+// Hover or keyboard focus shows it on a desktop; a tap / click pins it (tap again, tap outside or Escape closes it). One shared
+// element, positioned with position: fixed and clamped inside the viewport so it never clips at an edge.
+const helpPop = document.createElement('div');
+helpPop.id = 'help-pop';
+helpPop.className = 'help-pop';
+helpPop.setAttribute('role', 'tooltip');
+helpPop.hidden = true;
+document.body.appendChild(helpPop);
+const help = { btn: null, pinned: false };
+const canHover = () => !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+function fillHelp(title, h) {
+  helpPop.replaceChildren();
+  const t = document.createElement('b');
+  t.className = 'hp-title';
+  t.textContent = title;
+  helpPop.appendChild(t);
+  for (const [label, text, cls] of [['What it does', h.description, ''], ['Recommended', h.recommended, 'rec'], ['If too low', h.tooLow, 'low'], ['If too high', h.tooHigh, 'high']]) {
+    const p = document.createElement('p');
+    p.className = cls;
+    const l = document.createElement('span');
+    l.textContent = label;
+    p.append(l, document.createTextNode(text || ''));
+    helpPop.appendChild(p);
+  }
+}
+function placeHelp(btn) {
+  const r = btn.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  helpPop.style.maxWidth = `${Math.min(320, vw - 16)}px`;
+  helpPop.style.left = '0px';
+  helpPop.style.top = '0px';
+  const w = helpPop.offsetWidth;
+  const hgt = helpPop.offsetHeight;
+  let top = r.bottom + 6;
+  if (top + hgt > vh - 8) top = r.top - hgt - 6; // no room below: open above
+  top = Math.max(8, Math.min(top, vh - hgt - 8));
+  const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, vw - w - 8));
+  helpPop.style.left = `${Math.round(left)}px`;
+  helpPop.style.top = `${Math.round(top)}px`;
+}
+function showHelp(btn, pinned) {
+  if (help.btn && help.btn !== btn) help.btn.setAttribute('aria-expanded', 'false');
+  help.btn = btn;
+  help.pinned = pinned;
+  fillHelp(btn.dataset.title, btn._help);
+  helpPop.hidden = false;
+  helpPop.classList.toggle('pinned', pinned);
+  btn.setAttribute('aria-expanded', 'true');
+  btn.setAttribute('aria-describedby', 'help-pop');
+  placeHelp(btn);
+}
+function hideHelp() {
+  if (help.btn) {
+    help.btn.setAttribute('aria-expanded', 'false');
+    help.btn.removeAttribute('aria-describedby');
+  }
+  help.btn = null;
+  help.pinned = false;
+  helpPop.hidden = true;
+}
+function helpButton(title, h) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'help-q';
+  b.textContent = '?';
+  b.dataset.title = title;
+  b._help = h;
+  b.setAttribute('aria-label', `Help: ${title}`);
+  b.setAttribute('aria-expanded', 'false');
+  b.addEventListener('mouseenter', () => { if (!help.pinned && canHover()) showHelp(b, false); });
+  b.addEventListener('mouseleave', () => { if (!help.pinned && help.btn === b) hideHelp(); });
+  b.addEventListener('focus', () => { if (!help.pinned) showHelp(b, false); });
+  b.addEventListener('blur', () => { if (!help.pinned && help.btn === b) hideHelp(); });
+  b.addEventListener('click', (e) => {
+    e.preventDefault(); // never toggles the checkbox of a surrounding <label>
+    e.stopPropagation();
+    if (help.btn === b && help.pinned) hideHelp();
+    else showHelp(b, true);
+  });
+  return b;
+}
+document.addEventListener('click', (e) => { if (help.pinned && !helpPop.contains(e.target)) hideHelp(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !help.btn) return;
+  const b = help.btn;
+  hideHelp();
+  e.stopPropagation(); // Escape closes the help first, not the panel behind it
+  b.focus({ preventScroll: true });
+}, true);
+window.addEventListener('resize', () => { if (help.btn) placeHelp(help.btn); });
+document.addEventListener('scroll', () => { if (help.btn) placeHelp(help.btn); }, true);
+
+// ---- Category Reward Freeze Switches (config/settings.json rewards_enabled) --------------------------------------------
+let rewardCats = { meta: {}, enabled: {}, frozen: [] };
+function frozenRewardKeys() {
+  return new Set((rewardCats.frozen || []).flatMap((id) => ((rewardCats.meta || {})[id] || {}).keys || []));
+}
+function markFrozenSliders() {
+  const frozen = frozenRewardKeys();
+  for (const [k, inp] of Object.entries(inputs.rewards)) {
+    inp.row.classList.toggle('frozen', frozen.has(k));
+    inp.row.title = frozen.has(k) ? 'Frozen: its reward category is switched off (pays 0, the value is kept)' : '';
+  }
+}
+function renderCategories(state) {
+  if (state && state.meta) rewardCats = state;
+  const box = $('reward-cats');
+  box.replaceChildren();
+  for (const [id, c] of Object.entries(rewardCats.meta || {})) {
+    const lab = document.createElement('label');
+    lab.className = 'cat-switch';
+    lab.dataset.cat = id;
+    lab.title = `${c.about} Off = these ${c.keys.length} rewards / penalties pay 0 from the next rollout (slider values kept).`;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.setAttribute('role', 'switch');
+    cb.checked = (rewardCats.enabled || {})[id] !== false;
+    const name = document.createElement('span');
+    name.textContent = c.label;
+    const n = document.createElement('small');
+    n.textContent = cb.checked ? `${c.keys.length} on` : 'frozen';
+    lab.classList.toggle('off', !cb.checked);
+    lab.append(cb, name, n);
+    cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      try {
+        const r = await post('/api/rewards/categories', { [id]: cb.checked });
+        renderCategories(r);
+        status('rewards-status', r.message, 'ok');
+      } catch (e) {
+        cb.checked = !cb.checked;
+        status('rewards-status', e.message, 'err');
+      }
+      cb.disabled = false;
+    });
+    box.appendChild(lab);
+  }
+  $('cat-warning').hidden = (rewardCats.enabled || {}).survival_match !== false;
+  markFrozenSliders();
+}
+
 function rangeRow(kind, key, m, label, className) {
   const row = document.createElement('div');
   row.className = className;
@@ -1629,6 +1773,7 @@ function rangeRow(kind, key, m, label, className) {
     <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">
     <input type="number" min="${m.min}" max="${m.max}" step="${m.step}" value="${start}">`;
   row.querySelector('span').textContent = label;
+  if (m.help) row.querySelector('span').appendChild(helpButton(label, m.help));
   const [range, num] = row.querySelectorAll('input');
   const clampTo = (v) => Math.min(Number(m.max), Math.max(Number(m.min), Number(v)));
   range.addEventListener('input', () => edit(kind, key, Number(range.value)));
@@ -1669,6 +1814,7 @@ function renderCombat(values, meta, presets) {
         sel.addEventListener('change', () => edit('combat', key, sel.value));
         inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
       } else row = rangeRow('combat', key, m, m.label, 'cb');
+      if (m.help && m.type !== 'number' && m.type !== 'int') row.querySelector('span').appendChild(helpButton(m.label, m.help));
       if (m.about) row.title = m.about;
       fs.appendChild(row);
     }
@@ -1768,6 +1914,7 @@ function refreshTuningState() {
         : `${onScreen} unsaved edit${onScreen === 1 ? '' : 's'} differ${onScreen === 1 ? 's' : ''} from Best Optimization (Revert drops them).`;
   }
   syncPresetSelect();
+  refreshRush();
 }
 function fillPresetSelect() {
   const sel = $('preset-select');
@@ -1793,6 +1940,29 @@ async function applyBest(where) {
   status('rewards-status', r.message, 'ok');
   if (where !== 'rewards-status') status(where, 'Best Optimization applied and saved - used from the next round', 'ok');
 }
+/** Relentless Rush: the calibrated inside-reach rewards + Smart Swing Gate values over the current tuning (POST /api/tuning/rush). */
+function refreshRush() {
+  if (!rushPreset) return;
+  const onDisk = (kind, k) => saved[kind][k];
+  const off = differences('rewards', rushPreset.rewards, onDisk) + differences('combat', rushPreset.combat, onDisk);
+  $('rush-opt').dataset.state = off ? 'custom' : 'active';
+  $('rush-badge').textContent = off ? 'Custom' : 'Active';
+  $('btn-rush').textContent = off ? 'Apply Relentless Rush' : 'Applied';
+  $('btn-rush').disabled = !off;
+}
+$('btn-rush').addEventListener('click', async () => {
+  const n = Object.keys(dirty.rewards).length + Object.keys(dirty.combat).length;
+  if (n && !(await confirmDialog(`You have ${n} unsaved edit${n === 1 ? '' : 's'} in Tuning. Relentless Rush saves its 11 values; your other unsaved edits are dropped.`, 'Apply Relentless Rush', 'Apply Relentless Rush?'))) return;
+  $('btn-rush').disabled = true;
+  try {
+    const r = await post('/api/tuning/rush', {});
+    await loadTuning();
+    status('rewards-status', r.message, 'ok');
+  } catch (e) {
+    status('rewards-status', e.message, 'err');
+    refreshRush();
+  }
+});
 /** Pro Kit & Balance Presets: kit + rewards + combat of one format in one save (POST /api/tuning/pro). */
 function renderPro(list) {
   const bar = $('pro-presets');
@@ -1827,9 +1997,11 @@ async function loadTuning() {
     inputs[k] = {};
   }
   bestCombatValues = cb.best || {};
+  rushPreset = rw.rush || null;
   renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);
   renderPro(cb.pro);
+  renderCategories(rw.categories);
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
   fillPresetSelect();
   refreshTuningState();

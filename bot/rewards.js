@@ -9,6 +9,7 @@ const path = require('path');
 
 const DEFAULTS_FILE = path.join(__dirname, '..', 'config', 'rewards.default.json');
 const { CANONICAL_REWARDS, readObject, writeJsonAtomic, backupBroken } = require('./defaults');
+const { REWARD_HELP } = require('./reward_help');
 
 /** Reads the defaults file; when it is missing or not valid JSON it is recreated from the built-in copy in bot/defaults.js (a broken one is kept as .broken). */
 function loadDefaultRewards(file = DEFAULTS_FILE) {
@@ -122,7 +123,7 @@ const LABELS = {
 };
 
 const REWARD_META = Object.fromEntries(
-  Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k }])
+  Object.entries(SPEC).map(([k, [min, max, step, flash, group]]) => [k, { default: DEFAULT_REWARDS[k], min, max, step, flash, group, label: LABELS[k] || k, help: REWARD_HELP[k] || null }])
 );
 
 // One-click presets (Tuning tab and the hero Behavior selector), each the defaults plus a few overrides. "best" IS the shipped
@@ -137,8 +138,8 @@ const PRESET_OVERRIDES = {
     label: 'Aggressive Combo',
     about: 'All-in pressure: bigger rewards for hits, crits, W-tap combos and finishing, less fear of trading hits.',
     values: {
-      hit_landed: 1.6, sprint_crit_bonus: 2.6, falling_crit_bonus: 2.0, w_tap_combo_bonus: 1.5, combo_3_bonus: 1.5, combo_4_bonus: 2.1,
-      forward_pressure_bonus: 0.6, kill_win: 18, death_loss: -8, damage_taken: -0.55, missed_swing_penalty: -0.12, early_swing_penalty: -0.22,
+      hit_landed: 1.9, sprint_crit_bonus: 2.6, falling_crit_bonus: 2.0, w_tap_combo_bonus: 1.5, combo_3_bonus: 1.5, combo_4_bonus: 2.1,
+      forward_pressure_bonus: 0.95, kill_win: 18, death_loss: -8, damage_taken: -0.55, missed_swing_penalty: -0.04, early_swing_penalty: -0.08,
       passive_stall_per_s: -0.25, outnumbered_retreat_bonus: 0.05,
     },
   },
@@ -155,6 +156,75 @@ const PRESET_OVERRIDES = {
 const REWARD_PRESETS = Object.fromEntries(
   Object.entries(PRESET_OVERRIDES).map(([id, p]) => [id, { label: p.label, about: p.about, values: { ...DEFAULT_REWARDS, ...p.values } }])
 );
+
+// Category Reward Freeze Switches (Control Hub > Tuning): the 35 reward keys in 5 categories. config/settings.json
+// `rewards_enabled` {category: bool} (all true by default); a category switched off pays 0 for every key in it (rl/rewards.py
+// gates with the same lists through SkillSet.blocked_rewards) while the saved slider values stay untouched in rewards.json.
+// rl/skills.py REWARD_CATEGORIES mirrors this object (a test keeps them equal).
+const REWARD_CATEGORIES = {
+  aim_crosshair: {
+    label: 'Aim & Crosshair',
+    about: 'Keeping the crosshair on the enemy and closing in while facing it.',
+    keys: ['facing_away_per_tick', 'facing_away_angle_deg', 'close_engagement_bonus'],
+  },
+  melee_combos: {
+    label: 'Melee & Combos',
+    about: 'Hits, crits, combo chains, W-tap resets, hit-selecting, missed and spam swings.',
+    keys: ['hit_landed', 'combo_2_bonus', 'combo_3_bonus', 'combo_4_bonus', 'forward_pressure_bonus', 'missed_swing_penalty', 'early_swing_penalty',
+      'sprint_crit_bonus', 'falling_crit_bonus', 'w_tap_combo_bonus', 'hit_select_bonus'],
+  },
+  movement_spacing: {
+    label: 'Movement & Spacing',
+    about: 'Jump-resets, strafing, empty jumps, the ideal distance band and passive stalling.',
+    keys: ['jump_reset_bonus', 'strafe_switch_bonus', 'empty_jump_penalty', 'optimal_spacing_per_tick', 'spacing_min', 'spacing_max', 'passive_stall_per_s', 'stall_grace_s'],
+  },
+  shields_utility: {
+    label: 'Shields & Utility',
+    about: 'Shield breaks and blocks, wind charges, pearls, cobwebs, the bow and healing.',
+    keys: ['shield_disable_bonus', 'shield_block_bonus', 'wind_charge_play_bonus', 'pearl_play_bonus', 'cobweb_trap_bonus', 'bow_hit_bonus', 'smart_heal_bonus', 'wasted_heal_penalty'],
+  },
+  survival_match: {
+    label: 'Survival & Match',
+    about: 'Winning, dying, taking damage, ringing out and team retreats: the terminal win / loss signals.',
+    keys: ['kill_win', 'death_loss', 'damage_taken', 'ring_out_penalty', 'outnumbered_retreat_bonus'],
+  },
+};
+const CATEGORY_IDS = Object.keys(REWARD_CATEGORIES);
+/** reward key -> category id */
+const CATEGORY_OF = Object.fromEntries(Object.entries(REWARD_CATEGORIES).flatMap(([id, c]) => c.keys.map((k) => [k, id])));
+
+/** {category: bool} with every category present (anything but an explicit false is on). */
+function normalizeCategories(saved) {
+  const src = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  return Object.fromEntries(CATEGORY_IDS.map((id) => [id, src[id] !== false]));
+}
+
+/** The reward keys a rewards_enabled map freezes (a Set, empty when every category is on). */
+function categoryBlocked(saved) {
+  const on = normalizeCategories(saved);
+  return new Set(CATEGORY_IDS.filter((id) => !on[id]).flatMap((id) => REWARD_CATEGORIES[id].keys));
+}
+
+/** Validates a partial {category: bool} update; throws a readable message, returns the full merged map. */
+function mergeCategories(current, update) {
+  if (!update || typeof update !== 'object' || Array.isArray(update)) throw new Error('expected a JSON object like {"survival_match": false}');
+  const out = normalizeCategories(current);
+  for (const [k, v] of Object.entries(update)) {
+    if (!(k in REWARD_CATEGORIES)) throw new Error(`unknown reward category "${k}" (one of: ${CATEGORY_IDS.join(', ')})`);
+    if (typeof v !== 'boolean') throw new Error(`"${k}" must be true or false`);
+    out[k] = v;
+  }
+  return out;
+}
+
+// "Relentless Rush" (Control Hub > Tuning, POST /api/tuning/rush): the calibrated inside-reach values in one click, laid over your
+// current tuning (every other slider keeps its value). They are also the shipped defaults, so Best Optimization = Rush + the rest.
+const RELENTLESS_RUSH = {
+  label: 'Relentless Rush',
+  about: 'Inside-reach pressure: swing the moment the enemy steps into 3.65 blocks within a 52 degree cone at 85 % charge, an ideal band of 2.35-2.95 blocks, bigger hit / pressure / close-in rewards and light miss penalties.',
+  rewards: { hit_landed: 1.6, forward_pressure_bonus: 0.8, close_engagement_bonus: 0.06, missed_swing_penalty: -0.05, early_swing_penalty: -0.1, spacing_min: 2.35, spacing_max: 2.95 },
+  combat: { 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.65, 'combat.swing_aim_cone_deg': 52, 'combat.min_attack_charge': 0.85 },
+};
 
 // event key (from arena.js) -> reward key
 const EVENT_REWARD = {
@@ -186,20 +256,22 @@ const EVENT_REWARD = {
 // the n-th hit of a chain -> its combo bonus (4 = the 4th hit and every one after)
 const COMBO_KEYS = { 2: 'combo_2_bonus', 3: 'combo_3_bonus', 4: 'combo_4_bonus' };
 
-/** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. `blocked` = reward keys switched off by skills. */
+/** Flashes ("+1.0 HIT", "-0.8 HURT"...) from one bot's step events. `blocked` = reward keys switched off by skills or by a frozen
+ *  reward category (rewards_enabled): a frozen key pays 0, so it shows no flash either. */
 function rewardFlashes(ev, r, blocked) {
   const rw = { ...DEFAULT_REWARDS, ...(r || {}) };
   const out = [];
   if (!ev) return out;
+  const off = (key) => !!(blocked && blocked.has(key));
   for (const [event, key] of Object.entries(EVENT_REWARD)) {
     const label = REWARD_META[key].flash;
-    if (ev[event] && label && !(blocked && blocked.has(key))) out.push({ label, delta: rw[key] });
+    if (ev[event] && label && !off(key)) out.push({ label, delta: rw[key] });
   }
   if (ev.hit && ev.combo >= 2) {
     const key = COMBO_KEYS[Math.min(ev.combo, 4)];
-    if (!(blocked && blocked.has(key))) out.push({ label: REWARD_META[key].flash, delta: rw[key] });
+    if (!off(key)) out.push({ label: REWARD_META[key].flash, delta: rw[key] });
   }
-  if (ev.damage_taken > 0) out.push({ label: 'HURT', delta: rw.damage_taken });
+  if (ev.damage_taken > 0 && !off('damage_taken')) out.push({ label: 'HURT', delta: rw.damage_taken });
   return out;
 }
 
@@ -234,4 +306,7 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
-module.exports = { CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic };
+module.exports = {
+  CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_HELP, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic,
+  REWARD_CATEGORIES, CATEGORY_IDS, CATEGORY_OF, normalizeCategories, categoryBlocked, mergeCategories, RELENTLESS_RUSH,
+};

@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT, CONFIG_DIR, writeJsonAtomic, readJson, updateSettings } = require('./config');
 const { ITEM_ACTIONS } = require('./kit');
-const { DEFAULT_REWARDS } = require('./rewards');
+const { DEFAULT_REWARDS, categoryBlocked } = require('./rewards');
 
 const SKILLS_DIR = path.join(ROOT, 'skills');
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
@@ -252,13 +252,17 @@ class SkillStore {
     return this.list();
   }
 
-  /** Cached (1 s) set of reward keys currently switched off by skills; used for the dashboard's reward flashes. */
+  /** Cached (1 s) set of reward keys currently switched off by skills or by a frozen reward category (settings.json
+   *  rewards_enabled, Category Reward Freeze Switches); used for the dashboard's reward flashes and replay tags. */
   blocked() {
     const t = Date.now();
     if (t - this._blocked.at > 1000) {
       const { skills } = discover(this.dir);
-      const modes = resolveModes(skills, this._saved());
-      this._blocked = { at: t, set: blockedRewards(skills, Object.keys(modes).filter((id) => modes[id] === 'active')) };
+      const settings = readJson(this.settingsFile, {}) || {};
+      const modes = resolveModes(skills, settings.skills);
+      const set = blockedRewards(skills, Object.keys(modes).filter((id) => modes[id] === 'active'));
+      for (const k of categoryBlocked(settings.rewards_enabled)) set.add(k);
+      this._blocked = { at: t, set };
     }
     return this._blocked.set;
   }

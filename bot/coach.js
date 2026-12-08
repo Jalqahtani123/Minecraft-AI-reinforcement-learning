@@ -157,12 +157,16 @@ class Coach {
       const gateOn = ((ctx.combat || {}).smart_swing_gate) !== false;
       const miss = Number(rw.missed_swing_penalty);
       const need = !gateOn || !(miss <= -0.18);
+      const nextMiss = Math.min(-0.18, Number.isFinite(miss) ? miss : -0.18);
+      const fixRewards = { missed_swing_penalty: nextMiss };
+      const early = Number(rw.early_swing_penalty);
+      if (!(Number.isFinite(early) && early < nextMiss)) fixRewards.early_swing_penalty = round2(Math.max(-2, nextMiss - 0.1)); // spam-clicking keeps costing more than a miss
       out.push({
         id: 'low_hit_pct',
         severity: recent.hit_pct < 15 ? 'high' : 'medium',
         title: 'Excessive Out-of-Range Swings (Low Hit %)',
         detail: `Only ${recent.hit_pct}% of swings landed in the last ${recent.engagements} rounds (${recent.hits} / ${recent.swings}): the brain is air-clicking out of reach or off aim, which resets the weapon cooldown before it arrives.`,
-        fix: need ? { label: 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards: { missed_swing_penalty: Math.min(-0.18, Number.isFinite(miss) ? miss : -0.18) }, settings: { combat: { smart_swing_gate: true } } } : null,
+        fix: need ? { label: 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards: fixRewards, settings: { combat: { smart_swing_gate: true } } } : null,
         applied: need ? null : 'Smart Swing Gate is on and missed_swing_penalty is -0.18 or stronger: give it a few rollouts',
       });
     }

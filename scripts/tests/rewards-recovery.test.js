@@ -39,6 +39,6 @@ test('the Python trainer recovers the same way (it asks bot/rewards.js to recrea
   const code = 'import sys\nfrom pathlib import Path\nfrom rl.rewards import load_defaults\nd = load_defaults(Path(sys.argv[1]))\nprint(len(d), d["hit_landed"])';
   const r = spawnSync(findPython(), ['-c', code, file], { cwd: ROOT, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.strictEqual(r.stdout.trim(), `${Object.keys(CANONICAL_REWARDS).length} 1.3`);
+  assert.strictEqual(r.stdout.trim(), `${Object.keys(CANONICAL_REWARDS).length} 1.6`);
   assert.ok(fs.existsSync(file));
 });

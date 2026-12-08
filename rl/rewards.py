@@ -1,8 +1,9 @@
 """Editable reward / punishment system driven by config/rewards.json.
 
-The dashboard's live reward editor writes the file atomically; the trainer reloads it between
-rollouts (and the env re-checks the file's mtime every few hundred ticks). Keys match
-bot/rewards.js.
+The dashboard's live reward editor writes the file atomically; the trainer reloads it at rollout
+boundaries only (rl/train.py, never inside a rollout: a weight that changed mid-GAE-window would mix two reward scales
+in one advantage estimate). Keys match bot/rewards.js. Category Reward Freeze Switches (config/settings.json
+`rewards_enabled`) reach compute() through SkillSet.blocked_rewards.
 """
 from __future__ import annotations
 
@@ -78,6 +79,9 @@ STALL_CLOSING = 0.04
 # blocks per tick) inside CLOSE_BAND blocks pays close_engagement_bonus: it hunts instead of backing up. Like spacing it stops
 # after SPACING_STALL_TICKS engaged ticks without a hit either way, so it cannot be farmed.
 CLOSE_BAND = (1.8, 3.2)
+# Close engagement pays at most this many engaged ticks without a hit (5 s), so close_engagement_bonus x CLOSE_ENGAGE_TICKS stays
+# below half a win even at the Relentless Rush 0.06 (6.0 < 7.5).
+CLOSE_ENGAGE_TICKS = 100
 TICK_S = 0.05
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
@@ -87,7 +91,7 @@ BREAKDOWN = {
     "missed_swing": "missed_swing_penalty",
     "close_engagement": "close_engagement_bonus",
     "early_swing_penalty": "early_swing_penalty",
-    "combo": "combo_bonus",
+    "combo": None,  # paid by COMBO_KEYS (combo_2/3/4_bonus) and noted directly in compute(), never via EVENT_REWARD
     "falling_crit": "falling_crit_bonus",
     "forward_pressure": "forward_pressure_bonus",
     "empty_jump": "empty_jump_penalty",
@@ -155,10 +159,17 @@ class RewardCalculator:
                       "live": round(sum(live) / len(live), 3) if live else None}
         return {"terms": out, "episodes": len(self._done["damage_dealt"]), "window": BREAKDOWN_EPISODES}
 
+    def shaping_budget(self) -> float:
+        """Round budget of the facing-away + passive-stall penalties: FACING_AWAY_BUDGET x |death_loss|, from the UNMASKED weight.
+        Freezing Survival & Match (rewards_enabled) stops paying death_loss, but must never zero this budget and with it
+        silently switch off facing_away_per_tick and passive_stall_per_s."""
+        return FACING_AWAY_BUDGET * abs(self.values["death_loss"])
+
     def compute(self, ev: dict, slot=None) -> float:
         """Reward for one bot for one tick, from the events reported by the bot server (`slot` = the bot's env index)."""
         v = self.values
         ok = self.skills.reward_allowed
+        budget = self.shaping_budget()
         r = 0.0
         for flag, key in EVENT_REWARD.items():
             if ev.get(flag) and ok(key):
@@ -172,7 +183,7 @@ class RewardCalculator:
             if ok(key):
                 r += v[key]
                 self._note(slot, "combo", v[key])
-        if ev.get("damage_taken", 0) > 0:
+        if ev.get("damage_taken", 0) > 0 and ok("damage_taken"):  # frozen with Survival & Match like every other key
             r += v["damage_taken"]
         angle = ev.get("angle_deg")
         dist = ev.get("dist")
@@ -190,13 +201,13 @@ class RewardCalculator:
                 if stalled and dist > STALL_RANGE and not closing and ok("passive_stall_per_s"):
                     pay = v["passive_stall_per_s"] * TICK_S
                     if pay < 0:  # shares the facing-away round budget: all per-tick penalties together stay below dying
-                        room = FACING_AWAY_BUDGET * abs(v["death_loss"]) + self._away.get(slot, 0.0)
+                        room = budget + self._away.get(slot, 0.0)
                         pay = max(pay, -max(room, 0.0))
                         self._away[slot] = self._away.get(slot, 0.0) + pay
                     r += pay
                     self._note(slot, "passive_stall", pay)
         if (angle is not None and dist and closing and angle <= v["facing_away_angle_deg"]
-                and CLOSE_BAND[0] <= dist <= CLOSE_BAND[1] and self._calm.get(slot, 0) <= SPACING_STALL_TICKS
+                and CLOSE_BAND[0] <= dist <= CLOSE_BAND[1] and self._calm.get(slot, 0) <= CLOSE_ENGAGE_TICKS
                 and ok("close_engagement_bonus")):
             r += v["close_engagement_bonus"]
             self._note(slot, "close_engagement", v["close_engagement_bonus"])
@@ -205,7 +216,7 @@ class RewardCalculator:
                 if ok("facing_away_per_tick"):
                     pay = v["facing_away_per_tick"]
                     if slot is not None and pay < 0:  # cap the round total (see FACING_AWAY_BUDGET)
-                        room = FACING_AWAY_BUDGET * abs(v["death_loss"]) + self._away.get(slot, 0.0)
+                        room = budget + self._away.get(slot, 0.0)
                         pay = max(pay, -max(room, 0.0))
                         self._away[slot] = self._away.get(slot, 0.0) + pay
                     r += pay

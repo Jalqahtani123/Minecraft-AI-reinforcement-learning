@@ -31,7 +31,7 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
-const { ROOT, persistRequireNameplate, updateSettings } = require('./config');
+const { ROOT, persistRequireNameplate, updateSettings, readSettings } = require('./config');
 const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { proPresetList, resolvePro } = require('./pro_presets');
@@ -44,7 +44,7 @@ const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
-const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLESS_RUSH, normalizeCategories, mergeCategories, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const log = require('./log');
 
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
@@ -571,6 +571,13 @@ class Viewer {
     return { rewards: readRewards(path.join(path.dirname(this.rewardsFile), 'rewards.default.json')), combat: combat.bestCombat(path.dirname(this.settingsFile)) };
   }
 
+  /** Category Reward Freeze Switches: {meta: REWARD_CATEGORIES, enabled: {id: bool}, frozen: [ids], survival_off}. */
+  rewardCategories() {
+    const enabled = normalizeCategories((readSettings(this.settingsFile) || {}).rewards_enabled);
+    const frozen = Object.keys(enabled).filter((id) => !enabled[id]);
+    return { meta: REWARD_CATEGORIES, enabled, frozen, survival_off: !enabled.survival_match };
+  }
+
   /** Validate + persist + apply combat settings (and tell the trainer to reload them at the next rollout). */
   applyCombat(update) {
     const clean = combat.validateCombat(update);
@@ -622,7 +629,8 @@ class Viewer {
       if (p === '/api/state') {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
-      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, groups: REWARD_GROUPS, presets: REWARD_PRESETS });
+      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, groups: REWARD_GROUPS, presets: REWARD_PRESETS, categories: this.rewardCategories(), rush: RELENTLESS_RUSH });
+      if (p === '/api/rewards/categories') return send(res, 200, this.rewardCategories());
       if (p === '/api/settings') return send(res, 200, this.hardware());
       if (p === '/api/combat') return send(res, 200, this.combatState());
       if (p === '/api/skills') return send(res, 200, this.skills.list());
@@ -737,6 +745,27 @@ class Viewer {
         const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards({}, best.rewards));
         const state = this.applyCombat(clean);
         return { rewards, ...state, message: 'Best Optimization applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
+      }
+      case '/api/rewards/categories': {
+        // Category Reward Freeze Switches: {survival_match: false, ...}. Saved to config/settings.json rewards_enabled; the trainer
+        // unions the frozen keys into SkillSet.blocked_rewards at the next rollout boundary. Slider values in rewards.json are kept.
+        const next = mergeCategories((readSettings(this.settingsFile) || {}).rewards_enabled, body);
+        updateSettings(this.settingsFile, (st) => {
+          st.rewards_enabled = next;
+        });
+        this.cfg.rewards_enabled = next;
+        if (this.skills && this.skills._blocked) this.skills._blocked.at = 0; // flashes follow at once
+        this.manager.push({ type: 'settings', source: 'dashboard' });
+        const state = this.rewardCategories();
+        const off = state.frozen.map((id) => REWARD_CATEGORIES[id].label);
+        return { ...state, message: off.length ? `Frozen (paid 0 from the next rollout): ${off.join(', ')}. Your slider values are kept.` : 'Every reward category is on.' };
+      }
+      case '/api/tuning/rush': {
+        // "Relentless Rush": the calibrated inside-reach rewards + Smart Swing Gate values laid over the current tuning (validated, then saved).
+        const clean = combat.validateCombat(RELENTLESS_RUSH.combat);
+        const rewards = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), RELENTLESS_RUSH.rewards));
+        const state = this.applyCombat(clean);
+        return { rewards, ...state, preset: 'relentless_rush', message: 'Relentless Rush applied and saved to config/rewards.json and config/settings.json - used from the next rollout' };
       }
       case '/api/tuning/pro': {
         // "Pro Kit & Balance Presets": kit + reward balance + combat values of one format, validated, then saved atomically.

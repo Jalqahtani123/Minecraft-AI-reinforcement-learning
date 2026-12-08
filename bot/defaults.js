@@ -23,6 +23,13 @@ const CANONICAL_SETTINGS = deepFreeze({
   "reaction_delay_ticks": 1,
   "compute_device": "auto",
   "custom_device": "",
+  "rewards_enabled": {
+    "aim_crosshair": true,
+    "melee_combos": true,
+    "movement_spacing": true,
+    "shields_utility": true,
+    "survival_match": true
+  },
   "server": {
     "host": "127.0.0.1",
     "port": 25565,
@@ -97,9 +104,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
     "smart_swing_gate": true,
-    "max_swing_reach": 3.35,
-    "min_attack_charge": 0.9,
-    "swing_aim_cone_deg": 38,
+    "max_swing_reach": 3.65,
+    "min_attack_charge": 0.85,
+    "swing_aim_cone_deg": 52,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -358,14 +365,14 @@ const CANONICAL_SETTINGS = deepFreeze({
 });
 
 const CANONICAL_REWARDS = deepFreeze({
-  "hit_landed": 1.3,
+  "hit_landed": 1.6,
   "sprint_crit_bonus": 2,
   "falling_crit_bonus": 1.8,
   "w_tap_combo_bonus": 1.1,
   "combo_2_bonus": 0.85,
   "combo_3_bonus": 1.35,
   "combo_4_bonus": 1.85,
-  "forward_pressure_bonus": 0.45,
+  "forward_pressure_bonus": 0.8,
   "jump_reset_bonus": 0.5,
   "hit_select_bonus": 0.5,
   "strafe_switch_bonus": 0.05,
@@ -382,15 +389,15 @@ const CANONICAL_REWARDS = deepFreeze({
   "death_loss": -10,
   "damage_taken": -0.8,
   "ring_out_penalty": -22,
-  "missed_swing_penalty": -0.18,
-  "early_swing_penalty": -0.28,
+  "missed_swing_penalty": -0.05,
+  "early_swing_penalty": -0.1,
   "empty_jump_penalty": -0.1,
   "passive_stall_per_s": -0.15,
   "optimal_spacing_per_tick": 0.03,
-  "close_engagement_bonus": 0.03,
+  "close_engagement_bonus": 0.06,
   "facing_away_per_tick": -0.05,
-  "spacing_min": 2.75,
-  "spacing_max": 3.15,
+  "spacing_min": 2.35,
+  "spacing_max": 2.95,
   "facing_away_angle_deg": 45,
   "stall_grace_s": 2.5
 });
@@ -417,11 +424,20 @@ function mergeMissing(local, defaults) {
 }
 
 // Renamed reward keys: old name -> [new name, the old shipped default]. A value you tuned yourself moves to the new key; the old
-// shipped default is replaced by the new default (missed_swing -0.05 -> missed_swing_penalty -0.18). The old key is removed.
+// shipped default is replaced by the new default (missed_swing -0.05 -> missed_swing_penalty). The old key is removed.
 const LEGACY_REWARD_KEYS = { missed_swing: ['missed_swing_penalty', -0.05] };
 
-/** Moves renamed reward keys in a user's rewards.json in place. Returns the number of keys changed. */
-function migrateLegacyRewards(local) {
+// Changed reward defaults: key -> the old shipped default. A user's rewards.json that still holds exactly the old default gets the
+// new one (Relentless Rush, see RELENTLESS_RUSH in bot/rewards.js); a value tuned by hand is kept. Pairs that must stay ordered
+// (spacing_min <= spacing_max, early_swing_penalty < missed_swing_penalty) are only moved when the result still is.
+const LEGACY_REWARD_DEFAULTS = {
+  hit_landed: 1.3, forward_pressure_bonus: 0.45, close_engagement_bonus: 0.03, missed_swing_penalty: -0.18, early_swing_penalty: -0.28,
+  spacing_min: 2.75, spacing_max: 3.15,
+};
+const ORDERED_REWARD_PAIRS = [['spacing_min', 'spacing_max', (a, b) => a <= b], ['early_swing_penalty', 'missed_swing_penalty', (a, b) => a < b]];
+
+/** Moves renamed reward keys and old shipped default values in a user's rewards.json in place. Returns the number of keys changed. */
+function migrateLegacyRewards(local, defaults = CANONICAL_REWARDS) {
   let n = 0;
   for (const [old, [key, oldDefault]] of Object.entries(LEGACY_REWARD_KEYS)) {
     if (!(old in local)) continue;
@@ -430,7 +446,19 @@ function migrateLegacyRewards(local) {
     delete local[old];
     n += 1;
   }
-  return n;
+  const before = {};
+  for (const [key, oldDefault] of Object.entries(LEGACY_REWARD_DEFAULTS)) {
+    if (local[key] !== oldDefault || defaults[key] === undefined || defaults[key] === oldDefault) continue;
+    before[key] = local[key];
+    local[key] = defaults[key];
+  }
+  for (const [a, b, ok] of ORDERED_REWARD_PAIRS) {
+    if (!(a in before) && !(b in before)) continue;
+    if (Number.isFinite(local[a]) && Number.isFinite(local[b]) && !ok(local[a], local[b])) {
+      for (const k of [a, b]) if (k in before) { local[k] = before[k]; delete before[k]; }
+    }
+  }
+  return n + Object.keys(before).length;
 }
 
 // Changed setting defaults: [section, key, the old shipped default]. A user's settings.json that still holds exactly the old
@@ -438,6 +466,10 @@ function migrateLegacyRewards(local) {
 // apart in a line -> 0 = the compact 8-column grid (bot/arena_layout.js); the old PaperMC JVM flags -> PAPER_JVM_FLAGS.
 const LEGACY_SETTING_DEFAULTS = [
   ['auto_optimize', 'max_arenas', 16],
+  // Relentless Rush Smart Swing Gate: reach 3.35 -> 3.65, aim cone 38 -> 52 degrees, min charge 0.90 -> 0.85
+  ['combat', 'max_swing_reach', 3.35],
+  ['combat', 'swing_aim_cone_deg', 38],
+  ['combat', 'min_attack_charge', 0.9],
   ['arenas', 'spacing', 500],
   ['local_server', 'java_args', ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=35', '-XX:+UnlockExperimentalVMOptions',
     '-XX:+DisableExplicitGC', '-XX:G1NewSizePercent=30', '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M']],
@@ -522,7 +554,7 @@ function ensureConfig(dir = CONFIG_DIR) {
         writeJsonAtomic(file, def);
         report[`${name}.json`] = had ? 'restored' : 'created';
       } else {
-        const moved = name === 'rewards' ? migrateLegacyRewards(local) : migrateLegacySettings(local, def);
+        const moved = name === 'rewards' ? migrateLegacyRewards(local, def) : migrateLegacySettings(local, def);
         const added = mergeMissing(local, def) + moved;
         if (added) {
           writeJsonAtomic(file, local);
@@ -570,7 +602,7 @@ function updateSettings(file, mutate) {
 
 module.exports = {
   CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
-  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, LEGACY_REWARD_DEFAULTS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
 };
 
 // `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and

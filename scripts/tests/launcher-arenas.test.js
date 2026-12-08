@@ -81,9 +81,12 @@ test('no swing, no missed-swing / early-swing event when no opponent is in melee
   a._attack(null, Date.now()); // nobody at all
   assert.strictEqual(calls.swing + calls.attack, 0);
   assert.strictEqual(a.drain().swing, false);
-  a._attack({ position: new Vec3(0, 100, 3.5), username: 'Blue_01' }, Date.now()); // 3.5 blocks and behind: the Smart Swing Gate holds it
+  a._attack({ position: new Vec3(0, 100, 4.2), username: 'Blue_01' }, Date.now()); // 4.2 blocks and behind: the Smart Swing Gate holds it
   assert.strictEqual(a.drain().swing, false);
   assert.strictEqual(a.lastGate, 'out_of_reach');
+  a._attack({ position: new Vec3(0, 100, 3.5), username: 'Blue_01' }, Date.now()); // inside the 3.65 reach but behind: off aim
+  assert.strictEqual(a.drain().swing, false);
+  assert.strictEqual(a.lastGate, 'off_aim');
   a._attack({ position: new Vec3(0, 100, -2.5), username: 'Blue_01' }, Date.now()); // in reach, in front: a real attempt
   assert.strictEqual(a.drain().swing, true);
   const legacy = fighter({ ...CFG, combat: { ...CFG.combat, smart_swing_gate: false } });

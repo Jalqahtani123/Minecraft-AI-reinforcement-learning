@@ -325,15 +325,29 @@ module.exports = String.raw`<!doctype html>
           <div id="best-opt" class="best-opt" data-state="active">
             <div class="best-copy">
               <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
-              <p id="best-about">The tuned 1.21.11 PvP setup: 0.90 swing charge, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
+              <p id="best-about">The tuned 1.21.11 PvP setup: the Relentless Rush Smart Swing Gate (3.65 blocks, 52&deg;, 0.85 charge), 0.90 spam-click line, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
               <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
           </div>
+          <!-- "Relentless Rush": the calibrated inside-reach rewards + Smart Swing Gate values laid over the current tuning in one click -->
+          <div id="rush-opt" class="best-opt rush-opt" data-state="custom">
+            <div class="best-copy">
+              <div class="best-title"><b>Relentless Rush</b><span class="rec">1-click</span><span id="rush-badge" class="best-badge">Custom</span></div>
+              <p id="rush-about">Inside-reach pressure: swing the moment the enemy steps into 3.65 blocks within a 52&deg; cone at 85 % charge, an ideal band of 2.35-2.95 blocks, hit 1.6, pressure 0.80, close-in 0.06 and light miss penalties (-0.05 / -0.10). Every other slider keeps its value.</p>
+            </div>
+            <button type="button" id="btn-rush" class="primary" title="Saves the 7 Relentless Rush rewards and the 4 Smart Swing Gate values (config/rewards.json + config/settings.json); every other value is kept">Apply Relentless Rush</button>
+          </div>
+          <!-- Category Reward Freeze Switches: config/settings.json rewards_enabled. Off = every key of that category pays 0 (values kept). -->
+          <div class="tune-row cats-row"><span class="tune-label">Reward categories</span>
+            <div id="reward-cats" class="reward-cats" role="group" aria-label="Category Reward Freeze Switches"></div>
+          </div>
+          <p id="cat-warning" class="cat-warning" role="alert" hidden><b>Survival &amp; Match is OFF.</b> Winning, dying, damage taken, ring-outs and team retreats pay 0, so the bot gets no terminal win / loss signal while it trains. Turn it back on for normal training.</p>
+          <p class="hint" id="cat-about">Switch a category off to freeze its rewards and penalties at 0 from the next rollout; your slider values stay saved. Press <b>?</b> beside any slider for what it does, the recommended value and what happens when it is too low or too high.</p>
           <div class="tune-row"><span class="tune-label">Pro Kit &amp; Balance</span><div class="buttons" id="pro-presets"></div></div>
           <p class="hint" id="pro-about">One click sets a format's kit, reward balance and combat values together and saves them (your brain is never touched).</p>
           <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
-          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Hover a slider for what it does.</p>
+          <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Press <b>?</b> beside a slider for what it does.</p>
           <div class="tune-row"><span class="tune-label">Aim</span><div class="buttons" id="aim-presets"></div></div>
           <form id="combat" autocomplete="off"></form>
           <form id="rewards" autocomplete="off"></form>

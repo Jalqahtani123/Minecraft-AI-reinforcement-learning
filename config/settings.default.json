@@ -5,6 +5,13 @@
   "reaction_delay_ticks": 1,
   "compute_device": "auto",
   "custom_device": "",
+  "rewards_enabled": {
+    "aim_crosshair": true,
+    "melee_combos": true,
+    "movement_spacing": true,
+    "shields_utility": true,
+    "survival_match": true
+  },
   "server": {
     "host": "127.0.0.1",
     "port": 25565,
@@ -79,9 +86,9 @@
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
     "smart_swing_gate": true,
-    "max_swing_reach": 3.35,
-    "min_attack_charge": 0.9,
-    "swing_aim_cone_deg": 38,
+    "max_swing_reach": 3.65,
+    "min_attack_charge": 0.85,
+    "swing_aim_cone_deg": 52,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,

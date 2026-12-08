@@ -708,6 +708,32 @@ button.pill.access b { font-size: 12px; }
 .rp-keys { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
 .rp-keys span { padding: 2px 0; border: 1px solid var(--line); border-radius: 4px; font: 9px var(--mono); text-align: center; color: var(--dim); }
 .rp-keys span.on { background: var(--cyan); border-color: var(--cyan); color: #03121a; font-weight: 700; }
+/* ---- "?" help on every Tuning slider (one shared popover, position: fixed, clamped inside the viewport by app.js) ---- */
+.help-q { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; min-width: 24px; min-height: 24px;
+  margin-left: 6px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--panel2); color: var(--cyan);
+  font: 700 12px/1 var(--mono); vertical-align: middle; cursor: help; }
+.help-q:hover, .help-q:focus-visible, .help-q[aria-expanded="true"] { border-color: var(--cyan); background: rgba(56, 214, 240, .14); color: #fff; outline: none; }
+.help-pop { position: fixed; z-index: var(--z-modal); max-width: 320px; padding: 10px 12px; border: 1px solid rgba(56, 214, 240, .45); border-radius: 10px;
+  background: #0b1220; color: var(--text); font-size: 12px; line-height: 1.4; box-shadow: 0 10px 30px rgba(0, 0, 0, .55); pointer-events: none; }
+.help-pop.pinned { pointer-events: auto; }
+.help-pop .hp-title { display: block; margin-bottom: 6px; color: #fff; font-size: 12.5px; }
+.help-pop p { margin: 4px 0 0; }
+.help-pop p span { display: block; color: var(--dim); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.help-pop p.rec span { color: var(--green); }
+.help-pop p.low span, .help-pop p.high span { color: var(--amber); }
+/* ---- Category Reward Freeze Switches + Relentless Rush ---- */
+.reward-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.cat-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--panel2); font-size: 12px; cursor: pointer; }
+.cat-switch input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+.cat-switch small { color: var(--dim); font: 10.5px var(--mono); }
+.cat-switch.off { border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .08); }
+.cat-switch.off span { color: #fde68a; text-decoration: line-through; }
+.cat-warning { margin: 6px 0 8px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(251, 191, 36, .12); color: #fde68a; font-size: 12px; }
+.rw.frozen { opacity: .5; }
+.rw.frozen span::after { content: " (frozen)"; color: var(--amber); font-size: 10.5px; }
+.rush-opt .best-title .rec { background: var(--red); color: #fff; }
+.rw > span, .cb > span { display: inline-flex; align-items: center; flex-wrap: wrap; }
 @media (max-width: 760px) {
   #replay-canvas { height: 240px; }
   .cmp-pick { grid-template-columns: minmax(0, 1fr); }
