@@ -209,14 +209,14 @@ test('live dashboard: START.bat opens it idle; the top-bar switch is the only mo
         const arenas = getComputedStyle(document.getElementById('arenas'));
         return { buttons, switches: document.querySelectorAll('#mode-go').length,
           leftovers: [...document.querySelectorAll('#mode-pick, [data-pick], #btn-manage, [data-tab="deploy"], [data-pane="deploy"], #deploy-form, [data-tab="match"], [data-pane="match"]')].map((e) => e.id || e.outerHTML.slice(0, 60)),
-          brainsButtons: [...document.querySelectorAll('button')].filter((b) => /^Brains (&|and) Skills$/.test(b.textContent.trim())).map((b) => b.dataset.tab || b.id),
+          brainsButtons: [...document.querySelectorAll('button')].filter((b) => /^(Brains|Skills|Brains (&|and) Skills)$/.test(b.textContent.trim()) && !b.dataset.btab).map((b) => b.dataset.tab || b.id),
           scrollbar: [arenas.scrollbarWidth, arenas.scrollbarColor], stage: document.getElementById('stage-area').getBoundingClientRect().height, mode: document.getElementById('mode').textContent };
       });
       assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', '1v1 Match', 'Fight Bot', 'Screen Control'], where);
       for (const b of m.buttons) assert.ok(b.visible && !b.cut && !b.off && b.inBar, `${where}: ${JSON.stringify(b)}`);
       assert.strictEqual(m.switches, 1, 'one mode switcher');
       assert.deepStrictEqual(m.leftovers, [], `${where}: no second mode row, no Deploy tab, no 1v1 Match drawer tab, no quick-row Brains & Skills button`);
-      assert.deepStrictEqual(m.brainsButtons, ['brains'], 'Brains & Skills is only the Control Hub drawer tab');
+      assert.deepStrictEqual(m.brainsButtons, ['brains', 'skills'], 'Brains and Skills are only Control Hub drawer tabs');
       assert.strictEqual(m.scrollbar[0], 'thin', `${where}: the arena strip has a slim scrollbar`);
       assert.notStrictEqual(m.scrollbar[1], 'auto', `${where}: dark scrollbar colours, never the bright default`);
       assert.ok(m.stage >= (w / scale > 1180 ? 300 : 110), `${where}: the arena view keeps its room (${m.stage} px)`);

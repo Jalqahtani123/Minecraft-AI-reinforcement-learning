@@ -648,13 +648,13 @@ class Agent extends EventEmitter {
       me.yaw = yaw; // look(force) applies immediately; keep the local copy in sync for the ray test
       me.pitch = pitch;
 
-      // crit timing assist (combat.crit_assist): a swing asked for while airborne and still rising waits (at most 6 ticks) for
+      // crit timing assist (combat.crit_timing_assist): a swing asked for while airborne and still rising waits (at most 6 ticks) for
       // the falling part of the jump, so jump + click becomes a real falling crit instead of a wasted non-crit hit
       const wantSwing = (d.attack || (this.critHold && now <= this.critHold.until)) && !this.busy();
       if (wantSwing) {
         const vy = me.velocity ? me.velocity.y : 0;
         const inWater = !!(me.isInWater || me.isInLava);
-        const hold = c.crit_assist !== false && shouldHoldForCrit({ onGround: me.onGround, vy, inWater, charge: this.cooldownProgress() }, c.crit_fall_vy ?? -0.08, c.min_attack_cooldown ?? MIN_SWING_CHARGE);
+        const hold = c.crit_timing_assist === true && shouldHoldForCrit({ onGround: me.onGround, vy, inWater, charge: this.cooldownProgress() }, c.crit_fall_vy ?? -0.08, c.min_attack_cooldown ?? MIN_SWING_CHARGE);
         if (hold && geo && geo.dist3d <= (c.reach ?? 3) + MELEE_SWING_SLACK) {
           if (!this.critHold) this.critHold = { until: now + 300 };
         } else {

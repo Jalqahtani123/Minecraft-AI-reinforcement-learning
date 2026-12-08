@@ -44,7 +44,7 @@ module.exports = String.raw`<!doctype html>
         <button type="button" id="go-screen" data-go="screen" data-thispc title="Let the brain play through your own Minecraft window (F8 / F9 start / stop)">Screen Control</button>
       </div>
       <button id="btn-stop" data-control hidden>Stop</button>
-      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Brains &amp; Skills, tuning, telemetry, charts and sharing: one collapsible panel on the right">Control Hub</button>
+      <button id="btn-drawer" aria-expanded="false" aria-controls="drawer" title="Brains, skills, coach, tuning, telemetry, charts and sharing: one collapsible panel on the right">Control Hub</button>
     </div>
   </header>
 
@@ -67,7 +67,11 @@ module.exports = String.raw`<!doctype html>
         <select id="arena-select" aria-label="Number of parallel arenas (1-60)">${Array.from({ length: 60 }, (_, i) => `<option value="${i + 1}"${i + 1 === 20 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
         <button type="button" id="arena-inc" class="step" aria-label="One arena more" title="One arena more (max 60)">+</button>
         <button type="button" id="btn-auto-arenas" class="step auto" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-60, never more than are running) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart. Picking a number turns it off.">Auto</button></div>
-      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains &amp; Skills.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
+      <!-- Manual Curriculum Stage Selector: jump straight to LEARN 1/6-6/6 (no 100 rounds at > 75 % first); Auto keeps promoting -->
+      <div class="slider stage-ctl" id="stage-ctl" role="group" aria-label="Curriculum stage" title="Learning stage. Pick 1/6-6/6 to jump there at once (moving targets, the PvP bot, self-play) without waiting for 100 rounds at more than 75 % wins. Auto on: the bot still promotes itself from there; Auto off: the stage is pinned. POST /api/curriculum/stage">Stage
+        <select id="stage-select" class="stage-select" aria-label="Curriculum stage (1/6-6/6)"><option value="1">1/6 Aim</option><option value="2">2/6 Tracking</option><option value="3">3/6 Jumping</option><option value="4">4/6 PvP bot</option><option value="5">5/6 1v1</option><option value="6">6/6 Teams</option></select>
+        <button type="button" id="stage-auto" class="step auto stage-auto on" aria-pressed="true" title="Automatic stage promotion (100 rounds at more than 75 % wins). Off = stay on the picked stage.">Auto</button></div>
+      <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
       <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
       <label class="slider">Kit
         <select id="kit-select" aria-label="Kit preset"><option value="sword">Sword</option><option value="axe_shield">Axe + Shield</option><option value="utility">Full Utility</option><option value="uhc">UHC / Diamond</option><option value="smp">SMP / Utility</option><option value="mace">Mace &amp; Wind</option></select>
@@ -76,8 +80,8 @@ module.exports = String.raw`<!doctype html>
     </div>
     <div class="coreline" data-control>
       <div id="core-skills" class="coreskills" aria-label="Core combat skills"></div>
-      <!-- brain status shortcut: the active brain's last save; a click opens Control Hub > Brains & Skills -->
-      <button type="button" id="save-chip" class="savechip" aria-live="polite" title="Last save of the active brain (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/). Click: Brains &amp; Skills"><i></i><span>No save yet</span></button>
+      <!-- brain status shortcut: the active brain's last save; a click opens Control Hub > Brains -->
+      <button type="button" id="save-chip" class="savechip" aria-live="polite" title="Last save of the active brain (weights.pt, metadata.json, rewards_snapshot.json, frozen_skills/). Click: Control Hub &gt; Brains"><i></i><span>No save yet</span></button>
     </div>
   </section>
 
@@ -342,28 +346,37 @@ module.exports = String.raw`<!doctype html>
         </div>
         <small id="keys-who">--</small>
       </div>
+      <!-- 2-column Live Reward & Penalty Feed: what the trainer pays each team's first bot, newest first, with rolling counts -->
+      <div id="reward-feed" class="rfeed" aria-label="Live reward and penalty feed">
+        <div class="rf-head"><b>Live Rewards &amp; Penalties</b>
+          <label class="rf-toggle" title="Hide the floating +/- reward labels over the 3D arena (they can overlap when both fighters are close); this feed keeps every event"><input type="checkbox" id="rf-declutter"> Declutter 3D labels</label></div>
+        <div class="rf-cols">
+          <div class="rf-col red" id="rf-red"><h5 id="rf-red-title">TEAM A</h5><ol class="rf-items" aria-live="off"></ol><div class="rf-counts"></div></div>
+          <div class="rf-col blue" id="rf-blue"><h5 id="rf-blue-title">TEAM B</h5><ol class="rf-items" aria-live="off"></ol><div class="rf-counts"></div></div>
+        </div>
+      </div>
     </div>
 
-    <!-- Control Hub drawer (closed by default): Brains & Skills, and in Advanced mode Tuning, Telemetry, Charts, Share & View -->
+    <!-- Control Hub drawer (closed by default): Brains, Skills, Coach & Replays, and in Advanced mode Tuning, Telemetry, Charts, Share & View -->
     <aside id="drawer" class="closed" aria-label="Control hub">
       <div class="tabs" role="tablist">
         <button type="button" id="drawer-close" class="ghost" aria-label="Collapse the control hub" title="Collapse">&times;</button>
-        <button role="tab" data-tab="brains" class="on">Brains &amp; Skills</button>
-        <button role="tab" data-tab="coach">Coach &amp; Replays</button>
+        <button role="tab" data-tab="brains" class="on">Brains</button>
+        <button role="tab" data-tab="skills">Skills</button>
         <button role="tab" data-tab="tuning" class="adv">Tuning</button>
         <button role="tab" data-tab="telemetry" class="adv">Telemetry</button>
         <button role="tab" data-tab="charts" class="adv">Charts</button>
         <button role="tab" data-tab="more" class="adv">Share &amp; View</button>
+        <button role="tab" data-tab="coach">Coach &amp; Replays</button>
       </div>
       <div class="drawer-body">
 
         <section class="tab" data-pane="brains" data-locked>
           <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
-          <h3>AI Brains &amp; Skills</h3>
+          <h3>AI Brains</h3>
           <p class="hint" id="brains-info">Every brain is a folder in models/ (weights.pt + metadata.json). Copy a folder in to add one. No size or count limit.</p>
           <div class="tabs sub" role="tablist">
             <button role="tab" data-btab="brains" class="on">Brains</button>
-            <button role="tab" data-btab="skills">Skills</button>
             <button role="tab" data-btab="trash">Trash / Restore <span id="trash-count"></span></button>
           </div>
           <form id="brain-new" class="inline" autocomplete="off">
@@ -371,10 +384,14 @@ module.exports = String.raw`<!doctype html>
             <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
           </form>
           <div class="starter" id="brains-starter-box" hidden><span>models/ has no brain yet.</span><button type="button" class="primary btn-starter" id="brains-starter" title="Creates starter_brain (fresh, untrained weights) and makes it active, or restores your brains from the external backup when it has any">Initialize Starter Brain</button><span class="status starter-status" role="status"></span></div>
+          <div class="hub-stage" id="hub-stage" data-control>
+            <b>Curriculum stage</b>
+            <select id="stage-select-hub" class="stage-select" aria-label="Curriculum stage (Control Hub)"><option value="1">1/6 Aim</option><option value="2">2/6 Tracking</option><option value="3">3/6 Jumping</option><option value="4">4/6 PvP bot</option><option value="5">5/6 1v1</option><option value="6">6/6 Teams</option></select>
+            <button type="button" id="stage-auto-hub" class="step auto stage-auto on" aria-pressed="true" title="Automatic stage promotion on / off">Auto</button>
+            <span class="meta" id="stage-hub-note">Jump to any stage at once; Auto keeps promoting from there.</span>
+          </div>
           <div class="buttons brain-tools"><button type="button" id="btn-compare" title="Side by side: Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo and the latest Pro Gauntlet tier of two brains, with a radar chart">Compare Brains</button></div>
           <ul id="brain-list" class="rows"></ul>
-          <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
-          <ul id="skill-list" class="rows" hidden></ul>
           <ul id="trash-list" class="rows" hidden></ul>
           <p class="hint" id="demos-info">Fine-Tune on My Duels: turn on <b>Learn From My Duels</b> in Fight Bot, fight the bot, then use a brain's <b>Fine-Tune on My Duels</b> button (clone default_brain first).</p>
           <div id="vault-box" class="vault">
@@ -402,6 +419,15 @@ module.exports = String.raw`<!doctype html>
             <div id="tourney-status" class="status"></div>
           </div>
           <div id="brains-status" class="status"></div>
+        </section>
+
+        <section class="tab" data-pane="skills" data-locked hidden>
+          <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to control the bot.</p>
+          <h3>Skills <small>folders in skills/; the mode is saved per brain (metadata.json) and in config/settings.json</small></h3>
+          <p class="hint" id="skills-info"><b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk.</p>
+          <div class="buttons skill-tools"><button type="button" id="skill-edit" class="primary" data-control title="Pick a skill to edit, or create a new custom skill folder in skills/">+ Edit / Add Skill</button></div>
+          <ul id="skill-list" class="rows"></ul>
+          <div id="skills-status" class="status"></div>
         </section>
 
         <section class="tab" data-pane="coach" hidden>
@@ -436,7 +462,7 @@ module.exports = String.raw`<!doctype html>
           <div id="best-opt" class="best-opt" data-state="active">
             <div class="best-copy">
               <div class="best-title"><b>Best Optimization</b><span class="rec">Recommended</span><span id="best-badge" class="best-badge">Active</span></div>
-              <p id="best-about">The tuned 1.21.11 PvP setup: the Relentless Rush Smart Swing Gate (3.65 blocks, 52&deg;, 0.85 charge), 0.90 spam-click line, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crit timing assist and all 35 rewards balanced-aggressive.</p>
+              <p id="best-about">The tuned 1.21.11 PvP setup: the Anti-Miss Smart Swing Gate (3.15 blocks, 20&deg;, 0.90 charge, crit timing assist off), 0.90 spam-click line, 1-tick reaction, Snappy GCD aim, 120 s rounds with a 15 s stalemate cut, the W-tap sprint-reset engine, crosshair-lock aim rewards and all 37 rewards balanced-aggressive.</p>
               <small id="best-state" class="best-state">In use: every combat, aim, round and reward value is at its tuned default.</small>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
@@ -445,9 +471,9 @@ module.exports = String.raw`<!doctype html>
           <div id="rush-opt" class="best-opt rush-opt" data-state="custom">
             <div class="best-copy">
               <div class="best-title"><b>Relentless Rush</b><span class="rec">1-click</span><span id="rush-badge" class="best-badge">Custom</span></div>
-              <p id="rush-about">Inside-reach pressure: swing the moment the enemy steps into 3.65 blocks within a 52&deg; cone at 85 % charge, an ideal band of 2.35-2.95 blocks, hit 1.6, pressure 0.80, close-in 0.06 and light miss penalties (-0.05 / -0.10). Every other slider keeps its value.</p>
+              <p id="rush-about">Anti-miss inside-reach pressure: swing the moment the enemy steps into 3.15 blocks within a 20&deg; cone at 90 % charge (no crit hold), an ideal band of 2.35-2.95 blocks, crosshair lock +0.04 / tick, on-target hits +0.85, clean misses -0.12, empty jumps -0.02. Every other slider keeps its value.</p>
             </div>
-            <button type="button" id="btn-rush" class="primary" title="Saves the 7 Relentless Rush rewards and the 4 Smart Swing Gate values (config/rewards.json + config/settings.json); every other value is kept">Apply Relentless Rush</button>
+            <button type="button" id="btn-rush" class="primary" title="Saves the 13 Relentless Rush rewards and the 5 Smart Swing Gate values (config/rewards.json + config/settings.json); every other value is kept">Apply Relentless Rush</button>
           </div>
           <!-- Category Reward Freeze Switches: config/settings.json rewards_enabled. Off = every key of that category pays 0 (values kept). -->
           <div class="tune-row cats-row"><span class="tune-label">Reward categories</span>
@@ -460,8 +486,15 @@ module.exports = String.raw`<!doctype html>
           <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
           <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Press <b>?</b> beside a slider for what it does.</p>
           <div class="tune-row"><span class="tune-label">Aim</span><div class="buttons" id="aim-presets"></div></div>
-          <form id="combat" autocomplete="off"></form>
-          <form id="rewards" autocomplete="off"></form>
+          <!-- Rewards Studio: 5 collapsible accordion category cards (mechanics + rewards / penalties of each behaviour) -->
+          <div id="rs-tools" class="rs-tools" role="search">
+            <input type="search" id="rs-search" placeholder="Search sliders: reach, combo, shield..." aria-label="Search the tuning sliders">
+            <label class="rs-only" title="Only the values that differ from Best Optimization"><input type="checkbox" id="rs-modified"> Show Modified Only</label>
+            <button type="button" id="rs-toggle-all" class="mini">Expand all</button>
+            <span id="rs-count" class="rs-count" aria-live="polite"></span>
+          </div>
+          <form id="rewards" class="rs-cards" autocomplete="off"></form>
+          <p id="rs-empty" class="hint rs-empty" hidden>No slider matches. Clear the search or untick Show Modified Only.</p>
           <div class="buttons sticky">
             <button type="button" id="tuning-save" class="primary" disabled title="Writes config/rewards.json + config/settings.json and applies them from the next rollout">Save &amp; Apply</button>
             <button type="button" id="tuning-revert" disabled>Revert</button>
@@ -637,7 +670,7 @@ module.exports = String.raw`<!doctype html>
       </label>
       <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and
         online-mode servers; 1 bot per Minecraft account)</label>
-      <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Brains &amp; Skills."><input type="checkbox" id="fight-learn"> Learn From My Duels
+      <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Control Hub &gt; Brains."><input type="checkbox" id="fight-learn"> Learn From My Duels
         (record my moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
       <button type="button" class="ghost" id="btn-takeover" title="One bot joins this server and you drive it from the dashboard's Virtual Controller; F7 hands it to the AI brain and takes it back">BOT TAKEOVER (drive it yourself, F7 = AI brain)</button>
@@ -648,7 +681,34 @@ module.exports = String.raw`<!doctype html>
   </div>
 </div>
 
-<!-- Compare Brains (Brains & Skills > Compare Brains) -->
+<!-- Skill Selector Modal (Control Hub > Skills > + Edit / Add Skill): pick a skill, or create a new custom one -->
+<div id="skill-dialog" class="modal" hidden>
+  <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="skill-dialog-title">
+    <button class="modal-close ghost" data-close="skill-dialog" aria-label="Close">&times;</button>
+    <h2 id="skill-dialog-title">Which skill do you want to edit?</h2>
+    <div id="skill-pick" class="skill-pick" role="group" aria-label="Skills in skills/"></div>
+    <form id="skill-form" class="skill-form" autocomplete="off" hidden>
+      <p class="hint" id="skill-form-note"></p>
+      <div class="sk-grid">
+        <label class="field">Id (folder name) <input id="sk-id" maxlength="48" pattern="[a-z][a-z0-9_]{0,47}" placeholder="my_skill" aria-label="Skill id"></label>
+        <label class="field">Name <input id="sk-name" maxlength="64" placeholder="My Skill" aria-label="Skill name"></label>
+        <label class="field">Category <select id="sk-cat" aria-label="Skill category"></select></label>
+        <label class="field">Mode <select id="sk-mode" aria-label="Skill mode"></select></label>
+      </div>
+      <label class="field">Description <textarea id="sk-desc" rows="2" maxlength="400" aria-label="Skill description"></textarea></label>
+      <fieldset class="sk-set"><legend>Rewards it trains</legend><div id="sk-rewards" class="sk-checks"></div></fieldset>
+      <fieldset class="sk-set"><legend>Items it uses</legend><div id="sk-items" class="sk-checks"></div></fieldset>
+      <div class="buttons sk-actions">
+        <button type="button" id="sk-back" class="ghost">Back</button>
+        <button type="button" id="sk-tune" title="Opens Control Hub &gt; Tuning with this skill's reward sliders highlighted">Tune Its Rewards</button>
+        <button type="submit" id="sk-save" class="primary" data-control>Save Skill</button>
+      </div>
+      <div id="skill-form-status" class="status"></div>
+    </form>
+  </div>
+</div>
+
+<!-- Compare Brains (Brains > Compare Brains) -->
 <div id="compare-dialog" class="modal" hidden>
   <div class="modal-box narrow" role="dialog" aria-modal="true" aria-labelledby="compare-title">
     <button class="modal-close ghost" data-close="compare-dialog" aria-label="Close">&times;</button>
@@ -660,6 +720,29 @@ module.exports = String.raw`<!doctype html>
     <canvas id="cmp-radar" height="260" aria-label="Radar chart of the two brains"></canvas>
     <table class="rbreak cmp" id="cmp-table"><tbody></tbody></table>
     <p class="hint">Hit %, Win %, Early-Swing % and Avg Combo come from the brain's last autosave; the tier from its latest 50-Match Pro Gauntlet.</p>
+  </div>
+</div>
+
+<!-- Visual AI Smart Suggestion Advisor: a Live AI Combat Coach finding with a 1-click fix, before / after graphic and the exact diffs -->
+<div id="advisor-dialog" class="modal" hidden>
+  <div class="modal-box narrow advisor" role="dialog" aria-modal="true" aria-labelledby="advisor-title">
+    <button class="modal-close ghost" data-close="advisor-dialog" aria-label="Close">&times;</button>
+    <p class="adv-kicker">AI Smart Suggestion <span id="advisor-sev" class="adv-sev"></span> <span id="advisor-nav" class="adv-nav"></span></p>
+    <h2 id="advisor-title">Smart Suggestion</h2>
+    <p id="advisor-sentence" class="adv-sentence"></p>
+    <div id="advisor-graphic" class="adv-graphic"></div>
+    <table class="rbreak adv-diffs" id="advisor-diffs">
+      <thead><tr><th>Parameter</th><th>Current</th><th aria-hidden="true"></th><th>Suggested</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">Allow &amp; Apply writes only config/rewards.json / config/settings.json (used from the next rollout); brain files are never touched. The "Aim" bar is the value the fix aims for, an estimate.</p>
+    <div class="buttons adv-actions">
+      <button type="button" id="advisor-apply" class="primary" data-control>Allow &amp; Apply</button>
+      <button type="button" id="advisor-manual" data-control title="Opens Control Hub &gt; Tuning with these sliders expanded and highlighted">I'll Change Them Myself</button>
+      <button type="button" id="advisor-next" class="ghost" hidden>Next suggestion</button>
+    </div>
+    <label class="adv-auto"><input type="checkbox" id="advisor-auto" checked> Show new suggestions automatically while training</label>
+    <div id="advisor-status" class="status"></div>
   </div>
 </div>
 

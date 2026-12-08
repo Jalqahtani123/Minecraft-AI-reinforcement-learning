@@ -20,17 +20,17 @@ const SPEC = {
   'combat.smart_swing_gate': { type: 'bool', label: 'Smart Swing Gate (no air swings out of reach / off aim / under-charged)', group: 'Combat',
     about: 'A click only swings when it can land: the enemy within Max swing reach, the crosshair within the aim cone and the weapon at Min attack charge (an axe breaking a raised shield may swing early). The weapon stays at 1.00 charge for the tick the enemy steps into 3-block reach, then every charged click swings at once with the W-tap reset.' },
   'combat.max_swing_reach': { type: 'number', min: 3, max: 4.5, step: 0.05, label: 'Max swing reach (blocks, with velocity lead)', group: 'Combat',
-    about: '3.65 (Relentless Rush): vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.65 plus a one-tick velocity lead lets a sprinting bot swing on the exact tick it arrives inside reach. Anything farther is an air swing that resets the cooldown.' },
+    about: '3.15 (Anti-Miss): vanilla reach is 3.0 blocks from the eye to the hitbox; the extra 0.15 plus a one-tick (50 ms) velocity lead lets a moving target be hit at the edge without clipping it. Anything farther is an air swing that resets the cooldown.' },
   'combat.min_attack_charge': { type: 'number', min: 0.5, max: 1, step: 0.01, label: 'Min attack charge (swing gate)', group: 'Combat',
-    about: '0.85 (Relentless Rush): below it the Smart Swing Gate holds the click; at 85 % a swing still deals nearly full damage and comes a tick sooner. Full-charge sword hits come every ~0.625 s.' },
+    about: '0.90 (Anti-Miss): below it the Smart Swing Gate holds the click, so a swing right after a knockback trade is never under-charged; 90 % keeps crits, sprint knockback and sweeps. Full-charge sword hits come every ~0.625 s.' },
   'combat.swing_aim_cone_deg': { type: 'number', min: 10, max: 90, step: 1, label: 'Swing aim cone (degrees off target)', group: 'Combat',
-    about: '52 (Relentless Rush): a click with the crosshair more than 52 degrees off the enemy (sideways or up / down) cannot hit and is held; inside reach the hitbox is wide enough for fast strafes.' },
+    about: '20 (Anti-Miss): a player hitbox (0.6 wide, 1.8 high) is about 12-15 degrees wide at 2.35-2.95 blocks; 20 degrees covers it plus aim jitter. A click farther off the enemy cannot hit and is held.' },
   'combat.sprint_reset': { type: 'enum', options: ['wtap', 'stap', 'off'], label: 'Sprint-reset engine (after every sprint hit)', group: 'Combat',
     about: 'wtap: let go of W for 1 tick right after a sprint hit, stap: tap S instead, off: only what the brain presses. The next press re-sends sprint, so every hit of a combo carries sprint knockback.' },
   'combat.sprint_reset_ticks': { type: 'int', min: 1, max: 2, step: 1, label: 'Sprint-reset length (ticks)', group: 'Combat',
     about: '1 tick (50 ms) is the tournament W-tap: shortest gap that still restarts the sprint.' },
-  'combat.crit_assist': { type: 'bool', label: 'Crit timing assist (hold a swing until the jump is falling)', group: 'Combat',
-    about: 'A swing asked for while still rising waits (at most 6 ticks) for vy < -0.08, so jump + click becomes a real falling crit.' },
+  'combat.crit_timing_assist': { type: 'bool', label: 'Crit timing assist (hold a swing until the jump is falling)', group: 'Combat',
+    about: 'Off (Anti-Miss): a held swing could wait past the reach window while knockback separates the players. When on, a swing asked for while still rising waits (at most 6 ticks) for vy < -0.08, so jump + click becomes a falling crit.' },
   'combat.auto_axe': { type: 'bool', label: 'Auto axe vs a raised shield (then back to the sword)', group: 'Combat',
     about: 'Hotbar-switch to the axe for the hit that disables a raised shield for 5 s, then straight back to the sword.' },
   'combat.axe_cooldown_ticks': { type: 'number', min: 10, max: 40, step: 0.01, label: 'Axe cooldown (ticks)', group: 'Combat',
@@ -59,6 +59,32 @@ const SPEC = {
 
 // The four-field "?" help (What it does / Recommended / If too low / If too high) of every slider, from bot/reward_help.js.
 for (const [k, spec] of Object.entries(SPEC)) spec.help = COMBAT_HELP[k] || null;
+
+// Control Hub > Tuning shows 5 accordion category cards (the Reward Category Freeze Switch ids of bot/rewards.js); every
+// combat tunable sits in the card of the behaviour it shapes, next to the rewards / penalties for it.
+const TUNING_CATEGORY = {
+  'combat.smart_swing_gate': 'aim_crosshair',
+  'combat.max_swing_reach': 'aim_crosshair',
+  'combat.min_attack_charge': 'aim_crosshair',
+  'combat.swing_aim_cone_deg': 'aim_crosshair',
+  reaction_delay_ticks: 'aim_crosshair',
+  humanize_aim: 'aim_crosshair',
+  'aim.sensitivity': 'aim_crosshair',
+  'aim.acceleration': 'aim_crosshair',
+  'aim.max_yaw_snap_deg': 'aim_crosshair',
+  'aim.max_pitch_snap_deg': 'aim_crosshair',
+  'combat.min_attack_cooldown': 'melee_combos',
+  'combat.crit_timing_assist': 'melee_combos',
+  'combat.sprint_reset': 'movement_spacing',
+  'combat.sprint_reset_ticks': 'movement_spacing',
+  'combat.auto_axe': 'shields_utility',
+  'combat.axe_cooldown_ticks': 'shields_utility',
+  'combat.heal_threshold_hp': 'shields_utility',
+  'episode.max_steps': 'survival_match',
+  'episode.stalemate_s': 'survival_match',
+  'kit.preset': 'survival_match',
+};
+for (const [k, spec] of Object.entries(SPEC)) spec.category = TUNING_CATEGORY[k];
 
 const AIM_PRESETS = {
   smooth: { label: 'Smooth', about: 'Gentle, slow-turning mouse.', values: { 'aim.sensitivity': 0.35, 'aim.acceleration': 0.35, 'aim.max_yaw_snap_deg': 25, 'aim.max_pitch_snap_deg': 18 } },
@@ -137,4 +163,4 @@ function applyLive(cfg, values, manager) {
   if (values['kit.preset'] && manager.kit !== values['kit.preset']) manager.setKit(values['kit.preset']);
 }
 
-module.exports = { SETTINGS_FILE, SPEC, AIM_PRESETS, BEST_KEYS, bestCombat, readCombat, validateCombat, writeCombatAtomic, applyLive };
+module.exports = { SETTINGS_FILE, SPEC, TUNING_CATEGORY, AIM_PRESETS, BEST_KEYS, bestCombat, readCombat, validateCombat, writeCombatAtomic, applyLive };

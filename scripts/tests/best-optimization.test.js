@@ -23,17 +23,18 @@ const readJson = (...p) => JSON.parse(fs.readFileSync(path.join(...p), 'utf8'));
 
 // The tuned values, written out once so a silent change to a default file fails here.
 const BEST_REWARDS = {
-  hit_landed: 1.6, sprint_crit_bonus: 2, falling_crit_bonus: 1.8, w_tap_combo_bonus: 1.1, combo_2_bonus: 0.85, combo_3_bonus: 1.35, combo_4_bonus: 1.85,
-  forward_pressure_bonus: 0.8, jump_reset_bonus: 0.5, hit_select_bonus: 0.5, strafe_switch_bonus: 0.05,
+  hit_landed: 1.6, sprint_crit_bonus: 2, falling_crit_bonus: 1, w_tap_combo_bonus: 1.1, combo_2_bonus: 0.85, combo_3_bonus: 1.35, combo_4_bonus: 1.85,
+  forward_pressure_bonus: 0.8, jump_reset_bonus: 0.75, hit_select_bonus: 0.5, strafe_switch_bonus: 0.05,
   shield_disable_bonus: 1.8, shield_block_bonus: 0.3, wind_charge_play_bonus: 0.5, pearl_play_bonus: 1.3, cobweb_trap_bonus: 0.6, bow_hit_bonus: 1,
   smart_heal_bonus: 0.8, wasted_heal_penalty: -0.5, outnumbered_retreat_bonus: 0.1, kill_win: 15, death_loss: -10, damage_taken: -0.8,
-  ring_out_penalty: -22, missed_swing_penalty: -0.05, early_swing_penalty: -0.1, empty_jump_penalty: -0.1, passive_stall_per_s: -0.15,
-  optimal_spacing_per_tick: 0.03, close_engagement_bonus: 0.06, facing_away_per_tick: -0.05, spacing_min: 2.35, spacing_max: 2.95, facing_away_angle_deg: 45, stall_grace_s: 2.5,
+  ring_out_penalty: -22, missed_swing_penalty: -0.12, early_swing_penalty: -0.15, empty_jump_penalty: -0.02, passive_stall_per_s: -0.15,
+  optimal_spacing_per_tick: 0.03, close_engagement_bonus: 0.06, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85,
+  facing_away_per_tick: -0.05, spacing_min: 2.35, spacing_max: 2.95, facing_away_angle_deg: 25, stall_grace_s: 2.5,
 };
-const N_REWARDS = 35;
+const N_REWARDS = 37;
 const BEST_COMBAT = {
-  'combat.min_attack_cooldown': 0.9, 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.65, 'combat.min_attack_charge': 0.85,
-  'combat.swing_aim_cone_deg': 52, 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_assist': true, 'combat.auto_axe': true,
+  'combat.min_attack_cooldown': 0.9, 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.15, 'combat.min_attack_charge': 0.9,
+  'combat.swing_aim_cone_deg': 20, 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_timing_assist': false, 'combat.auto_axe': true,
   'combat.axe_cooldown_ticks': 22.22, 'combat.heal_threshold_hp': 12, reaction_delay_ticks: 1, humanize_aim: true, 'episode.max_steps': 2400,
   'episode.stalemate_s': 15, 'aim.sensitivity': 0.65, 'aim.acceleration': 0.8, 'aim.max_yaw_snap_deg': 50, 'aim.max_pitch_snap_deg': 35,
 };
@@ -51,8 +52,11 @@ test('the shipped defaults are the Best Optimization values (file, built-in copy
   assert.strictEqual(s.combat.axe_cooldown_ticks, 22.22, 'vanilla iron axe: 0.9 attacks/s = 20 / 0.9 ticks');
   assert.strictEqual(s.kit.preset, 'utility');
   assert.strictEqual(s.parallel_arenas, 20);
-  // Relentless Rush inside-reach values (spam-clicking -0.10, a clean miss -0.05: the Smart Swing Gate already holds hopeless clicks)
-  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing_penalty, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.05, -0.05, -0.1]);
+  // Anti-Miss Calibration (Relentless Rush): a clean miss -0.12, spam-clicking -0.15 (always worse), 25 degree facing line,
+  // crosshair lock 0.04 / tick and on-target hits 0.85; gate 3.15 blocks / 20 degrees / 0.90 charge, crit timing assist off
+  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing_penalty, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.12, -0.05, -0.15]);
+  assert.deepStrictEqual([BEST_REWARDS.facing_away_angle_deg, BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.falling_crit_bonus, BEST_REWARDS.jump_reset_bonus, BEST_REWARDS.crosshair_lock_per_tick, BEST_REWARDS.on_target_hit_bonus], [25, -0.02, 1, 0.75, 0.04, 0.85]);
+  assert.deepStrictEqual([BEST_COMBAT['combat.max_swing_reach'], BEST_COMBAT['combat.swing_aim_cone_deg'], BEST_COMBAT['combat.min_attack_charge'], BEST_COMBAT['combat.crit_timing_assist']], [3.15, 20, 0.9, false]);
   // relentless continuous pressure: the combo chain, pressure, close engagement and the 2.35-2.95 band
   assert.deepStrictEqual([BEST_REWARDS.combo_2_bonus, BEST_REWARDS.combo_3_bonus, BEST_REWARDS.combo_4_bonus, BEST_REWARDS.forward_pressure_bonus, BEST_REWARDS.close_engagement_bonus], [0.85, 1.35, 1.85, 0.8, 0.06]);
   assert.deepStrictEqual([BEST_REWARDS.hit_landed, BEST_REWARDS.spacing_min, BEST_REWARDS.spacing_max], [1.6, 2.35, 2.95]);
@@ -60,7 +64,7 @@ test('the shipped defaults are the Best Optimization values (file, built-in copy
   const { RELENTLESS_RUSH } = require('../../bot/rewards');
   for (const [k, v] of Object.entries(RELENTLESS_RUSH.rewards)) assert.strictEqual(BEST_REWARDS[k], v, `rush ${k}`);
   for (const [k, v] of Object.entries(RELENTLESS_RUSH.combat)) assert.strictEqual(BEST_COMBAT[k], v, `rush ${k}`);
-  assert.deepStrictEqual([BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.passive_stall_per_s, BEST_REWARDS.stall_grace_s], [-0.1, -0.15, 2.5]);
+  assert.deepStrictEqual([BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.passive_stall_per_s, BEST_REWARDS.stall_grace_s], [-0.02, -0.15, 2.5]);
   // Snappy is the recommended aim preset and equals the Best aim values
   const snappy = combat.AIM_PRESETS.snappy;
   assert.match(snappy.label, /Recommended/);
@@ -178,7 +182,7 @@ function setup({ brains = [], active = null, pending = false, settings = {} } = 
   return { viewer, models, cfgDir, settingsFile, dir, close: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('POST /api/tuning/best restores and saves all 35 rewards + every combat / aim / round value in one click; the kit and other settings are kept', async () => {
+test('POST /api/tuning/best restores and saves all 37 rewards + every combat / aim / round value in one click; the kit and other settings are kept', async () => {
   const s = setup();
   try {
     const post = (p, b) => s.viewer._post(p, b, {});
@@ -264,12 +268,13 @@ test('a match with an untrained active brain is refused with a plain answer (not
   }
 });
 
-test('page: one mode switcher, the 1v1 Match panel has pre-selected defaults, no Deploy, Brains & Skills only in Control Hub, Best card on top of Tuning', () => {
+test('page: one mode switcher, the 1v1 Match panel has pre-selected defaults, no Deploy, Brains and Skills only in Control Hub, Best card on top of Tuning', () => {
   assert.doesNotMatch(PAGE, /id="mode-pick"|data-pick=|CHOOSE A MODE/i, 'no second mode row');
   assert.strictEqual((PAGE.match(/data-go="/g) || []).length, 4);
   assert.doesNotMatch(PAGE, /data-tab="deploy"|data-pane="deploy"|id="deploy-form"|DEPLOY TO SERVER/i);
   assert.doesNotMatch(PAGE, /id="btn-manage"/);
-  assert.strictEqual((PAGE.match(/>Brains &amp; Skills</g) || []).length, 1, 'one Brains & Skills button: the drawer tab');
+  assert.strictEqual((PAGE.match(/>Brains</g) || []).length, 2, 'Brains: the drawer tab and its brain-list sub-tab, nothing else');
+  assert.match(PAGE, /<button role="tab" data-tab="brains" class="on">Brains<\/button>\s*<button role="tab" data-tab="skills">Skills<\/button>/, 'Skills is a top-row drawer tab next to Brains');
   assert.match(PAGE, /<button type="button" id="save-chip"/, 'the brain status chip is a button (opens Brains & Skills)');
   assert.match(APP, /\$\('save-chip'\)\.addEventListener\('click', \(\) => openBrains\('brains'\)\)/);
   for (const side of ['red', 'blue']) {

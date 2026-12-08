@@ -6,7 +6,7 @@
  *   A  Cold start: the doctor on an empty folder (folders, config self-heal, a models/ .zip only reported, a stale .tmp
  *      quarantined, PaperMC view-distance for arena widths 33 / 64, the PyTorch probe), then Initialize Starter Brain over
  *      HTTP: real Python creates starter_brain with the frozen contract (172 inputs, heads [3,3,2,2,2,9,7,2,10], [256, 256]).
- *   B  Tuning over HTTP: every reward category frozen evaluates to 0 in Python's RewardCalculator, the 35 "?" help entries,
+ *   B  Tuning over HTTP: every reward category frozen evaluates to 0 in Python's RewardCalculator, the 37 "?" help entries,
  *      Relentless Rush (your other values kept), the Arenas control 1 / 20 / 60 with the Auto Optimizer switched off, 0 / 61 refused.
  *   C  Bot Takeover in a real browser (Playwright; HTTP only without it): Fight Bot > BOT TAKEOVER, W / hotbar reach the bot,
  *      F7 hands it to the AI brain (Agent.act, 43-field observation), F7 takes it back with every key released, 50 Hz frames.
@@ -332,14 +332,14 @@ async function testB() {
       assert(r.status === 200 && r.json.frozen.length === 0, `HTTP ${r.status}`);
       return { ok: JSON.stringify(rewards()) === before, detail: r.json.message };
     });
-    await check('B', 'GET /api/rewards: 35 rewards with "?" help, 5 categories, Rush', async () => {
+    await check('B', 'GET /api/rewards: 37 rewards with "?" help, 5 categories, Rush', async () => {
       const r = await d.get('/api/rewards');
       const meta = Object.entries(r.json.meta || {});
-      assert(meta.length === 35, `${meta.length} rewards`);
+      assert(meta.length === 37, `${meta.length} rewards`);
       const noHelp = meta.filter(([, v]) => !v.help || !['description', 'recommended', 'tooLow', 'tooHigh'].every((f) => typeof v.help[f] === 'string' && v.help[f].length > 10));
       assert(!noHelp.length, `no help: ${noHelp.map(([k]) => k).join(', ')}`);
       assert(Object.keys(r.json.categories.meta).length === 5 && r.json.rush && r.json.rush.label === 'Relentless Rush', 'categories / rush');
-      return { ok: true, detail: '35 / 35 help entries' };
+      return { ok: true, detail: '37 / 37 help entries' };
     });
     await check('B', 'POST /api/tuning/rush: saved, your other values kept', async () => {
       const mine = await d.post('/api/rewards', { kill_win: 12.5 });
@@ -351,8 +351,8 @@ async function testB() {
       assert(!wrong.length, `not applied: ${wrong.map(([k]) => k).join(', ')}`);
       assert(rw.kill_win === 12.5, `kill_win ${rw.kill_win}: your value was overwritten`);
       const c = settings().combat;
-      assert(c.max_swing_reach === 3.65 && c.swing_aim_cone_deg === 52 && c.min_attack_charge === 0.85 && c.smart_swing_gate === true, JSON.stringify(c));
-      return { ok: true, detail: `${Object.keys(RELENTLESS_RUSH.rewards).length} rewards + 4 combat values; kill_win 12.5 kept` };
+      assert(c.max_swing_reach === 3.15 && c.swing_aim_cone_deg === 20 && c.min_attack_charge === 0.9 && c.smart_swing_gate === true && c.crit_timing_assist === false, JSON.stringify(c));
+      return { ok: true, detail: `${Object.keys(RELENTLESS_RUSH.rewards).length} rewards + ${Object.keys(RELENTLESS_RUSH.combat).length} combat values; kill_win 12.5 kept` };
     });
     for (const n of [1, 20, 60]) {
       await check('B', `POST /api/arenas {n: ${n}} with Auto on: saved, Auto switched off`, async () => {

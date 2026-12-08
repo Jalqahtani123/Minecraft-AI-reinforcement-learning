@@ -146,14 +146,16 @@ test('live layout: bottom HUD aligned on one baseline, same height, no overlap o
         const m = await page.evaluate(() => {
           const r = (q) => document.querySelector(q).getBoundingClientRect();
           const boxes = { a: r('.team.a'), b: r('.team.b'), keys: r('#keys') };
+          const feed = r('#reward-feed'); // the 2-column Live Reward & Penalty Feed docks beneath the player cards
           const stage = r('#stage-area');
           const drawerEl = document.getElementById('drawer');
           const drawerLeft = drawerEl.classList.contains('closed') ? Infinity : drawerEl.getBoundingClientRect().left;
           const list = Object.entries(boxes);
+          const all = [...list, ['feed', feed]];
           const overlaps = [];
-          for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-            const [n1, p] = list[i];
-            const [n2, q] = list[j];
+          for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+            const [n1, p] = all[i];
+            const [n2, q] = all[j];
             if (p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) overlaps.push(`${n1}/${n2}`);
           }
           const cut = [...document.querySelectorAll('#hud-left kbd, #hud-left button, #hud-left .name, #hud-left h4')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
@@ -162,8 +164,10 @@ test('live layout: bottom HUD aligned on one baseline, same height, no overlap o
             bottoms: list.map(([, b]) => Math.round(b.bottom)),
             heights: list.map(([, b]) => Math.round(b.height)),
             keysH: boxes.keys.height,
-            gapToStageBottom: stage.bottom - Math.max(...list.map(([, b]) => b.bottom)),
-            underDrawer: list.filter(([, b]) => b.right > drawerLeft + 0.5).map(([n]) => n),
+            gapToStageBottom: stage.bottom - Math.max(...all.map(([, b]) => b.bottom)),
+            feedBelow: feed.top >= Math.max(...list.map(([, b]) => b.bottom)) - 0.5 && Math.abs(feed.left - boxes.a.left) < 1,
+            feedH: feed.height,
+            underDrawer: all.filter(([, b]) => b.right > drawerLeft + 0.5).map(([n]) => n),
             overlaps,
             cut,
           };
@@ -174,6 +178,8 @@ test('live layout: bottom HUD aligned on one baseline, same height, no overlap o
         assert.deepStrictEqual(m.underDrawer, [], `${where}: hidden under the drawer`);
         assert.ok(m.keysH <= 72, `${where}: the keys panel is ${m.keysH} px tall (a floating column again?)`);
         assert.ok(m.gapToStageBottom >= 8 && m.gapToStageBottom <= 12, `${where}: docked ${m.gapToStageBottom} px above the bottom edge`);
+        assert.ok(m.feedBelow, `${where}: the reward feed sits beneath the player cards, left-aligned with TEAM A`);
+        assert.ok(m.feedH <= 150, `${where}: the reward feed is ${m.feedH} px tall`);
         if (m.sameRow) {
           assert.ok(Math.max(...m.bottoms) - Math.min(...m.bottoms) <= 1, `${where}: bottoms ${m.bottoms}`);
           assert.ok(Math.max(...m.heights) - Math.min(...m.heights) <= 1, `${where}: heights ${m.heights}`);

@@ -61,6 +61,8 @@ const SPEC = {
   passive_stall_per_s: [-1, 0, 0.01, null, 'Spacing & Aim'],
   optimal_spacing_per_tick: [0, 0.2, 0.001, null, 'Spacing & Aim'],
   close_engagement_bonus: [0, 0.2, 0.001, null, 'Spacing & Aim'],
+  crosshair_lock_per_tick: [0, 0.2, 0.005, null, 'Spacing & Aim'],
+  on_target_hit_bonus: [0, 3, 0.05, 'ON-TARGET HIT', 'Melee'],
   facing_away_per_tick: [-0.2, 0, 0.005, null, 'Spacing & Aim'],
   spacing_min: [0, 6, 0.05, null, 'Spacing & Aim'],
   spacing_max: [0, 6, 0.05, null, 'Spacing & Aim'],
@@ -80,7 +82,7 @@ const REWARD_GROUPS = [
   { id: 'Potions & Golden Apples', about: 'Healing at the right time, never at full health.' },
   { id: 'Movement', about: 'Jump-resets, A/D strafing near the enemy and no jumping for nothing.' },
   { id: 'Team', about: 'Team rounds (2v2 and up).' },
-  { id: 'Spacing & Aim', about: 'Per-tick shaping: the ideal distance band, facing the enemy and no passive stalling.' },
+  { id: 'Spacing & Aim', about: 'Per-tick shaping: the ideal distance band, facing the enemy, a crosshair locked on the hitbox and no passive stalling.' },
 ];
 
 // Plain-English slider labels for the Tuning tab.
@@ -116,6 +118,8 @@ const LABELS = {
   stall_grace_s: 'Stalling starts after this many seconds without damage',
   optimal_spacing_per_tick: 'Staying at the ideal distance (every tick)',
   close_engagement_bonus: 'Close engagement: facing and closing in on the enemy at 1.8-3.2 blocks (every tick)',
+  crosshair_lock_per_tick: 'Crosshair lock: the crosshair ray is on the enemy hitbox (every tick, capped per round)',
+  on_target_hit_bonus: 'On-target hit: a landed hit with the crosshair ray on the hitbox (no lucky edge hits)',
   facing_away_per_tick: 'Looking away from the enemy (every tick)',
   spacing_min: 'Ideal distance: closest (blocks)',
   spacing_max: 'Ideal distance: farthest (blocks)',
@@ -157,15 +161,15 @@ const REWARD_PRESETS = Object.fromEntries(
   Object.entries(PRESET_OVERRIDES).map(([id, p]) => [id, { label: p.label, about: p.about, values: { ...DEFAULT_REWARDS, ...p.values } }])
 );
 
-// Category Reward Freeze Switches (Control Hub > Tuning): the 35 reward keys in 5 categories. config/settings.json
+// Category Reward Freeze Switches (Control Hub > Tuning): the 37 reward keys in 5 categories. config/settings.json
 // `rewards_enabled` {category: bool} (all true by default); a category switched off pays 0 for every key in it (rl/rewards.py
 // gates with the same lists through SkillSet.blocked_rewards) while the saved slider values stay untouched in rewards.json.
 // rl/skills.py REWARD_CATEGORIES mirrors this object (a test keeps them equal).
 const REWARD_CATEGORIES = {
   aim_crosshair: {
     label: 'Aim & Crosshair',
-    about: 'Keeping the crosshair on the enemy and closing in while facing it.',
-    keys: ['facing_away_per_tick', 'facing_away_angle_deg', 'close_engagement_bonus'],
+    about: 'Keeping the crosshair on the enemy hitbox, landing on-target hits and closing in while facing it.',
+    keys: ['crosshair_lock_per_tick', 'on_target_hit_bonus', 'facing_away_per_tick', 'facing_away_angle_deg', 'close_engagement_bonus'],
   },
   melee_combos: {
     label: 'Melee & Combos',
@@ -219,11 +223,17 @@ function mergeCategories(current, update) {
 
 // "Relentless Rush" (Control Hub > Tuning, POST /api/tuning/rush): the calibrated inside-reach values in one click, laid over your
 // current tuning (every other slider keeps its value). They are also the shipped defaults, so Best Optimization = Rush + the rest.
+// Anti-Miss Calibration (Kadambi aim): the gate swings only inside 3.15 blocks (vanilla 3.0 reach + a one-tick / 50 ms movement
+// lead), inside a 20 degree cone (a player's angular hitbox width at 2.35-2.95 blocks) and at 0.90 charge; the crit timing assist
+// is off so a swing is never held while knockback carries the enemy out of reach; a locked crosshair and on-target hits pay.
 const RELENTLESS_RUSH = {
   label: 'Relentless Rush',
-  about: 'Inside-reach pressure: swing the moment the enemy steps into 3.65 blocks within a 52 degree cone at 85 % charge, an ideal band of 2.35-2.95 blocks, bigger hit / pressure / close-in rewards and light miss penalties.',
-  rewards: { hit_landed: 1.6, forward_pressure_bonus: 0.8, close_engagement_bonus: 0.06, missed_swing_penalty: -0.05, early_swing_penalty: -0.1, spacing_min: 2.35, spacing_max: 2.95 },
-  combat: { 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.65, 'combat.swing_aim_cone_deg': 52, 'combat.min_attack_charge': 0.85 },
+  about: 'Anti-miss inside-reach pressure: swing the moment the enemy steps into 3.15 blocks within a 20 degree cone at 90 % charge, an ideal band of 2.35-2.95 blocks, a crosshair locked on the hitbox (+0.04 a tick) and on-target hits (+0.85), clean misses -0.12.',
+  rewards: {
+    hit_landed: 1.6, forward_pressure_bonus: 0.8, close_engagement_bonus: 0.06, missed_swing_penalty: -0.12, early_swing_penalty: -0.15, spacing_min: 2.35, spacing_max: 2.95,
+    facing_away_angle_deg: 25, empty_jump_penalty: -0.02, falling_crit_bonus: 1.0, jump_reset_bonus: 0.75, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85,
+  },
+  combat: { 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.15, 'combat.swing_aim_cone_deg': 20, 'combat.min_attack_charge': 0.9, 'combat.crit_timing_assist': false },
 };
 
 // event key (from arena.js) -> reward key
@@ -267,11 +277,47 @@ function rewardFlashes(ev, r, blocked) {
     const label = REWARD_META[key].flash;
     if (ev[event] && label && !off(key)) out.push({ label, delta: rw[key] });
   }
+  if (ev.hit && ev.ray_on_hitbox && !off('on_target_hit_bonus')) out.push({ label: REWARD_META.on_target_hit_bonus.flash, delta: rw.on_target_hit_bonus });
   if (ev.hit && ev.combo >= 2) {
     const key = COMBO_KEYS[Math.min(ev.combo, 4)];
     if (!off(key)) out.push({ label: REWARD_META[key].flash, delta: rw[key] });
   }
   if (ev.damage_taken > 0 && !off('damage_taken')) out.push({ label: 'HURT', delta: rw.damage_taken });
+  return out;
+}
+
+// 2-column Live Reward & Penalty Feed (bottom HUD): every event and per-tick term the trainer pays, with a readable reason.
+const FEED_LABELS = {
+  hit_landed: 'Hit Landed', sprint_crit_bonus: 'Sprint Crit', falling_crit_bonus: 'Falling Crit', w_tap_combo_bonus: 'W-Tap Combo',
+  forward_pressure_bonus: 'Forward Pressure', jump_reset_bonus: 'Jump Reset', hit_select_bonus: 'Hit Select', strafe_switch_bonus: 'Strafe Switch',
+  shield_disable_bonus: 'Shield Stun', shield_block_bonus: 'Shield Block', wind_charge_play_bonus: 'Wind Charge Play', pearl_play_bonus: 'Pearl Play',
+  cobweb_trap_bonus: 'Cobweb Trap', bow_hit_bonus: 'Bow Hit', smart_heal_bonus: 'Smart Heal', wasted_heal_penalty: 'Wasted Heal',
+  outnumbered_retreat_bonus: 'Outnumbered Retreat', kill_win: 'Round Won', death_loss: 'Died', ring_out_penalty: 'Ring Out',
+  missed_swing_penalty: 'Missed Swing', early_swing_penalty: 'Spam Click', empty_jump_penalty: 'Empty Jump', damage_taken: 'Damage Taken',
+  combo_2_bonus: 'Combo x2', combo_3_bonus: 'Combo x3', combo_4_bonus: 'Combo x4+', on_target_hit_bonus: 'On-Target Hit',
+  crosshair_lock_per_tick: 'Crosshair Lock', facing_away_per_tick: 'Looking Away', optimal_spacing_per_tick: 'Ideal Spacing',
+};
+
+/** One bot's step events as feed entries [{key, reason, delta}] (what rl/rewards.py pays for them, before its per-round caps and
+ *  stall windows). Frozen keys (`blocked`) and zero weights are left out. */
+function rewardFeedEntries(ev, r, blocked) {
+  const rw = { ...DEFAULT_REWARDS, ...(r || {}) };
+  const out = [];
+  if (!ev) return out;
+  const add = (key) => {
+    if (blocked && blocked.has(key)) return;
+    const delta = Number(rw[key]);
+    if (Number.isFinite(delta) && delta !== 0) out.push({ key, reason: FEED_LABELS[key] || key, delta });
+  };
+  for (const [event, key] of Object.entries(EVENT_REWARD)) if (ev[event]) add(key);
+  if (ev.hit && ev.combo >= 2) add(COMBO_KEYS[Math.min(ev.combo, 4)]);
+  if (ev.hit && ev.ray_on_hitbox) add('on_target_hit_bonus');
+  if (ev.damage_taken > 0) add('damage_taken');
+  if (ev.dist > 0 && typeof ev.angle_deg === 'number') {
+    if (ev.ray_on_hitbox) add('crosshair_lock_per_tick');
+    if (ev.angle_deg > rw.facing_away_angle_deg) add('facing_away_per_tick');
+    else if (ev.dist >= rw.spacing_min && ev.dist <= rw.spacing_max) add('optimal_spacing_per_tick');
+  }
   return out;
 }
 
@@ -308,5 +354,5 @@ function writeRewardsAtomic(file, values) {
 
 module.exports = {
   CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_HELP, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic,
-  REWARD_CATEGORIES, CATEGORY_IDS, CATEGORY_OF, normalizeCategories, categoryBlocked, mergeCategories, RELENTLESS_RUSH,
+  REWARD_CATEGORIES, CATEGORY_IDS, CATEGORY_OF, normalizeCategories, categoryBlocked, mergeCategories, RELENTLESS_RUSH, FEED_LABELS, rewardFeedEntries,
 };

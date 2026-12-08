@@ -106,9 +106,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
     "smart_swing_gate": true,
-    "max_swing_reach": 3.65,
-    "min_attack_charge": 0.85,
-    "swing_aim_cone_deg": 52,
+    "max_swing_reach": 3.15,
+    "min_attack_charge": 0.9,
+    "swing_aim_cone_deg": 20,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -127,7 +127,7 @@ const CANONICAL_SETTINGS = deepFreeze({
     "mace_cooldown_ticks": 33.33,
     "sprint_reset": "wtap",
     "sprint_reset_ticks": 1,
-    "crit_assist": true,
+    "crit_timing_assist": false,
     "cooldown_sync": true
   },
   "aim": {
@@ -372,9 +372,9 @@ const CANONICAL_SETTINGS = deepFreeze({
       ]
     ],
     "target_kl": 0.03,
-    "lr_end": 0.00008,
+    "lr_end": 8e-05,
     "lr_decay_steps": 20000000,
-    "min_lr": 0.00005
+    "min_lr": 5e-05
   },
   "rl": {
     "min_ent_coef": 0.008,
@@ -403,13 +403,13 @@ const CANONICAL_SETTINGS = deepFreeze({
 const CANONICAL_REWARDS = deepFreeze({
   "hit_landed": 1.6,
   "sprint_crit_bonus": 2,
-  "falling_crit_bonus": 1.8,
+  "falling_crit_bonus": 1,
   "w_tap_combo_bonus": 1.1,
   "combo_2_bonus": 0.85,
   "combo_3_bonus": 1.35,
   "combo_4_bonus": 1.85,
   "forward_pressure_bonus": 0.8,
-  "jump_reset_bonus": 0.5,
+  "jump_reset_bonus": 0.75,
   "hit_select_bonus": 0.5,
   "strafe_switch_bonus": 0.05,
   "shield_disable_bonus": 1.8,
@@ -425,16 +425,18 @@ const CANONICAL_REWARDS = deepFreeze({
   "death_loss": -10,
   "damage_taken": -0.8,
   "ring_out_penalty": -22,
-  "missed_swing_penalty": -0.05,
-  "early_swing_penalty": -0.1,
-  "empty_jump_penalty": -0.1,
+  "missed_swing_penalty": -0.12,
+  "early_swing_penalty": -0.15,
+  "empty_jump_penalty": -0.02,
   "passive_stall_per_s": -0.15,
   "optimal_spacing_per_tick": 0.03,
   "close_engagement_bonus": 0.06,
+  "crosshair_lock_per_tick": 0.04,
+  "on_target_hit_bonus": 0.85,
   "facing_away_per_tick": -0.05,
   "spacing_min": 2.35,
   "spacing_max": 2.95,
-  "facing_away_angle_deg": 45,
+  "facing_away_angle_deg": 25,
   "stall_grace_s": 2.5
 });
 
@@ -469,10 +471,13 @@ const LEGACY_REWARD_KEYS = { missed_swing: ['missed_swing_penalty', -0.05] };
 // defaults). Pairs that must stay ordered (spacing_min <= spacing_max, early_swing_penalty < missed_swing_penalty) are only
 // moved when the result still is.
 const LEGACY_REWARD_DEFAULTS = {
-  hit_landed: [1.3], forward_pressure_bonus: [0.45], close_engagement_bonus: [0.03], missed_swing_penalty: [-0.18], early_swing_penalty: [-0.28],
+  hit_landed: [1.3], forward_pressure_bonus: [0.45], close_engagement_bonus: [0.03], missed_swing_penalty: [-0.18, -0.05], early_swing_penalty: [-0.28, -0.1],
   spacing_min: [2.75], spacing_max: [3.15],
   combo_2_bonus: [1.1], combo_3_bonus: [1.65], combo_4_bonus: [2.2], w_tap_combo_bonus: [1.35], hit_select_bonus: [0.35],
   facing_away_per_tick: [-0.08], passive_stall_per_s: [-0.35], stall_grace_s: [1.5], damage_taken: [-0.55],
+  // Anti-Miss Calibration (Kadambi aim): the Relentless Rush light touch (-0.05 miss, -0.10 spam, 45 degrees, -0.10 empty jump,
+  // 1.8 falling crit, 0.5 jump-reset) -> -0.12 / -0.15 / 25 / -0.02 / 1.0 / 0.75
+  facing_away_angle_deg: [45], empty_jump_penalty: [-0.1], falling_crit_bonus: [1.8], jump_reset_bonus: [0.5],
 };
 const ORDERED_REWARD_PAIRS = [['spacing_min', 'spacing_max', (a, b) => a <= b], ['early_swing_penalty', 'missed_swing_penalty', (a, b) => a < b]];
 
@@ -510,6 +515,11 @@ const LEGACY_SETTING_DEFAULTS = [
   ['combat', 'max_swing_reach', 3.35],
   ['combat', 'swing_aim_cone_deg', 38],
   ['combat', 'min_attack_charge', 0.9],
+  // Anti-Miss Calibration: reach 3.65 -> 3.15 (3.0 + a one-tick / 50 ms lead), cone 52 -> 20 degrees (a player's hitbox width
+  // at 2.35-2.95 blocks), charge 0.85 -> 0.90 (no under-charged swings right after a knockback trade)
+  ['combat', 'max_swing_reach', 3.65],
+  ['combat', 'swing_aim_cone_deg', 52],
+  ['combat', 'min_attack_charge', 0.85],
   ['arenas', 'spacing', 500],
   ['screen', 'fps', 30], // Screen Control capture: 30 FPS -> 120 FPS (sub-tick mouse interpolation)
   ['local_server', 'java_args', ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=35', '-XX:+UnlockExperimentalVMOptions',
@@ -517,9 +527,21 @@ const LEGACY_SETTING_DEFAULTS = [
 ];
 const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// Renamed setting keys: [section, old key, new key, the old shipped default]. combat.crit_assist (shipped true) became
+// combat.crit_timing_assist (shipped false: holding a swing for the falling crit let knockback carry the enemy out of reach).
+// The old shipped default is dropped (the new default fills in); a value you tuned yourself moves to the new key.
+const LEGACY_SETTING_KEYS = [['combat', 'crit_assist', 'crit_timing_assist', true]];
+
 /** Moves old shipped defaults in a user's settings.json to the current defaults in place. Returns the number of keys changed. */
 function migrateLegacySettings(local, defaults = CANONICAL_SETTINGS) {
   let n = 0;
+  for (const [section, old, key, oldDefault] of LEGACY_SETTING_KEYS) {
+    const s = local[section];
+    if (!isObj(s) || !(old in s)) continue;
+    if (!(key in s) && !sameValue(s[old], oldDefault)) s[key] = clone(s[old]);
+    delete s[old];
+    n += 1;
+  }
   for (const [section, key, oldDefault] of LEGACY_SETTING_DEFAULTS) {
     const s = local[section];
     if (!isObj(s) || !sameValue(s[key], oldDefault) || !isObj(defaults[section]) || defaults[section][key] === undefined) continue;
@@ -643,7 +665,7 @@ function updateSettings(file, mutate) {
 
 module.exports = {
   CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
-  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, LEGACY_REWARD_DEFAULTS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, LEGACY_REWARD_DEFAULTS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, LEGACY_SETTING_KEYS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
 };
 
 // `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and

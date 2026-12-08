@@ -21,6 +21,9 @@ const ID_RE = /^[a-z][a-z0-9_]{0,47}$/;
 const CATEGORIES = ['combat', 'movement', 'utility', 'team'];
 const MODES = ['active', 'frozen', 'off'];
 const FROZEN_DIR = 'frozen_skills';
+// The shipped skills (tracked in git) keep their skill.json as shipped: the dashboard sets their mode and tunes their rewards.
+const SHIPPED_SKILLS = ['sword_pvp', 'axe_pvp', 'shield_pvp'];
+const TEMPLATE = '_template';
 
 const strList = (v, field) => {
   if (v === undefined || v === null) return [];
@@ -166,11 +169,13 @@ class SkillStore {
     return {
       skills: Object.values(skills).map((m) => {
         const snap = this.snapshot(m.id, brainDir);
-        return { ...m, mode: modes[m.id], enabled: modes[m.id] !== 'off', snapshot: snap ? { created_at: snap.created_at, total_steps: snap.total_steps, provisional: !!snap.provisional } : null };
+        return { ...m, shipped: SHIPPED_SKILLS.includes(m.id), mode: modes[m.id], enabled: modes[m.id] !== 'off', snapshot: snap ? { created_at: snap.created_at, total_steps: snap.total_steps, provisional: !!snap.provisional } : null };
       }),
       enabled: Object.keys(modes).filter((id) => modes[id] !== 'off'),
       modes,
       problems,
+      // what the Skill Selector Modal's editor offers
+      catalog: { categories: CATEGORIES, items: ITEM_ACTIONS.filter(Boolean), rewards: Object.keys(DEFAULT_REWARDS) },
     };
   }
 
@@ -223,6 +228,54 @@ class SkillStore {
     }
   }
 
+  /**
+   * Skill Selector Modal > Save: {id, name, description, category, rewards, items, enabled_by_default, create}.
+   * create = a new custom skill: skills/<id>/ is built from skills/_template/ (hooks.py) in a temp folder and renamed into
+   * place (git-ignored, backed up by bot/vault.js). Otherwise an existing custom skill's skill.json is rewritten atomically,
+   * keeping every field the form does not edit (hooks, heads, version). The shipped skills are read-only here (403).
+   */
+  save(body = {}) {
+    const id = String(body.id || '').trim();
+    if (!ID_RE.test(id)) throw Object.assign(new Error('id: lowercase letters, digits and _ only, starting with a letter (max 48)'), { status: 400 });
+    if (SHIPPED_SKILLS.includes(id)) {
+      throw Object.assign(new Error(`${id} is a shipped skill: its skill.json stays as shipped. Set its mode here and tune its rewards in Tuning.`), { status: 403 });
+    }
+    const folder = path.join(this.dir, id);
+    const file = path.join(folder, 'skill.json');
+    const exists = fs.existsSync(file);
+    if (body.create && fs.existsSync(folder)) throw Object.assign(new Error(`skills/${id}/ already exists: pick it in the list to edit it`), { status: 409 });
+    if (!body.create && !exists) throw Object.assign(new Error(`unknown skill "${id}"`), { status: 404 });
+    const base = exists ? readJson(file, {}) || {} : { ...(readJson(path.join(this.dir, TEMPLATE, 'skill.json'), {}) || {}), enabled_by_default: false };
+    const pick = (k, fallback) => (body[k] === undefined ? fallback : body[k]);
+    const manifest = validateManifest({
+      ...base,
+      id,
+      name: String(pick('name', base.name || id)),
+      description: String(pick('description', base.description || '')),
+      category: pick('category', base.category || 'combat'),
+      rewards: pick('rewards', base.rewards || []),
+      items: pick('items', base.items || []),
+      enabled_by_default: !!pick('enabled_by_default', base.enabled_by_default),
+    }, id);
+    const out = { ...base, ...manifest };
+    if (!exists) {
+      const tmp = path.join(this.dir, `.${id}.tmp-${process.pid}-${Date.now()}`);
+      fs.mkdirSync(tmp, { recursive: true });
+      try {
+        const hooks = path.join(this.dir, TEMPLATE, 'hooks.py');
+        if (out.hooks && out.hooks.python && fs.existsSync(hooks)) fs.copyFileSync(hooks, path.join(tmp, out.hooks.python));
+        else out.hooks = {};
+        writeJsonAtomic(path.join(tmp, 'skill.json'), out);
+        fs.renameSync(tmp, folder);
+      } catch (e) {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        throw e;
+      }
+    } else writeJsonAtomic(file, out);
+    this._blocked.at = 0;
+    return { ...this.list(), saved: id, created: !exists };
+  }
+
   /** "Reset Skill": wipes ONE skill's snapshot in the active brain (and drops a frozen skill back to active). */
   reset(id) {
     const { skills } = discover(this.dir);
@@ -268,4 +321,4 @@ class SkillStore {
   }
 }
 
-module.exports = { SkillStore, discover, validateManifest, resolveModes, stateFor, MODES, blockedRewards, SKILLS_DIR };
+module.exports = { SkillStore, discover, validateManifest, resolveModes, stateFor, MODES, CATEGORIES, SHIPPED_SKILLS, blockedRewards, SKILLS_DIR };

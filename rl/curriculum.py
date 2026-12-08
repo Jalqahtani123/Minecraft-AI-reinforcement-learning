@@ -35,6 +35,23 @@ def warmup_done(stage: str, hit_pct, swings: int | None = None) -> bool:
     return stage == WARMUP_STAGE and hit_pct is not None and hit_pct >= WARMUP_HIT_PCT
 
 
+def resolve_stage(stages, value) -> int | None:
+    """Manual Curriculum Stage Selector: 1..6, "3/6", "3" or a stage name -> its 0-based index; None for "auto" / empty.
+    Raises ValueError for anything else (the dashboard shows the message)."""
+    if value is None or (isinstance(value, str) and value.strip().lower() in ("", "auto")):
+        return None
+    if isinstance(value, str) and value.strip() in stages:
+        return list(stages).index(value.strip())
+    text = str(value).strip().split("/")[0]
+    try:
+        n = int(text)
+    except ValueError:
+        raise ValueError(f"stage must be 1-{len(stages)}, a stage name or auto (got {value!r})") from None
+    if not 1 <= n <= len(stages):
+        raise ValueError(f"stage must be 1-{len(stages)} (got {n})")
+    return n - 1
+
+
 def team_size_for(stage: str, team: int, cfg: dict) -> int:
     """Team stages need at least curriculum.team_stage_size bots per side; other stages keep `team`."""
     if stage in TEAM_STAGES:
@@ -74,3 +91,17 @@ class Curriculum:
         if not self.is_final:
             self.index += 1
         return self.stage
+
+    def jump(self, index: int, auto: bool | None = None) -> str:
+        """Manual stage jump (dashboard Curriculum Stage Selector): any stage at once, no 100 rounds at > 75 % first.
+        With `auto` True automatic promotion carries on from the new stage; False pins it."""
+        if not 0 <= int(index) < len(self.stages):
+            raise ValueError(f"stage must be 1-{len(self.stages)}")
+        self.index = int(index)
+        if auto is not None:
+            self.enabled = bool(auto)
+        return self.stage
+
+    def label(self) -> str:
+        """"3/6" for the HUD."""
+        return f"{self.index + 1}/{len(self.stages)}"

@@ -119,6 +119,7 @@ class Coach {
         severity: m.early_pct >= 25 ? 'high' : 'medium',
         title: 'Early swings',
         detail: `${m.early_pct}% of swings start below the 0.90 attack charge: weak hits, no crits and no sprint knockback.`,
+        metric: { label: 'Early swings', unit: '%', before: m.early_pct, target: Math.round(LIMITS.early / 2), better: 'down', max: 100 },
         fix: cur > -0.3 ? { label: 'Set early-swing penalty to -0.30', rewards: { early_swing_penalty: -0.3 } } : null,
         applied: cur <= -0.3 ? 'early_swing_penalty is already -0.30 or stronger: give it a few rollouts' : null,
       });
@@ -131,6 +132,7 @@ class Coach {
         severity: m.retreat_pct >= 65 ? 'high' : 'medium',
         title: 'Retreat bias',
         detail: `${m.retreat_pct}% of the time the brain backs off (S) after landing a hit instead of keeping pressure (W).`,
+        metric: { label: 'Backs off after a hit', unit: '%', before: m.retreat_pct, target: 30, better: 'down', max: 100 },
         fix: next > cur ? { label: `Boost forward pressure ${cur} -> ${next}`, rewards: { forward_pressure_bonus: next } } : null,
         applied: next > cur ? null : 'forward_pressure_bonus is at its maximum',
       });
@@ -145,6 +147,7 @@ class Coach {
         severity: m.crit_pct < 4 ? 'high' : 'medium',
         title: 'Low crit conversion',
         detail: `Only ${m.crit_pct}% of landed hits are falling crits (${m.empty_jumps} empty jumps in the window).`,
+        metric: { label: 'Falling crits per hit', unit: '%', before: m.crit_pct, target: Math.max(LIMITS.crit + 5, Math.round(m.crit_pct + 8)), better: 'up', max: 100 },
         fix: nextCrit > crit || nextJump < jump
           ? { label: `Raise falling crit ${crit} -> ${nextCrit}, empty jump ${jump} -> ${nextJump}`, rewards: { falling_crit_bonus: nextCrit, empty_jump_penalty: nextJump } }
           : null,
@@ -166,6 +169,7 @@ class Coach {
         severity: recent.hit_pct < 15 ? 'high' : 'medium',
         title: 'Excessive Out-of-Range Swings (Low Hit %)',
         detail: `Only ${recent.hit_pct}% of swings landed in the last ${recent.engagements} rounds (${recent.hits} / ${recent.swings}): the brain is air-clicking out of reach or off aim, which resets the weapon cooldown before it arrives.`,
+        metric: { label: 'Hit %', unit: '%', before: recent.hit_pct, target: 50, better: 'up', max: 100 },
         fix: need ? { label: 'Enable Smart Swing Gate + missed-swing penalty -0.18', rewards: fixRewards, settings: { combat: { smart_swing_gate: true } } } : null,
         applied: need ? null : 'Smart Swing Gate is on and missed_swing_penalty is -0.18 or stronger: give it a few rollouts',
       });
@@ -184,6 +188,7 @@ class Coach {
         severity: recent.hits_per_min < 10 ? 'high' : 'medium',
         title: 'Too Passive (Low Hits/Min)',
         detail: `Accurate (${recent.hit_pct}% hit) but only ${recent.hits_per_min} hits per minute: the brain waits instead of chaining hits. Target: 18+ hits/min at 50-75 % hit.`,
+        metric: { label: 'Hits per minute', unit: '', before: recent.hits_per_min, target: LIMITS.passive_hpm, better: 'up', max: 30 },
         fix: grows ? { label: `Boost forward pressure ${fp} -> ${next.forward_pressure_bonus} and the combo chain bonuses`, rewards: next } : null,
         applied: grows ? null : 'forward pressure and combo bonuses are at their maximum',
       });
@@ -198,6 +203,7 @@ class Coach {
         severity: 'medium',
         title: `Tick jitter at ${arenas} arenas`,
         detail: `Only ${p.ack_pct ?? '--'}% of arenas answer each step (lag ${p.lag_ms ?? '--'} ms): this PC cannot keep ${arenas} arenas in step.`,
+        metric: { label: 'Arenas answering each step', unit: '%', before: p.ack_pct ?? null, target: 99, better: 'up', max: 100 },
         fix: { label: 'Enable Auto Arena Optimizer (start at 5 arenas)', auto_optimize: { enabled: true, start: 5 } },
         applied: null,
       });
@@ -235,6 +241,7 @@ function antiOverfit(history, league = {}) {
     severity: 'high',
     title: 'Anti-Overfit Warning',
     detail: `Self-play Elo rose ${elo} (${Math.round(a.elo)} -> ${Math.round(b.elo)}) but the Pro Gauntlet win % fell ${drop} points (${a.win_pct}% -> ${b.win_pct}%): the brain is overfitting to its own self-play.`,
+    metric: { label: 'Pro Gauntlet win %', unit: '%', before: Number(b.win_pct), target: Number(a.win_pct), better: 'up', max: 100 },
     fix: next > cur ? { label: `Boost Pro League archetype sampling ${cur} -> ${next}`, settings: { league: { archetype_share: next } } } : null,
     applied: next > cur ? null : 'league.archetype_share is already at its maximum (0.6)',
   };

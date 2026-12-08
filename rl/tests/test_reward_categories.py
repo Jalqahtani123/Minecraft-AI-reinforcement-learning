@@ -23,8 +23,8 @@ def calc(categories=None):
 class Categories(unittest.TestCase):
     def test_35_keys_in_5_categories(self):
         keys = [k for v in REWARD_CATEGORIES.values() for k in v]
-        self.assertEqual(len(keys), 35)
-        self.assertEqual(len(set(keys)), 35)
+        self.assertEqual(len(keys), 37)
+        self.assertEqual(len(set(keys)), 37)
         self.assertEqual(normalize_categories(None), {k: True for k in REWARD_CATEGORIES})
         self.assertEqual(category_blocked({"survival_match": "no"}), set(), "only an explicit false freezes")
 

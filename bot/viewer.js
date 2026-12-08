@@ -38,13 +38,16 @@ const { proPresetList, resolvePro } = require('./pro_presets');
 const { runPython } = require('./python');
 const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = require('./arena_layout');
 const { tournamentOptions, validateParticipants, TOURNAMENT_MAX } = require('./tournament');
+const { parseCurriculumRequest, stageList, STAGE_IDS } = require('./curriculum');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
-const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLESS_RUSH, normalizeCategories, mergeCategories, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLESS_RUSH, normalizeCategories, mergeCategories, rewardFlashes, rewardFeedEntries, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { RewardFeed } = require('./reward_feed');
+const { suggestions: adviseFindings } = require('./advisor');
 const log = require('./log');
 
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
@@ -222,6 +225,7 @@ class Viewer {
     this.screenDebugAt = 0;
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
+    this.feed = new RewardFeed(); // 2-column Live Reward & Penalty Feed (TEAM A / TEAM B of the watched arena)
     this.broadcastStats = { full: 0, hud: 0, skipped: 0, bytes: 0 }; // frames sent per kind (broadcastPlan); `skipped` = no dashboard
     this.hitBuckets = []; // [{t (second), swings, hits, ticks, redHits}] over the last 60 s, all arenas
     this.arenaSeen = new Map(); // arena index -> last batched step (ms)
@@ -231,6 +235,15 @@ class Viewer {
     this.timer = null;
     this.runPython = opts.runPython || runPython; // Fine-Tune on My Duels (tests pass a stub)
     this._finetuning = false;
+    this.pendingStage = null; // Curriculum Stage Selector pick made while no trainer runs: applied at the next Start Training
+  }
+
+  /** Curriculum Stage Selector state: the live stage while training (HUD), else the pick waiting for Start Training. */
+  curriculumState() {
+    const live = this.info && this.info.curriculum && typeof this.info.curriculum === 'object' ? this.info.curriculum : null;
+    const saved = (readSettings(this.settingsFile) || {}).curriculum || {};
+    const auto = live ? !!live.auto : saved.enabled !== false;
+    return { stages: stageList(), stage: live ? live.index : this.pendingStage, live: !!live, auto, pending: this.pendingStage };
   }
 
   /** Learn From My Duels: the toggle, the duel being recorded and the files in replays/human_demos/. */
@@ -423,9 +436,12 @@ class Viewer {
   onStep(arena, result) {
     if (!arena || arena.index !== this.manager.watchIndex || !result.ready) return;
     const rewards = this.rewards();
+    const blocked = this.skills.blocked();
+    const now = Date.now();
     for (const [side, list] of [['red', arena.red], ['blue', arena.blue]]) {
       result[side].forEach((bot, k) => {
-        for (const f of rewardFlashes(bot.events, rewards, this.skills.blocked())) this.flashes.push({ name: list[k].username, side, ...f });
+        for (const f of rewardFlashes(bot.events, rewards, blocked)) this.flashes.push({ name: list[k].username, side, ...f });
+        if (k === 0 && bot.ready !== false) this.feed.push(side, list[k].username, rewardFeedEntries(bot.events, rewards, blocked), now); // the first bot of each team
       });
     }
     if (this.flashes.length > 60) this.flashes.splice(0, this.flashes.length - 60);
@@ -451,7 +467,8 @@ class Viewer {
     }
     const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null,
       gauntlet, stability, stability_cfg: this.cfg.stability || {}, league: this.cfg.league || {}, combat: this.cfg.combat || {} };
-    return m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
+    const sum = m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
+    return { ...sum, suggestions: adviseFindings(sum.findings, { ...ctx, optimizer: ctx.optimizer }) }; // Smart Fix Suggestion Advisor
   }
 
   /** Reward flashes of one arena step as replay tags: [{name, label, delta}] for both teams. */
@@ -520,6 +537,7 @@ class Viewer {
       notice: m.notice || null,
       fighters,
       flashes,
+      reward_feed: opts.hud ? null : this.feed.snapshot(),
     };
   }
 
@@ -751,6 +769,7 @@ class Viewer {
         return send(res, 200, { ...list, active_saved: activeSaved, baselines: BASELINES, match: this.cfg.match || null, match_picks: matchPicks(list, this.cfg.match || {}), vault: vault.status(this.vaultScope()) });
       }
       if (p === '/api/coach') return send(res, 200, this.coachState());
+      if (p === '/api/curriculum') return send(res, 200, this.curriculumState());
       const rec = () => m0().replays || NO_REPLAYS; // a bare manager (tests, older builds) has no recorder
       if (p === '/api/replays') return send(res, 200, { replays: rec().list(), recording: rec().recording(), keep: rec().cfg.keep });
       if (p === '/api/demos') return send(res, 200, this.demosState());
@@ -882,6 +901,12 @@ class Viewer {
         vault.quietSync(this.vaultScope()); // settings.json (and the brain's skill modes) also go to the external backup vault
         return { ...list, message: `${what} - saved to config/settings.json and the active brain, applied within about 20 seconds` };
       }
+      case '/api/skills/save': {
+        // Skill Selector Modal: create a custom skill (skills/<id>/ from skills/_template/) or edit a custom skill's skill.json
+        const list = this.skills.save(body || {});
+        vault.quietSync(this.vaultScope()); // custom skills are backed up outside the repository
+        return { ...list, message: list.created ? `Created skills/${list.saved}/ (off until you set it to Train; add Python hooks in its hooks.py)` : `Saved skills/${list.saved}/skill.json` };
+      }
       case '/api/skills/reset': {
         const list = this.skills.reset(String(body.id || ''));
         vault.quietSync(this.vaultScope());
@@ -913,6 +938,28 @@ class Viewer {
           return { ...out, message: `Arenas set to ${n} (saved to config/settings.json; used when training starts)${autoNote}` };
         }
         return { ...out, message: `Arenas set to ${n}: resizing to ${n} parallel arenas (saved to config/settings.json)${autoNote}` };
+      }
+      case '/api/curriculum/stage': {
+        // Manual Curriculum Stage Selector: jump to 1/6-6/6 now (no 100 rounds at > 75 % first) and / or switch Auto promotion.
+        // Auto is saved (curriculum.enabled); a running trainer gets the jump live, else it is used at the next Start Training.
+        const { stage, auto } = parseCurriculumRequest(body);
+        if (auto !== null) {
+          updateSettings(this.settingsFile, (st) => {
+            st.curriculum = { ...(st.curriculum || {}), enabled: auto };
+          });
+          this.cfg.curriculum = { ...(this.cfg.curriculum || {}), enabled: auto };
+        }
+        const name = stage ? STAGE_IDS[stage - 1] : null;
+        const label = stage ? `LEARN ${stage}/${STAGE_IDS.length} (${name})` : null;
+        const autoText = auto === null ? '' : auto ? ' - Auto promotion on' : ' - Auto promotion off (stage pinned)';
+        const training = typeof m.hasTrainer === 'function' && m.hasTrainer() && !['idle', 'play', 'match', 'screen', 'gauntlet', 'tournament'].includes(m.mode);
+        if (training && m.push({ type: 'curriculum', stage: name, auto, source: 'dashboard' })) {
+          if (stage && this.info.curriculum) this.info.curriculum = { ...this.info.curriculum, index: stage, stage: name, ...(auto === null ? {} : { auto }) };
+          this.pendingStage = null;
+          return { ...this.curriculumState(), message: stage ? `Jumping to ${label} now${autoText}` : `Curriculum${autoText}` };
+        }
+        if (stage) this.pendingStage = stage;
+        return { ...this.curriculumState(), message: stage ? `${label} picked: used when training starts${autoText}` : `Curriculum${autoText} (saved to config/settings.json)` };
       }
       case '/api/speed': {
         const r = m.setSpeed(body.preset);
@@ -1235,7 +1282,12 @@ class Viewer {
             throw fail(409, e.message);
           }
         }
+        if (msg.mode === 'train' && this.pendingStage) {
+          msg.stage = STAGE_IDS[this.pendingStage - 1]; // Curriculum Stage Selector pick made before training started
+          msg.curriculum = !(this.cfg.curriculum && this.cfg.curriculum.enabled === false);
+        }
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
+        if (msg.mode === 'train') this.pendingStage = null;
         m.notice = null;
         const where = msg.target === 'server' ? `${msg.host}:${msg.port}` : 'localhost (join 127.0.0.1:25565 to watch)';
         const label = {

@@ -88,9 +88,9 @@
     "hitbox_margin": 0.1,
     "min_attack_cooldown": 0.9,
     "smart_swing_gate": true,
-    "max_swing_reach": 3.65,
-    "min_attack_charge": 0.85,
-    "swing_aim_cone_deg": 52,
+    "max_swing_reach": 3.15,
+    "min_attack_charge": 0.9,
+    "swing_aim_cone_deg": 20,
     "crit_fall_vy": -0.08,
     "place_reach": 4.5,
     "sword_cooldown_ticks": 12.5,
@@ -109,7 +109,7 @@
     "mace_cooldown_ticks": 33.33,
     "sprint_reset": "wtap",
     "sprint_reset_ticks": 1,
-    "crit_assist": true,
+    "crit_timing_assist": false,
     "cooldown_sync": true
   },
   "aim": {

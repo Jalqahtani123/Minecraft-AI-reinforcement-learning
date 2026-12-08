@@ -62,7 +62,7 @@ test('options 1-3 (and the --choice 4 alias), setup_local_server.js, setup.js an
       ['scripts/setup_local_server.js', node, ['scripts/setup_local_server.js', '--no-download']],
       ['bot/defaults.js CLI', node, ['bot/defaults.js']],
       ['rl.config.load_settings', py, ['-B', '-c', 'from rl.config import load_settings; assert load_settings()["parallel_arenas"] == 20']],
-      ['rl.rewards defaults', py, ['-B', '-c', 'from rl.rewards import DEFAULTS; assert len(DEFAULTS) == 35']],
+      ['rl.rewards defaults', py, ['-B', '-c', 'from rl.rewards import DEFAULTS; assert len(DEFAULTS) == 37']],
     ];
     for (const [label, cmd, args] of cases) {
       wipe(dir);

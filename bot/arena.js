@@ -69,6 +69,7 @@ const blankEvents = () => ({
   loss: false,
   dist: 0,
   angle_deg: 180,
+  ray_on_hitbox: false,
 });
 
 /** Usernames for one side of an arena (<= 16 chars, e.g. Red_01 or Red01_3). */
@@ -529,6 +530,7 @@ class Arena {
         if (o) {
           ev.dist = Math.round(o.geo.dist * 100) / 100;
           ev.angle_deg = Math.round(o.geo.angleDeg * 10) / 10;
+          ev.ray_on_hitbox = a.lastRayHit === true; // crosshair ray on the enemy hitbox (crosshair_lock_per_tick, on_target_hit_bonus)
           // retreating while outnumbered (e.g. 1v2) is good team play, rewarded at most once a second
           const prev = this.prevNearest.get(a.username);
           this.prevNearest.set(a.username, o.geo.dist);

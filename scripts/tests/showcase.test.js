@@ -42,6 +42,6 @@ test('python -m rl.showcase categories: every frozen category pays 0, the slider
   fs.rmSync(dir, { recursive: true, force: true });
   assert.strictEqual(r.status, 0, r.stderr || r.stdout);
   const out = JSON.parse(r.stdout.trim().split(/\r?\n/).pop());
-  assert.strictEqual(out.blocked_keys, 35);
+  assert.strictEqual(out.blocked_keys, 37);
   assert.ok(out.checks.length >= 3 && out.checks.every((c) => c.ok), JSON.stringify(out.checks));
 });

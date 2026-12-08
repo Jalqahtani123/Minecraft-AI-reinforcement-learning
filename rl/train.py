@@ -24,7 +24,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
 from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
-from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, team_size_for, warmup_done
+from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, resolve_stage, team_size_for, warmup_done
 from rl.dashboard import Dashboard
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
@@ -328,6 +328,8 @@ class Session:
         sps = self.dash.sps if self.dash else None
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
+            "curriculum": {"stage": self.cur.stage, "index": self.cur.index + 1, "of": len(self.cur.stages),
+                           "auto": bool(self.cur.enabled and not self.fixed), "fixed": bool(self.fixed)},
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,
             "reward_breakdown": self.venv.rewards.breakdown(),
             "league": {"rows": self.league.table()} if self.league is not None else None,
@@ -504,6 +506,8 @@ class Session:
         if kind == "resize":
             self.next_request = {**self.carry(), "arenas": int(ev["n"])}
             return "restart"
+        if kind == "curriculum":  # dashboard Curriculum Stage Selector (POST /api/curriculum/stage)
+            return self.set_curriculum(ev.get("stage"), ev.get("auto"))
         if kind != "mode":
             return None
         mode = ev.get("mode")
@@ -514,7 +518,7 @@ class Session:
             self.apply_stage("mannequin", variant, MANNEQUIN_STAGE.get(variant, "jump_dummy"))
         elif mode == "train":
             self.fixed = False
-            self.cur.enabled = True
+            self.cur.enabled = ev.get("curriculum", True) is not False  # the Curriculum Stage Selector may pin the picked stage
             if ev.get("stage") in self.cur.stages:
                 self.cur.index = self.cur.stages.index(ev["stage"])
             node, variant = self.cur.node_mode()
@@ -522,6 +526,35 @@ class Session:
         else:
             self.next_request = ev
             return "restart"
+        return None
+
+    def set_curriculum(self, stage=None, auto=None):
+        """Manual Curriculum Stage Selector: jump straight to stage 1/6-6/6 (no 100 rounds at > 75 % first) and / or switch
+        automatic promotion on or off. Auto on keeps promoting from the new stage; Auto off pins it. Returns a stop reason
+        (a team stage needs bigger teams: the arenas are rebuilt with the same model) or None."""
+        try:
+            index = resolve_stage(self.cur.stages, stage)
+        except ValueError as exc:
+            self.bridge.notify({"type": "notice", "level": "error", "text": str(exc)})
+            return None
+        if auto is not None:
+            self.cur.enabled = bool(auto)
+        if index is None or (index == self.cur.index and not self.fixed):
+            print(f"\n[curriculum] {self.cur.stage} ({self.cur.label()}), automatic promotion {'on' if self.cur.enabled else 'off'}")
+            self.notify_hud()
+            return None
+        self.fixed = False  # a mannequin-only run becomes a curriculum run again
+        new = self.cur.jump(index)
+        self.blend = None  # a manual jump: every arena gets the new opponent at once (pinned pro sparring still applies)
+        self.warmed = self.warmed and new != WARMUP_STAGE
+        print(f"\n[curriculum] manual jump to {new} ({self.cur.label()}), automatic promotion {'on' if self.cur.enabled else 'off'}")
+        size = team_size_for(new, self.team, self.cur.cfg)
+        if size != self.team:
+            self.next_request = {**self.carry(), "team_size": size}
+            return "restart"
+        node, variant = self.cur.node_mode(new)
+        self.apply_stage(node, variant, new)
+        self.notify_hud()
         return None
 
     def process(self):

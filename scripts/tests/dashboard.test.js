@@ -155,9 +155,9 @@ test('one clean layout: Brains & Skills and the Advanced tabs live in the single
   assert.doesNotMatch(html, /class="floating"|id="deploy"/, 'no floating Deploy box');
   assert.doesNotMatch(css, /\.floating/);
   assert.doesNotMatch(html, /id="btn-brains"/, 'no duplicate Brains button next to Brains & Skills');
-  assert.strictEqual((html.match(/Brains &amp; Skills/g) || []).length >= 1, true);
+  assert.match(html, /data-tab="brains"[^>]*>Brains<\/button>\s*<button role="tab" data-tab="skills">Skills</, 'Brains and Skills are drawer tabs');
   const drawer = html.slice(html.indexOf('<aside id="drawer"'), html.indexOf('</aside>'));
-  for (const pane of ['brains', 'coach', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
+  for (const pane of ['brains', 'skills', 'coach', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
   assert.doesNotMatch(html, /data-pane="deploy"|id="deploy-form"|data-tab="deploy"/, 'no Deploy tab: Fight Bot in the top bar sends the bot to a server');
   assert.match(drawer, /id="brain-list"/);
   assert.doesNotMatch(html, /id="brains" class="modal"/, 'the brains manager is a drawer tab, not a modal over the arena');

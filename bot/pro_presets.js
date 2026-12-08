@@ -11,31 +11,31 @@ const PRO_PRESETS = {
     label: 'Sword Pure (Tournament)',
     about: 'Iron sword only: W-tap combos, falling crits, hit-selecting at the 3-block edge, strict 0.90 charge discipline.',
     rewards: { falling_crit_bonus: 2.0, combo_3_bonus: 1.45, combo_4_bonus: 1.95, forward_pressure_bonus: 0.85, empty_jump_penalty: -0.12, early_swing_penalty: -0.3, hit_select_bonus: 0.6 },
-    combat: { 'kit.preset': 'sword', 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.crit_assist': true, 'combat.auto_axe': false },
+    combat: { 'kit.preset': 'sword', 'combat.sprint_reset': 'wtap', 'combat.sprint_reset_ticks': 1, 'combat.auto_axe': false },
   },
   axe_shield: {
     label: 'Axe & Shield (1.21 Duel)',
     about: 'Sword + axe + shield: 22.22-tick axe cooldown, axe swap to break a raised shield (5 s stun), then back to the sword.',
     rewards: { shield_disable_bonus: 2.0, shield_block_bonus: 0.45, hit_select_bonus: 0.7, forward_pressure_bonus: 0.85 },
-    combat: { 'kit.preset': 'axe_shield', 'combat.axe_cooldown_ticks': 22.22, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true },
+    combat: { 'kit.preset': 'axe_shield', 'combat.axe_cooldown_ticks': 22.22, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap' },
   },
   uhc: {
     label: 'UHC / Diamond Classic',
     about: 'Diamond gear, sword, axe, shield, bow and 6 golden apples: rod-less UHC with healing below 12 HP and ranged pokes.',
     rewards: { bow_hit_bonus: 1.2, smart_heal_bonus: 1.0, wasted_heal_penalty: -0.6, shield_disable_bonus: 1.8, pearl_play_bonus: 1.3 },
-    combat: { 'kit.preset': 'uhc', 'combat.heal_threshold_hp': 12, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true, 'episode.max_steps': 3600, 'episode.stalemate_s': 20 },
+    combat: { 'kit.preset': 'uhc', 'combat.heal_threshold_hp': 12, 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'episode.max_steps': 3600, 'episode.stalemate_s': 20 },
   },
   smp: {
     label: 'SMP / Utility Chaos',
     about: 'Diamond sword / axe / shield + 8 ender pearls + 16 wind charges + golden apples: chase, escape and launch combos.',
     rewards: { pearl_play_bonus: 1.3, wind_charge_play_bonus: 0.5, smart_heal_bonus: 0.9, combo_2_bonus: 0.95 },
-    combat: { 'kit.preset': 'smp', 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true, 'episode.stalemate_s': 20 },
+    combat: { 'kit.preset': 'smp', 'combat.auto_axe': true, 'combat.sprint_reset': 'wtap', 'episode.stalemate_s': 20 },
   },
   mace: {
     label: 'Mace & Wind Charge (Experimental)',
     about: 'Mace in the axe slot + 32 wind charges: launch up, fall onto the enemy for a smash (falling crit), sword in between.',
     rewards: { falling_crit_bonus: 2.0, wind_charge_play_bonus: 0.7, empty_jump_penalty: -0.08 },
-    combat: { 'kit.preset': 'mace', 'combat.auto_axe': false, 'combat.sprint_reset': 'wtap', 'combat.crit_assist': true },
+    combat: { 'kit.preset': 'mace', 'combat.auto_axe': false, 'combat.sprint_reset': 'wtap' },
   },
 };
 

@@ -42,7 +42,8 @@ ITEM_ACTIONS = (None, "sword", "axe", "bow", "wind_charge", "ender_pearl", "cobw
 # of a category that is switched off is unioned into SkillSet.blocked_rewards, so it pays 0 from the next rollout while the saved
 # weights in config/rewards.json stay untouched. Mirrors REWARD_CATEGORIES in bot/rewards.js (a test keeps them equal).
 REWARD_CATEGORIES = {
-    "aim_crosshair": ("facing_away_per_tick", "facing_away_angle_deg", "close_engagement_bonus"),
+    "aim_crosshair": ("crosshair_lock_per_tick", "on_target_hit_bonus", "facing_away_per_tick", "facing_away_angle_deg",
+                      "close_engagement_bonus"),
     "melee_combos": ("hit_landed", "combo_2_bonus", "combo_3_bonus", "combo_4_bonus", "forward_pressure_bonus", "missed_swing_penalty",
                      "early_swing_penalty", "sprint_crit_bonus", "falling_crit_bonus", "w_tap_combo_bonus", "hit_select_bonus"),
     "movement_spacing": ("jump_reset_bonus", "strafe_switch_bonus", "empty_jump_penalty", "optimal_spacing_per_tick", "spacing_min",

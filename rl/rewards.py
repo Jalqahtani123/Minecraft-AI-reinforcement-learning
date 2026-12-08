@@ -82,6 +82,11 @@ CLOSE_BAND = (1.8, 3.2)
 # Close engagement pays at most this many engaged ticks without a hit (5 s), so close_engagement_bonus x CLOSE_ENGAGE_TICKS stays
 # below half a win even at the Relentless Rush 0.06 (6.0 < 7.5).
 CLOSE_ENGAGE_TICKS = 100
+# Crosshair lock (Aim & Crosshair): every tick the crosshair ray is on the enemy hitbox (`ray_on_hitbox`, the same field as the
+# observation) while the fight is live (<= SPACING_STALL_TICKS calm ticks) pays crosshair_lock_per_tick. Its round total is capped
+# at FACING_AWAY_BUDGET x |death_loss| (the UNMASKED weight, like the facing-away budget), so staring at a passive enemy can never
+# out-pay a win: 0.04 a tick stops after 4.0 per round (100 locked ticks), below half a win (7.5).
+# on_target_hit_bonus is paid once per landed hit (hit_landed) whose crosshair ray was on the hitbox: no lucky edge-of-cone hits.
 TICK_S = 0.05
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
@@ -96,6 +101,8 @@ BREAKDOWN = {
     "forward_pressure": "forward_pressure_bonus",
     "empty_jump": "empty_jump_penalty",
     "passive_stall": "passive_stall_per_s",
+    "crosshair_lock": "crosshair_lock_per_tick",
+    "on_target_hit": "on_target_hit_bonus",
 }
 BREAKDOWN_EPISODES = 50  # rolling window of finished rounds
 
@@ -107,6 +114,7 @@ class RewardCalculator:
         self.skills = SkillSet()  # skills/ + config/settings.json: switched-off skills do not pay their rewards
         self._mtime: float | None = None
         self._away: dict = {}  # slot -> facing-away penalty paid so far this round
+        self._lock: dict = {}  # slot -> crosshair-lock reward paid so far this round
         self._calm: dict = {}  # slot -> engaged ticks since this bot last landed or took a hit (spacing stall window)
         self._prev_dist: dict = {}  # slot -> distance to the enemy last tick (closing the gap is not stalling)
         self._round: dict = {}  # slot -> {term: reward paid so far this round} (for the Telemetry breakdown)
@@ -138,6 +146,7 @@ class RewardCalculator:
     def end_round(self, slot) -> None:
         """A round ended / started for this bot: its per-round shaping budget is refilled."""
         self._away.pop(slot, None)
+        self._lock.pop(slot, None)
         self._calm.pop(slot, None)
         self._prev_dist.pop(slot, None)
         paid = self._round.pop(slot, None)
@@ -185,6 +194,10 @@ class RewardCalculator:
                 self._note(slot, "combo", v[key])
         if ev.get("damage_taken", 0) > 0 and ok("damage_taken"):  # frozen with Survival & Match like every other key
             r += v["damage_taken"]
+        on_target = bool(ev.get("ray_on_hitbox"))
+        if ev.get("hit") and on_target and ok("on_target_hit_bonus"):
+            r += v["on_target_hit_bonus"]
+            self._note(slot, "on_target_hit", v["on_target_hit_bonus"])
         angle = ev.get("angle_deg")
         dist = ev.get("dist")
         closing = False
@@ -211,6 +224,14 @@ class RewardCalculator:
                 and ok("close_engagement_bonus")):
             r += v["close_engagement_bonus"]
             self._note(slot, "close_engagement", v["close_engagement_bonus"])
+        if on_target and dist and ok("crosshair_lock_per_tick") and v["crosshair_lock_per_tick"] > 0 and (slot is None or self._calm.get(slot, 0) <= SPACING_STALL_TICKS):
+            pay = v["crosshair_lock_per_tick"]
+            if slot is not None:  # capped per round (see the crosshair lock note above)
+                pay = min(pay, max(budget - self._lock.get(slot, 0.0), 0.0))
+                self._lock[slot] = self._lock.get(slot, 0.0) + pay
+            if pay:
+                r += pay
+                self._note(slot, "crosshair_lock", pay)
         if angle is not None and dist:
             if angle > v["facing_away_angle_deg"]:
                 if ok("facing_away_per_tick"):

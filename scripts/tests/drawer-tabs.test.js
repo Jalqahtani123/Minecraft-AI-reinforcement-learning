@@ -11,8 +11,9 @@ const html = require('../../bot/ui/page'); // the page is served from memory by 
 const css = require('../../bot/ui/style');
 
 const EXPECTED = {
-  brains: ['brain-new', 'brain-list', 'skill-list', 'trash-list'],
-  tuning: ['tuning-save', 'presets', 'combat', 'rewards', 'team-select'],
+  brains: ['brain-new', 'brain-list', 'trash-list', 'hub-stage'],
+  skills: ['skill-edit', 'skill-list', 'skills-status'],
+  tuning: ['tuning-save', 'presets', 'rs-search', 'rs-modified', 'rewards', 'team-select'],
   telemetry: ['telemetry', 'workers', 'hw-select'],
   coach: ['coach-metrics', 'coach-findings', 'replay-pick', 'replay-canvas', 'rp-scrub', 'rp-play'],
 };
@@ -24,7 +25,7 @@ function pane(name) {
 }
 
 test('the drawer tabs each have a button and a pane with their controls; Deploy and a match tab are gone', () => {
-  assert.deepStrictEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ['brains', 'coach', 'tuning', 'telemetry', 'charts', 'more']);
+  assert.deepStrictEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]), ['brains', 'skills', 'tuning', 'telemetry', 'charts', 'more', 'coach']);
   assert.doesNotMatch(html, /data-pane="(deploy|match)"|id="deploy-form"|DEPLOY TO SERVER/i);
   for (const [name, ids] of Object.entries(EXPECTED)) {
     assert.match(html, new RegExp(`data-tab="${name}"`), `${name} tab button`);
@@ -34,7 +35,7 @@ test('the drawer tabs each have a button and a pane with their controls; Deploy 
 });
 
 test('no drawer pane is hidden for hosts by data-control (spectators get a view-only note instead of a blank panel)', () => {
-  for (const name of ['brains', 'tuning']) {
+  for (const name of ['brains', 'skills', 'tuning']) {
     const head = pane(name).split('>')[0];
     assert.ok(!/data-control/.test(head), `${name} pane must not use data-control`);
     assert.match(head, /data-locked/);

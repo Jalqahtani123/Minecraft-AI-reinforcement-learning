@@ -36,9 +36,11 @@ test('option 1 passes --mode train and option 2 --mode screen; the dashboard ope
   assert.match(index, /const LAUNCH_VIEWS = \['train', 'screen', 'match'\]/);
   assert.ok(!/arg\('launch'/.test(index), 'the old --launch flag is gone: --mode is the one switch');
   assert.match(APP, /fr\.launch === 'screen'/, 'option 2 opens Screen Control straight away');
+  // the Skill Selector Modal's "Which skill do you want to edit?" is a picker inside Control Hub > Skills, not a mode question
+  const noSkillPicker = (t) => t.replace(/Which skill do you want to edit\?/g, '');
   for (const text of [/Do you want/i, /welcome/i, /what would you like to do/i, /onboard/i, /mode-chooser|chooser-card|id="chooser"/]) {
-    assert.ok(!text.test(PAGE), `no welcome / mode-question card in the page: ${text}`);
-    assert.ok(!text.test(APP), `no welcome / mode-question card in app.js: ${text}`);
+    assert.ok(!text.test(noSkillPicker(PAGE)), `no welcome / mode-question card in the page: ${text}`);
+    assert.ok(!text.test(noSkillPicker(APP)), `no welcome / mode-question card in app.js: ${text}`);
   }
 });
 

@@ -2,7 +2,7 @@
 // Every fighter is an articulated wireframe rig (head + visor, tapered torso, shoulder-pivot arms, hip-pivot legs).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
-import { translateError } from '/errors.js';
+import { translateError, describeNotice } from '/errors.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -376,6 +376,7 @@ function applyFrame(fr) {
   }
   for (const [name, v] of fighters) if (now - v.seen > 3000) removeFighter(name);
   updateHud(fr);
+  renderFeed(fr.reward_feed);
   for (const fl of fr.flashes || []) spawnFlash(fl);
 }
 
@@ -605,12 +606,17 @@ function status(id, text, kind = '') {
 
 // ---- Plain-English Error Translator banner ------------------------------------------------------
 function showError(text, level = 'error') {
-  const t = translateError(text);
-  $('banner').className = `banner${level === 'info' ? ' info' : ''}`;
+  // a save notice is a calm green info banner (role=status), never the red "Something went wrong" alert
+  const t = describeNotice(text, level);
+  const banner = $('banner');
+  banner.className = `banner${t.tone === 'ok' ? ' ok' : t.tone === 'info' ? ' info' : ''}`;
+  banner.setAttribute('role', t.tone === 'error' ? 'alert' : 'status');
   $('banner-title').textContent = t.title;
   $('banner-help').textContent = t.help;
   $('banner-raw').textContent = t.raw && t.raw !== t.help ? `details: ${t.raw}` : '';
-  $('banner').hidden = false;
+  banner.hidden = false;
+  clearTimeout(showError.timer);
+  if (t.tone === 'ok') showError.timer = setTimeout(() => { banner.hidden = true; }, 8000); // good news fades by itself
 }
 $('banner-close').addEventListener('click', () => {
   $('banner').hidden = true;
@@ -667,6 +673,7 @@ function updateKeys(fr) {
 }
 function updateHud(fr) {
   const i = fr.info || {};
+  syncStage(isTraining(fr.mode) ? i.curriculum : null);
   if (fr.mode === 'screen') {
     if (i.screen) $('screen-state').textContent = `${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
@@ -854,6 +861,66 @@ function pickArenas(n, delay = 0) {
 $('arena-select').addEventListener('change', () => pickArenas($('arena-select').value));
 $('arena-dec').addEventListener('click', () => pickArenas(Number($('arena-select').value) - 1, 400));
 $('arena-inc').addEventListener('click', () => pickArenas(Number($('arena-select').value) + 1, 400));
+// ---- Manual Curriculum Stage Selector (hero + Control Hub > Brains): 1/6-6/6 + Auto ---------------------------------
+const STAGE_SELECTS = ['stage-select', 'stage-select-hub'];
+const STAGE_AUTOS = ['stage-auto', 'stage-auto-hub'];
+let stagePending = null; // {stage, auto, until}: a pick just sent; frames still carrying the old stage never snap it back
+function showStage(stage, auto) {
+  for (const id of STAGE_SELECTS) if (stage && document.activeElement !== $(id)) $(id).value = String(stage);
+  for (const id of STAGE_AUTOS) {
+    if (auto === null || auto === undefined) continue;
+    $(id).classList.toggle('on', !!auto);
+    $(id).setAttribute('aria-pressed', auto ? 'true' : 'false');
+  }
+}
+function syncStage(cur) {
+  if (!cur || !cur.index) return;
+  if (stagePending && Date.now() < stagePending.until && (Number(cur.index) !== stagePending.stage || (stagePending.auto !== null && !!cur.auto !== stagePending.auto))) return;
+  stagePending = null;
+  showStage(cur.index, cur.auto);
+}
+async function sendStage(body, statusId) {
+  stagePending = { stage: Number(body.stage) || Number($('stage-select').value), auto: body.auto ?? null, until: Date.now() + 8000 };
+  showStage(body.stage, body.auto);
+  try {
+    const r = await post('/api/curriculum/stage', body);
+    status(statusId, r.message, 'ok');
+  } catch (e) {
+    stagePending = null;
+    status(statusId, e.message, 'err');
+  }
+}
+STAGE_SELECTS.forEach((id, k) => $(id).addEventListener('change', () => sendStage({ stage: Number($(id).value) }, k ? 'brains-status' : 'quick-status')));
+STAGE_AUTOS.forEach((id, k) => $(id).addEventListener('click', () => sendStage({ auto: $(id).getAttribute('aria-pressed') !== 'true' }, k ? 'brains-status' : 'quick-status')));
+fetch('/api/curriculum').then((r) => r.json()).then((c) => showStage(c.stage, c.auto)).catch(() => {});
+
+// ---- 2-column Live Reward & Penalty Feed (bottom HUD) -----------------------------------------------------------------
+const signed = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}`;
+let feedKey = '';
+function renderFeed(feed) {
+  if (!feed) return;
+  const key = ['red', 'blue'].map((s) => (feed[s] && feed[s].items.length ? `${feed[s].items[0].id}:${feed[s].items[0].count}` : '-')).join('|');
+  if (key === feedKey) return; // nothing new: leave the DOM alone
+  feedKey = key;
+  for (const side of ['red', 'blue']) {
+    const col = feed[side] || { items: [], counts: [] };
+    $(`rf-${side}-title`).textContent = `${side === 'red' ? 'TEAM A' : 'TEAM B'}${col.name ? ` · ${col.name}` : ''}`;
+    const box = $(`rf-${side}`);
+    box.querySelector('.rf-items').innerHTML = col.items.length
+      ? col.items.map((it) => `<li title="${esc(`${signed(it.each)} x ${it.count} = ${signed(it.delta)} ${it.reason}`)}"><b class="rf-badge ${it.delta > 0 ? 'good' : 'bad'}">${esc(signed(it.delta))}</b><span class="rf-r">${esc(it.reason)}</span>${it.count > 1 ? `<span class="rf-n">x${it.count}</span>` : ''}</li>`).join('')
+      : '<li class="rf-empty">waiting for rewards...</li>';
+    box.querySelector('.rf-counts').innerHTML = (col.counts || []).slice(0, 4)
+      .map((c) => `<span class="${c.good ? 'good' : 'bad'}" title="${esc(`${c.reason}: ${c.n} times, ${signed(c.total)} in the last 60 s`)}">${esc(c.reason)} <b>${c.n}</b></span>`).join('');
+  }
+}
+const declutter = localStorage.getItem('pvprl.declutter') === '1';
+$('rf-declutter').checked = declutter;
+document.body.classList.toggle('declutter', declutter);
+$('rf-declutter').addEventListener('change', () => {
+  document.body.classList.toggle('declutter', $('rf-declutter').checked);
+  localStorage.setItem('pvprl.declutter', $('rf-declutter').checked ? '1' : '0');
+});
+
 $('btn-auto-arenas').addEventListener('click', async () => {
   try {
     const on = $('btn-auto-arenas').getAttribute('aria-pressed') !== 'true';
@@ -2112,6 +2179,7 @@ function renderCategories(state) {
   }
   $('cat-warning').hidden = (rewardCats.enabled || {}).survival_match !== false;
   markFrozenSliders();
+  applyStudioFilter();
 }
 
 function rangeRow(kind, key, m, label, className) {
@@ -2132,42 +2200,34 @@ function rangeRow(kind, key, m, label, className) {
 }
 function renderCombat(values, meta, presets) {
   combatMeta = meta;
-  const form = $('combat');
-  form.replaceChildren();
-  const groups = {};
-  for (const [key, m] of Object.entries(meta)) (groups[m.group] ||= []).push(key);
-  for (const [group, keys] of Object.entries(groups)) {
-    const fs = document.createElement('fieldset');
-    fs.innerHTML = `<legend>${group}</legend>`;
-    for (const key of keys) {
-      const m = meta[key];
-      saved.combat[key] = values[key];
-      let row;
-      if (m.type === 'bool') {
-        row = document.createElement('label');
-        row.className = 'cb wide';
-        row.innerHTML = '<span></span><input type="checkbox">';
-        row.querySelector('span').textContent = m.label;
-        const cb = row.querySelector('input');
-        cb.checked = !!values[key];
-        cb.addEventListener('change', () => edit('combat', key, cb.checked));
-        inputs.combat[key] = { row, set: (v) => { cb.checked = !!v; } };
-      } else if (m.type === 'enum') {
-        row = document.createElement('label');
-        row.className = 'cb wide';
-        row.innerHTML = '<span></span><select></select>';
-        row.querySelector('span').textContent = m.label;
-        const sel = row.querySelector('select');
-        for (const o of m.options) sel.add(new Option(KITS[o] || ENUM_LABELS[o] || o, o));
-        sel.value = values[key];
-        sel.addEventListener('change', () => edit('combat', key, sel.value));
-        inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
-      } else row = rangeRow('combat', key, m, m.label, 'cb');
-      if (m.help && m.type !== 'number' && m.type !== 'int') row.querySelector('span').appendChild(helpButton(m.label, m.help));
-      if (m.about) row.title = m.about;
-      fs.appendChild(row);
-    }
-    form.appendChild(fs);
+  for (const key of Object.keys(meta)) {
+    const m = meta[key];
+    saved.combat[key] = values[key];
+    let row;
+    if (m.type === 'bool') {
+      row = document.createElement('label');
+      row.className = 'cb wide';
+      row.innerHTML = '<span></span><input type="checkbox">';
+      row.querySelector('span').textContent = m.label;
+      const cb = row.querySelector('input');
+      cb.checked = !!values[key];
+      cb.addEventListener('change', () => edit('combat', key, cb.checked));
+      inputs.combat[key] = { row, set: (v) => { cb.checked = !!v; } };
+    } else if (m.type === 'enum') {
+      row = document.createElement('label');
+      row.className = 'cb wide';
+      row.innerHTML = '<span></span><select></select>';
+      row.querySelector('span').textContent = m.label;
+      const sel = row.querySelector('select');
+      for (const o of m.options) sel.add(new Option(KITS[o] || ENUM_LABELS[o] || o, o));
+      sel.value = values[key];
+      sel.addEventListener('change', () => edit('combat', key, sel.value));
+      inputs.combat[key] = { row, set: (v) => { sel.value = v; } };
+    } else row = rangeRow('combat', key, m, m.label, 'cb');
+    if (m.help && m.type !== 'number' && m.type !== 'int') row.querySelector('span').appendChild(helpButton(m.label, m.help));
+    if (m.about) row.title = m.about;
+    row.dataset.key = key;
+    row.dataset.kind = 'combat';
   }
   aimPresets = presets || {};
   const bar = $('aim-presets');
@@ -2200,41 +2260,179 @@ function renderRewards(values, meta, presets, groups) {
     });
     row.appendChild(b);
   }
-  // one fieldset per skill / item profile, in the server's REWARD_GROUPS order
-  const byGroup = {};
-  for (const [key, m] of Object.entries(meta)) (byGroup[m.group] ||= []).push(key);
-  const order = (groups || []).map((g) => g.id);
+  // every slider row is built once here; renderStudio() places it in its accordion category card
+  rewardGroups = groups || [];
+  for (const [key, m] of Object.entries(meta)) {
+    saved.rewards[key] = values[key];
+    const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
+    const r = rangeRow('rewards', key, m, m.label || key, 'rw');
+    r.querySelector('span').className = tone;
+    const g = rewardGroups.find((x) => x.id === m.group);
+    r.querySelector('span').title = `${key} (Best Optimization: ${m.default})${m.group ? ` - ${m.group}${g && g.skill ? `, paid while ${g.skill} trains` : ''}` : ''}`;
+    r.dataset.key = key;
+    r.dataset.kind = 'rewards';
+  }
+}
+
+// ---- Rewards Studio: 5 collapsible accordion category cards (the Reward Category Freeze Switch categories, in order) ------
+// Each card holds the combat mechanics (bot/combat.js SPEC `category`) and the rewards / penalties of that behaviour.
+// #rs-search filters by name, key or help text; #rs-modified shows only values that differ from Best Optimization.
+let rewardGroups = [];
+const STUDIO_OPEN = 'pvprl.rs.open';
+function studioOpenSet() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STUDIO_OPEN));
+    if (Array.isArray(v)) return new Set(v);
+  } catch (_) { /* default below */ }
+  return new Set(['aim_crosshair']);
+}
+function saveStudioOpen() {
+  if (studioFiltering()) return; // a search opens matching cards for the moment only
+  const open = [...document.querySelectorAll('#rewards details.rs-cat[open]')].map((d) => d.dataset.cat);
+  localStorage.setItem(STUDIO_OPEN, JSON.stringify(open));
+}
+const studioFiltering = () => !!($('rs-search').value.trim() || $('rs-modified').checked);
+function isModified(kind, key) {
+  if (kind === 'rewards') return !!rewardMeta[key] && !sameValue(shown('rewards', key), rewardMeta[key].default);
+  return key in bestCombatValues && !sameValue(shown('combat', key), bestCombatValues[key]);
+}
+function renderStudio() {
   const form = $('rewards');
   form.replaceChildren();
-  for (const id of [...order.filter((g) => byGroup[g]), ...Object.keys(byGroup).filter((g) => !order.includes(g))]) {
-    const g = (groups || []).find((x) => x.id === id) || {};
-    const fs = document.createElement('fieldset');
-    const legend = document.createElement('legend');
-    legend.textContent = id;
-    if (g.skill) {
-      const s = document.createElement('small');
-      s.textContent = g.skill;
-      s.title = 'Paid while this skill trains (skills/ folder)';
-      legend.append(' ', s);
-    }
-    fs.appendChild(legend);
-    if (g.about) {
+  const cats = rewardCats.meta || {};
+  const open = studioOpenSet();
+  let n = 0;
+  for (const [id, c] of Object.entries(cats)) {
+    n += 1;
+    const card = document.createElement('details');
+    card.className = 'rs-cat';
+    card.dataset.cat = id;
+    card.open = open.has(id);
+    const sum = document.createElement('summary');
+    const title = document.createElement('span');
+    title.className = 'rs-title';
+    title.textContent = `${n}. ${c.label}`;
+    const info = document.createElement('small');
+    info.className = 'rs-info';
+    const state = document.createElement('span');
+    state.className = 'rs-state';
+    sum.append(title, info, state);
+    card.appendChild(sum);
+    const body = document.createElement('div');
+    body.className = 'rs-body';
+    if (c.about) {
       const p = document.createElement('p');
       p.className = 'grp-about';
-      p.textContent = g.about;
-      fs.appendChild(p);
+      p.textContent = c.about;
+      body.appendChild(p);
     }
-    for (const key of byGroup[id]) {
-      const m = meta[key];
-      saved.rewards[key] = values[key];
-      const tone = m.default > 0 && !/^spacing|angle/.test(key) ? 'pos' : m.default < 0 ? 'neg' : '';
-      const r = rangeRow('rewards', key, m, m.label || key, 'rw');
-      r.querySelector('span').className = tone;
-      r.querySelector('span').title = `${key} (Best Optimization: ${m.default})`;
-      fs.appendChild(r);
+    const mech = Object.keys(combatMeta).filter((k) => combatMeta[k].category === id && inputs.combat[k]);
+    if (mech.length) {
+      const h = document.createElement('h5');
+      h.className = 'rs-sub';
+      h.textContent = 'Mechanics';
+      body.appendChild(h);
+      for (const k of mech) body.appendChild(inputs.combat[k].row);
     }
-    form.appendChild(fs);
+    const keys = (c.keys || []).filter((k) => inputs.rewards[k]);
+    if (keys.length) {
+      const h = document.createElement('h5');
+      h.className = 'rs-sub';
+      h.textContent = 'Rewards & penalties';
+      body.appendChild(h);
+      for (const k of keys) body.appendChild(inputs.rewards[k].row);
+    }
+    card.appendChild(body);
+    card.addEventListener('toggle', saveStudioOpen);
+    form.appendChild(card);
   }
+  // a combat value with no category (a newer server) still gets a card
+  const rest = [...Object.keys(combatMeta).filter((k) => inputs.combat[k] && !cats[combatMeta[k].category]).map((k) => inputs.combat[k].row),
+    ...Object.keys(rewardMeta).filter((k) => inputs.rewards[k] && !Object.values(cats).some((c) => (c.keys || []).includes(k))).map((k) => inputs.rewards[k].row)];
+  if (rest.length) {
+    const card = document.createElement('details');
+    card.className = 'rs-cat';
+    card.dataset.cat = 'other';
+    card.innerHTML = '<summary><span class="rs-title">More</span><small class="rs-info"></small><span class="rs-state"></span></summary><div class="rs-body"></div>';
+    card.querySelector('.rs-body').append(...rest);
+    form.appendChild(card);
+  }
+  applyStudioFilter();
+}
+function applyStudioFilter() {
+  const form = $('rewards');
+  if (!form || !form.children.length) return;
+  const q = $('rs-search').value.trim().toLowerCase();
+  const onlyMod = $('rs-modified').checked;
+  const filtering = !!(q || onlyMod);
+  let shownRows = 0;
+  let total = 0;
+  for (const card of form.querySelectorAll('details.rs-cat')) {
+    let vis = 0;
+    let mods = 0;
+    const rows = card.querySelectorAll('.rs-body > [data-key]');
+    for (const row of rows) {
+      const { key, kind } = row.dataset;
+      const meta = (kind === 'rewards' ? rewardMeta : combatMeta)[key] || {};
+      const h = meta.help || {};
+      const text = `${meta.label || ''} ${key} ${h.description || ''}`.toLowerCase();
+      const mod = isModified(kind, key);
+      row.classList.toggle('modified', mod);
+      if (mod) mods += 1;
+      const ok = (!q || text.includes(q)) && (!onlyMod || mod);
+      row.hidden = !ok;
+      if (ok) vis += 1;
+    }
+    total += rows.length;
+    shownRows += vis;
+    card.hidden = filtering && !vis;
+    if (filtering && vis) card.open = true;
+    for (const h of card.querySelectorAll('.rs-sub')) {
+      let el = h.nextElementSibling;
+      let any = false;
+      while (el && !el.classList.contains('rs-sub')) {
+        if (!el.hidden) any = true;
+        el = el.nextElementSibling;
+      }
+      h.hidden = !any;
+    }
+    const frozen = (rewardCats.frozen || []).includes(card.dataset.cat);
+    card.classList.toggle('frozen', frozen);
+    card.querySelector('.rs-info').textContent = `${rows.length} slider${rows.length === 1 ? '' : 's'}${mods ? ` · ${mods} modified` : ''}`;
+    const st = card.querySelector('.rs-state');
+    st.textContent = card.dataset.cat === 'other' ? '' : frozen ? 'Frozen' : 'On';
+    st.className = `rs-state ${frozen ? 'off' : 'on'}`;
+  }
+  $('rs-count').textContent = filtering ? `${shownRows} of ${total} shown` : `${total} sliders`;
+  $('rs-empty').hidden = !filtering || shownRows > 0;
+}
+$('rs-search').addEventListener('input', applyStudioFilter);
+$('rs-modified').addEventListener('change', applyStudioFilter);
+$('rs-toggle-all').addEventListener('click', () => {
+  const cards = [...document.querySelectorAll('#rewards details.rs-cat:not([hidden])')];
+  const open = !cards.every((c) => c.open);
+  cards.forEach((c) => { c.open = open; });
+  $('rs-toggle-all').textContent = open ? 'Collapse all' : 'Expand all';
+  saveStudioOpen();
+});
+/** Opens Control Hub > Tuning, expands the cards that hold `keys` (rewards or combat paths) and highlights those rows. */
+function highlightTuning(keys) {
+  if (uiMode !== 'advanced') setUiMode('advanced'); // Tuning is an Advanced tab
+  setDrawer(true);
+  showDrawerTab('tuning');
+  $('rs-search').value = '';
+  $('rs-modified').checked = false;
+  applyStudioFilter();
+  document.querySelectorAll('#rewards .rs-hl').forEach((r) => r.classList.remove('rs-hl'));
+  const rows = (keys || []).map((k) => (inputs.rewards[k] || inputs.combat[k] || {}).row).filter(Boolean);
+  for (const row of rows) {
+    const card = row.closest('details.rs-cat');
+    if (card) card.open = true;
+    row.classList.add('rs-hl');
+  }
+  if (rows[0]) requestAnimationFrame(() => rows[0].scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  setTimeout(() => rows.forEach((r) => r.classList.remove('rs-hl')), 9000);
+  return rows.length;
 }
 /** Best Optimization card, preset highlights and the hero Behavior selector all follow the saved + edited values. */
 const sameValue = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : a === b);
@@ -2264,6 +2462,7 @@ function refreshTuningState() {
   }
   syncPresetSelect();
   refreshRush();
+  applyStudioFilter();
 }
 function fillPresetSelect() {
   const sel = $('preset-select');
@@ -2347,8 +2546,10 @@ async function loadTuning() {
   }
   bestCombatValues = cb.best || {};
   rushPreset = rw.rush || null;
+  if (rw.categories && rw.categories.meta) rewardCats = rw.categories;
   renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);
+  renderStudio();
   renderPro(cb.pro);
   renderCategories(rw.categories);
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
@@ -2442,8 +2643,6 @@ function showBrainTab(tab) {
   document.querySelectorAll('[data-btab]').forEach((b) => b.classList.toggle('on', b.dataset.btab === tab));
   $('brain-list').hidden = tab !== 'brains';
   $('brain-new').hidden = tab !== 'brains';
-  $('skill-list').hidden = tab !== 'skills';
-  $('skills-info').hidden = tab !== 'skills';
   $('trash-list').hidden = tab !== 'trash';
 }
 document.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => showBrainTab(b.dataset.btab)));
@@ -2554,8 +2753,10 @@ $('vault-restore').addEventListener('click', async () => {
   }
 });
 const SKILL_MODES = [['active', 'Train (Editable)'], ['frozen', 'Freeze (Keep & Use)'], ['off', 'Off']];
+let skillData = { skills: [], catalog: null };
 async function loadSkills() {
   const d = await (await fetch('/api/skills', { cache: 'no-store' })).json();
+  skillData = d;
   const list = $('skill-list');
   list.replaceChildren();
   if (!d.skills.length) list.innerHTML = '<li><span class="meta">No skills found. Add a folder with a skill.json to skills/ (see the README).</span></li>';
@@ -2565,7 +2766,7 @@ async function loadSkills() {
     li.innerHTML = '<div><div class="nm"></div><div class="meta"></div></div><div class="btns"><span class="cat"></span><span class="badge"></span><select aria-label="Skill mode"></select></div>';
     li.querySelector('.nm').textContent = k.name;
     li.querySelector('.meta').textContent = [k.description, k.rewards.length ? `rewards: ${k.rewards.join(', ')}` : '', k.items.length ? `items: ${k.items.join(', ')}` : ''].filter(Boolean).join(' - ');
-    li.querySelector('.cat').textContent = k.category;
+    li.querySelector('.cat').textContent = k.shipped ? k.category : `${k.category} · custom`;
     const badge = li.querySelector('.badge');
     if (k.mode === 'frozen') {
       badge.textContent = 'Locked';
@@ -2580,11 +2781,11 @@ async function loadSkills() {
     sel.title = 'Train = rewards shape it. Freeze = keep using what it learned, protected from overwriting. Off = disabled (a saved snapshot stays on disk).';
     sel.addEventListener('change', async () => {
       try {
-        status('brains-status', (await post('/api/skills', { id: k.id, mode: sel.value })).message, 'ok');
+        status('skills-status', (await post('/api/skills', { id: k.id, mode: sel.value })).message, 'ok');
         await loadSkills();
       } catch (e) {
         sel.value = k.mode;
-        status('brains-status', e.message, 'err');
+        status('skills-status', e.message, 'err');
       }
     });
     if (k.snapshot) {
@@ -2594,10 +2795,10 @@ async function loadSkills() {
       reset.addEventListener('click', async () => {
         if (!(await confirmDialog(`Its saved snapshot is permanently deleted and the skill starts fresh. This cannot be undone.`, 'Reset skill', `Reset "${k.name}"?`))) return;
         try {
-          status('brains-status', (await post('/api/skills/reset', { id: k.id })).message, 'ok');
+          status('skills-status', (await post('/api/skills/reset', { id: k.id })).message, 'ok');
           await loadSkills();
         } catch (e) {
-          status('brains-status', e.message, 'err');
+          status('skills-status', e.message, 'err');
         }
       });
       li.querySelector('.btns').appendChild(reset);
@@ -2611,6 +2812,117 @@ async function loadSkills() {
     list.appendChild(li);
   }
 }
+// ---- Skill Selector Modal: "Which skill do you want to edit?" -> the skills in skills/ + "+ Create New Custom Skill" ----------
+// A custom skill's skill.json is saved by POST /api/skills/save (create = a new skills/<id>/ from skills/_template/); the
+// shipped skills keep their skill.json: their mode is set here and "Tune Its Rewards" highlights their sliders in Tuning.
+const sk = { skill: null, create: false };
+async function openSkillPicker() {
+  await loadSkills();
+  const pick = $('skill-pick');
+  pick.replaceChildren();
+  for (const k of skillData.skills) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sk-pick';
+    b.dataset.skill = k.id;
+    b.innerHTML = '<b></b><small></small>';
+    b.querySelector('b').textContent = k.name;
+    b.querySelector('small').textContent = `${k.id} · ${k.category} · ${(SKILL_MODES.find(([v]) => v === k.mode) || [, k.mode])[1]}${k.shipped ? ' · shipped' : ' · custom'}`;
+    b.addEventListener('click', () => editSkill(k));
+    pick.appendChild(b);
+  }
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'sk-pick sk-new';
+  add.id = 'skill-create';
+  add.innerHTML = '<b>+ Create New Custom Skill</b><small>a new folder in skills/ from the _template (git-ignored, backed up outside the repository)</small>';
+  add.addEventListener('click', () => editSkill(null));
+  pick.appendChild(add);
+  pick.hidden = false;
+  $('skill-form').hidden = true;
+  $('skill-dialog-title').textContent = 'Which skill do you want to edit?';
+  status('skill-form-status', '');
+  $('skill-dialog').hidden = false;
+}
+function skillChecks(box, values, chosen, label) {
+  box.replaceChildren();
+  for (const v of values) {
+    const lab = document.createElement('label');
+    lab.className = 'sk-check';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = v;
+    cb.checked = chosen.includes(v);
+    const t = document.createElement('span');
+    t.textContent = label(v);
+    lab.title = v;
+    lab.append(cb, t);
+    box.appendChild(lab);
+  }
+}
+function editSkill(k) {
+  const cat = skillData.catalog || { categories: ['combat', 'movement', 'utility', 'team'], items: [], rewards: Object.keys(rewardMeta) };
+  sk.skill = k;
+  sk.create = !k;
+  const ro = !!(k && k.shipped);
+  $('skill-pick').hidden = true;
+  $('skill-form').hidden = false;
+  $('skill-dialog-title').textContent = k ? `Edit ${k.name}` : 'Create New Custom Skill';
+  $('sk-id').value = k ? k.id : '';
+  $('sk-id').readOnly = !!k;
+  $('sk-name').value = k ? k.name : '';
+  $('sk-desc').value = k ? k.description : '';
+  $('sk-cat').replaceChildren(...cat.categories.map((c) => new Option(c, c)));
+  $('sk-cat').value = k ? k.category : 'combat';
+  $('sk-mode').replaceChildren(...SKILL_MODES.map(([v, label]) => new Option(label, v)));
+  $('sk-mode').value = k ? k.mode : 'off';
+  skillChecks($('sk-rewards'), cat.rewards, k ? k.rewards : [], (v) => (rewardMeta[v] && rewardMeta[v].label) || v);
+  skillChecks($('sk-items'), cat.items, k ? k.items : [], (v) => KITS[v] || v.replace(/_/g, ' '));
+  for (const el of [$('sk-name'), $('sk-desc'), $('sk-cat'), ...$('skill-form').querySelectorAll('.sk-checks input')]) el.disabled = ro;
+  $('sk-tune').disabled = !k || !k.rewards.length;
+  $('skill-form-note').textContent = ro
+    ? `${k.id} is a shipped skill: its skill.json stays as shipped. Change its mode here, or Tune Its Rewards in Tuning.`
+    : k ? `Saves skills/${k.id}/skill.json (your own skill: git-ignored and backed up outside the repository).`
+      : 'Creates skills/<id>/ with a skill.json and a hooks.py from skills/_template/. It starts Off; set it to Train when it is ready.';
+  status('skill-form-status', '');
+  (k ? $('sk-name') : $('sk-id')).focus({ preventScroll: true });
+}
+const checked = (box) => [...box.querySelectorAll('input:checked')].map((c) => c.value);
+$('skill-edit').addEventListener('click', () => openSkillPicker().catch((e) => status('skills-status', e.message, 'err')));
+$('sk-back').addEventListener('click', () => openSkillPicker().catch(() => {}));
+$('sk-tune').addEventListener('click', () => {
+  const keys = sk.skill ? sk.skill.rewards : [];
+  $('skill-dialog').hidden = true;
+  if (keys.length) highlightTuning(keys);
+});
+$('skill-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = $('sk-id').value.trim();
+  const mode = $('sk-mode').value;
+  $('sk-save').disabled = true;
+  try {
+    let msg = '';
+    if (!(sk.skill && sk.skill.shipped)) {
+      const r = await post('/api/skills/save', {
+        id, create: sk.create, name: $('sk-name').value.trim() || id, description: $('sk-desc').value.trim(), category: $('sk-cat').value,
+        rewards: checked($('sk-rewards')), items: checked($('sk-items')),
+      });
+      msg = r.message;
+    }
+    if (!sk.create ? mode !== sk.skill.mode : mode !== 'off') msg = (await post('/api/skills', { id, mode })).message;
+    await loadSkills();
+    sk.skill = skillData.skills.find((x) => x.id === id) || sk.skill;
+    sk.create = false;
+    $('sk-id').readOnly = true;
+    status('skill-form-status', msg || 'Nothing changed', 'ok');
+    status('skills-status', msg || '', 'ok');
+  } catch (err) {
+    status('skill-form-status', err.message, 'err');
+  }
+  $('sk-save').disabled = false;
+});
+document.querySelector('[data-tab="skills"]').addEventListener('click', () => loadSkills().catch((e) => status('skills-status', e.message, 'err')));
+
 $('brain-new').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('brain-new-name').value.trim();
@@ -2660,7 +2972,7 @@ async function openBrains(tab) {
     status('brains-status', e.message, 'err');
   }
 }
-$('save-chip').addEventListener('click', () => openBrains('brains')); // brain status shortcut: Control Hub > Brains & Skills
+$('save-chip').addEventListener('click', () => openBrains('brains')); // brain status shortcut: Control Hub > Brains
 
 // ---- telemetry socket + boot --------------------------------------------------------------------------------
 const ORIGIN = location.origin;
@@ -2800,6 +3112,7 @@ async function loadCoach() {
   } else if (m.engagements && !d.findings.length) {
     list.innerHTML = '<li class="ok"><b>No problems found</b><span class="meta">Spacing, cooldown discipline, pressure and crits all look healthy in the last engagements.</span></li>';
   }
+  advisor.list = d.suggestions || [];
   for (const f of d.findings) {
     const li = document.createElement('li');
     li.className = `sev-${f.severity}`;
@@ -2811,22 +3124,103 @@ async function loadCoach() {
       b.type = 'button';
       b.className = 'primary';
       b.dataset.control = '';
-      b.textContent = f.fix.label;
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        try {
-          status('coach-status', (await post('/api/coach/fix', { id: f.id })).message, 'ok');
-          await loadCoach();
-        } catch (e) {
-          status('coach-status', e.message, 'err');
-          b.disabled = false;
-        }
-      });
+      b.textContent = 'Review Fix';
+      b.title = `${f.fix.label}: see the before / after graphic and the exact changes first`;
+      b.addEventListener('click', () => openAdvisor(f.id));
       li.appendChild(b);
     }
     list.appendChild(li);
   }
+  return d;
 }
+
+// ---- Visual AI Smart Suggestion Advisor (#advisor-dialog) -----------------------------------------------------------
+// GET /api/coach `suggestions` (bot/advisor.js): SVG before / after, Current -> Suggested diffs and one sentence.
+// Allow & Apply = POST /api/coach/fix; I'll Change Them Myself = Control Hub > Tuning, the cards opened, the rows highlighted.
+// While training, a new suggestion opens the dialog once per browser session (sessionStorage), unless switched off.
+const advisor = { list: [], id: null };
+const ADVISOR_SEEN = 'pvprl.advisor.seen';
+const ADVISOR_AUTO = 'pvprl.advisor.auto';
+const advisorValue = (v) => (v === null || v === undefined ? '--' : typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeof v === 'number' ? fmt(v) : String(v));
+function openAdvisor(id) {
+  const list = advisor.list;
+  const sug = list.find((x) => x.id === id) || list[0];
+  if (!sug) return false;
+  advisor.id = sug.id;
+  $('advisor-title').textContent = sug.title;
+  $('advisor-sentence').textContent = sug.sentence;
+  const sev = $('advisor-sev');
+  sev.textContent = sug.severity === 'high' ? 'High impact' : sug.severity === 'medium' ? 'Medium impact' : 'Tip';
+  sev.dataset.sev = sug.severity || '';
+  $('advisor-nav').textContent = list.length > 1 ? `${list.indexOf(sug) + 1} of ${list.length}` : '';
+  $('advisor-graphic').innerHTML = sug.svg || ''; // built and escaped by bot/advisor.js impactSvg()
+  const body = $('advisor-diffs').tBodies[0];
+  body.replaceChildren();
+  for (const d of sug.diffs || []) {
+    const tr = document.createElement('tr');
+    tr.dataset.key = d.key;
+    for (const [text, cls] of [[d.label, 'adv-k'], [advisorValue(d.current), 'adv-cur'], ['\u2192', 'adv-to'], [advisorValue(d.suggested), 'adv-new']]) {
+      const td = document.createElement('td');
+      td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    tr.title = d.key;
+    body.appendChild(tr);
+  }
+  const manual = $('advisor-manual');
+  manual.disabled = !(sug.tuning || []).length;
+  manual.title = manual.disabled ? 'This fix has no Tuning slider: use Allow & Apply' : 'Opens Control Hub > Tuning with these sliders expanded and highlighted';
+  $('advisor-apply').disabled = false;
+  $('advisor-next').hidden = list.length < 2;
+  $('advisor-auto').checked = localStorage.getItem(ADVISOR_AUTO) !== 'off';
+  status('advisor-status', '');
+  markAdvisorSeen(sug.id);
+  $('advisor-dialog').hidden = false;
+  return true;
+}
+function markAdvisorSeen(id) {
+  const seen = new Set(JSON.parse(sessionStorage.getItem(ADVISOR_SEEN) || '[]'));
+  seen.add(id);
+  sessionStorage.setItem(ADVISOR_SEEN, JSON.stringify([...seen]));
+}
+$('advisor-apply').addEventListener('click', async () => {
+  const b = $('advisor-apply');
+  b.disabled = true;
+  try {
+    const r = await post('/api/coach/fix', { id: advisor.id });
+    status('advisor-status', r.message, 'ok');
+    status('coach-status', r.message, 'ok');
+    loadTuning().catch(() => {});
+    await loadCoach();
+    setTimeout(() => { $('advisor-dialog').hidden = true; }, 1200);
+  } catch (e) {
+    status('advisor-status', e.message, 'err');
+    b.disabled = false;
+  }
+});
+$('advisor-manual').addEventListener('click', () => {
+  const sug = advisor.list.find((x) => x.id === advisor.id);
+  $('advisor-dialog').hidden = true;
+  if (sug) highlightTuning(sug.tuning);
+});
+$('advisor-next').addEventListener('click', () => {
+  const i = advisor.list.findIndex((x) => x.id === advisor.id);
+  openAdvisor((advisor.list[(i + 1) % advisor.list.length] || {}).id);
+});
+$('advisor-auto').addEventListener('change', (e) => localStorage.setItem(ADVISOR_AUTO, e.target.checked ? 'on' : 'off'));
+/** While training (host only, nothing else open): fetch the coach every 15 s and show a suggestion not seen this session. */
+setInterval(async () => {
+  if (!isTraining(run.mode) || document.body.classList.contains('spectator') || localStorage.getItem(ADVISOR_AUTO) === 'off') return;
+  if (document.querySelector('.modal:not([hidden]), dialog[open]')) return;
+  try {
+    const d = paneOpen('coach') ? { suggestions: advisor.list } : await fetch('/api/coach', { cache: 'no-store' }).then((r) => r.json());
+    advisor.list = d.suggestions || [];
+    const seen = new Set(JSON.parse(sessionStorage.getItem(ADVISOR_SEEN) || '[]'));
+    const fresh = advisor.list.find((x) => !seen.has(x.id));
+    if (fresh) openAdvisor(fresh.id);
+  } catch (_) { /* the next tick retries */ }
+}, 15000);
 setInterval(() => {
   if (paneOpen('coach')) loadCoach().catch(() => {});
 }, 3000);

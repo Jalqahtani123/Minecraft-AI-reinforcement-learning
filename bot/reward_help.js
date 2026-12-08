@@ -1,6 +1,6 @@
 'use strict';
 
-// Plain-English "?" help for every slider in Control Hub > Tuning: the 35 reward weights (config/rewards.json) and every
+// Plain-English "?" help for every slider in Control Hub > Tuning: the 37 reward weights (config/rewards.json) and every
 // combat / Smart Swing Gate / aim / round setting (config/settings.json). Each entry has the four fields the popover shows:
 //   description  What it does
 //   recommended  the shipped value and why (Best Optimization / Relentless Rush)
@@ -12,6 +12,16 @@ const h = (description, recommended, tooLow, tooHigh) => ({ description, recomme
 
 const REWARD_HELP = {
   // ---- Aim & Crosshair -------------------------------------------------------------------------------------------------
+  crosshair_lock_per_tick: h(
+    'Paid every tick (20 per second) the crosshair ray is on the enemy hitbox while the fight is live. The round total is capped at 40 % of |dying| (4.0 at the defaults = 100 locked ticks).',
+    '0.04 (Kadambi aim): teaches tight tracking of a strafing target without out-paying a hit or a win.',
+    'Too low (0): the bot only aims when it is about to swing, so the first swing after a strafe misses.',
+    'Too high (> 0.1): the bot stares at the enemy hitbox instead of moving, pearling or healing.'),
+  on_target_hit_bonus: h(
+    'Extra reward for a landed hit whose crosshair ray was on the hitbox (a clean, centred hit, not an edge-of-cone lucky hit).',
+    '0.85 (Kadambi aim): about half a hit, so centred aim is clearly worth it.',
+    'Too low (0): lucky edge hits count the same as clean ones and aim stays sloppy.',
+    'Too high (> hit_landed): the bot waits for the perfect centred shot and lets the enemy swing first.'),
   facing_away_per_tick: h(
     'Small cost every tick (20 per second) the bot looks more than the "looking away" angle off the enemy. Teaches it to keep the crosshair on the target.',
     '-0.05: enough to make tracking the enemy the default, capped per round so it never costs more than 40 % of dying.',
@@ -19,8 +29,8 @@ const REWARD_HELP = {
     'Too harsh (far below 0): the bot stares at the enemy instead of turning to escape, pearl or heal, and stops using utility.'),
   facing_away_angle_deg: h(
     'The angle (degrees off the enemy) where "looking away" starts to cost. Inside it, aiming is considered on target.',
-    '45: generous enough for fast strafes and flicks, strict enough that turning your back is punished.',
-    'Too low (< 25): normal strafing already counts as looking away, so the bot is punished for good movement.',
+    '25 (Anti-Miss): about two hitbox widths at sword range, so only real tracking counts as on target.',
+    'Too low (< 15): normal strafing already counts as looking away, so the bot is punished for good movement.',
     'Too high (> 90): the bot can look sideways at the enemy for free and never learns tight aim.'),
   close_engagement_bonus: h(
     'Paid every tick the bot faces the enemy AND closes the gap inside 1.8-3.2 blocks. It hunts instead of backing up. Stops after 5 s without a hit so it cannot be farmed.',
@@ -56,12 +66,12 @@ const REWARD_HELP = {
     'Too high (near hit_landed): the bot walks forward even into a shield or a trap.'),
   missed_swing_penalty: h(
     'Cost of a melee swing inside reach that hits nothing (a clean miss, not spam-clicking).',
-    '-0.05 (Relentless Rush): a light touch so the bot keeps swinging inside reach; the Smart Swing Gate already holds hopeless clicks.',
+    '-0.12 (Anti-Miss): a clear cost for whiffs inside reach, still lighter than spam-clicking; the Smart Swing Gate already holds hopeless clicks.',
     'Too weak (0): the bot air-swings, every miss resets the attack cooldown and lowers its real DPS.',
     'Too harsh (< -0.3): the bot becomes afraid to swing and waits too long (passive, low HITS/MIN).'),
   early_swing_penalty: h(
     'Cost of a swing below the Min swing charge (spam-clicking). Must always cost more than a clean miss.',
-    '-0.10 (Relentless Rush): discourages spam without making the bot hesitate.',
+    '-0.15 (Anti-Miss): always a bit more than a clean miss (-0.12), so spam never beats a timed swing.',
     'Too weak (near 0): the bot spam-clicks, its hits deal a fraction of the damage and never crit.',
     'Too harsh (< -0.5): the bot overthinks timing and lets the enemy swing first every time.'),
   sprint_crit_bonus: h(
@@ -71,7 +81,7 @@ const REWARD_HELP = {
     'Too high (> 3.5): the bot jumps on every approach and becomes predictable (easy to hit-select).'),
   falling_crit_bonus: h(
     'Extra reward for a critical hit while falling without sprint (classic crit, vy < -0.08, charge >= 0.90).',
-    '1.8: slightly below a sprint crit so the bot keeps its sprint resets.',
+    '1.0 (Anti-Miss): a bonus, not a goal, so the bot never delays a swing in reach to fish for a crit.',
     'Too low: the bot ignores crits in close-range trades.',
     'Too high (way above sprint crit): the bot drops sprint to crit and loses knockback.'),
   w_tap_combo_bonus: h(
@@ -88,7 +98,7 @@ const REWARD_HELP = {
   // ---- Movement & Spacing ----------------------------------------------------------------------------------------------
   jump_reset_bonus: h(
     'Reward for jumping right as you take a hit, which cuts the knockback you receive.',
-    '0.5: a standard 1.21 skill that keeps the bot in the fight.',
+    '0.75 (Anti-Miss): jump-resets keep the bot inside reach after a trade, so the next swing lands.',
     'Too low: the bot gets comboed away and loses position after every hit taken.',
     'Too high (> 1.5): the bot jumps constantly hoping to be hit (and eats crits).'),
   strafe_switch_bonus: h(
@@ -98,7 +108,7 @@ const REWARD_HELP = {
     'Too high (> 0.2): the bot jitters left and right instead of closing in.'),
   empty_jump_penalty: h(
     'Cost of a jump that was not a jump-reset, a falling crit setup within 0.65 s or a gap close.',
-    '-0.10: jumping for nothing slows you down and makes you easy to crit.',
+    '-0.02 (Anti-Miss): a hint only, so jump-resets and crit setups are never scared away.',
     'Too weak (0): the bot bunny-hops everywhere and gets hit-selected.',
     'Too harsh (< -0.4): the bot never jumps, losing crits and jump-resets.'),
   optimal_spacing_per_tick: h(
@@ -211,19 +221,19 @@ const COMBAT_HELP = {
     'Always on is the recommended setting; there is no "too high".'),
   'combat.max_swing_reach': h(
     'How far (blocks, with a one-tick velocity lead) the enemy may be for the Smart Swing Gate to let a click through.',
-    '3.65 (Relentless Rush): swing on the exact tick a sprinting bot arrives inside the 3.0-block reach.',
-    'Too low (< 3.1): the bot holds clicks while the enemy is already in reach and gets hit first.',
-    'Too high (> 4): clicks go out before the enemy is reachable and become air swings.'),
+    '3.15 (Anti-Miss): vanilla 3.0-block reach plus a one-tick (50 ms) movement lead, so moving targets are not clipped at the edge.',
+    'Too low (< 3.05): the bot holds clicks while the enemy is already in reach and gets hit first.',
+    'Too high (> 3.5): clicks go out before the enemy is reachable and become air swings (missed-swing penalties).'),
   'combat.min_attack_charge': h(
     'Smart Swing Gate: minimum weapon charge for a click to swing (an axe breaking a raised shield may swing early).',
-    '0.85 (Relentless Rush): swings come a tick sooner while keeping nearly full damage.',
+    '0.90 (Anti-Miss): no under-charged swings right after a knockback trade; crits and sprint knockback still apply.',
     'Too low (< 0.7): weak, crit-less hits get through and reset the cooldown.',
     'Too high (1.0): the bot always swings a tick late and loses first-hit races.'),
   'combat.swing_aim_cone_deg': h(
     'Smart Swing Gate: how far off the enemy (degrees, sideways or up / down) the crosshair may be for a click to swing.',
-    '52 (Relentless Rush): covers fast strafes and flicks at close range.',
-    'Too low (< 25): the gate holds clicks the hitbox would have caught at close range.',
-    'Too high (> 75): clicks swing with the crosshair beside the enemy (air swings).'),
+    '20 (Anti-Miss): a player\'s angular hitbox width at 2.35-2.95 blocks plus a little aim jitter.',
+    'Too low (< 12): the gate holds clicks the hitbox would have caught at close range.',
+    'Too high (> 35): clicks swing with the crosshair beside the enemy (air swings).'),
   'combat.sprint_reset': h(
     'Sprint-reset engine after every sprint hit: wtap = release W for a tick, stap = tap S, off = only what the brain presses.',
     'wtap: the tournament standard, every hit of a combo carries sprint knockback.',
@@ -234,11 +244,11 @@ const COMBAT_HELP = {
     '1 tick (50 ms): the shortest gap that still restarts the sprint.',
     'It cannot go below 1.',
     '2 ticks: the bot slows down noticeably between hits.'),
-  'combat.crit_assist': h(
+  'combat.crit_timing_assist': h(
     'Holds a swing asked for while rising (at most 6 ticks) until the jump is falling, turning jump + click into a real crit.',
-    'On: every jump-attack is a crit.',
-    'Off: many jump-attacks land on the way up as normal hits.',
-    'Always on is recommended; there is no "too high".'),
+    'Off (Anti-Miss): a held swing can wait past the reach window while knockback separates you; the brain times crits itself.',
+    'Off: some jump-attacks land on the way up as normal hits.',
+    'On: jump + click becomes a falling crit, but a held swing may come after the enemy left reach (a miss).'),
   'combat.auto_axe': h(
     'Hotbar-switch to the axe for the hit that disables a raised shield, then straight back to the sword.',
     'On for any kit with an axe.',

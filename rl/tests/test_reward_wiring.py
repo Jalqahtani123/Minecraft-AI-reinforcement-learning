@@ -1,4 +1,4 @@
-"""The 35 shipped reward weights are all wired, and spacing cannot be farmed without fighting."""
+"""The 37 shipped reward weights are all wired, and spacing cannot be farmed without fighting."""
 import json
 import tempfile
 import unittest
@@ -8,7 +8,7 @@ from rl.config import CONFIG_DIR
 from rl.rewards import CLOSE_ENGAGE_TICKS, DEFAULTS, EVENT_REWARD, SPACING_STALL_TICKS, RewardCalculator
 
 # The Best Optimization (Recommended) values shipped in config/rewards.default.json (Relentless Rush inside-reach defaults).
-EXPECTED = json.loads('''{"hit_landed":1.6,"sprint_crit_bonus":2,"falling_crit_bonus":1.8,"w_tap_combo_bonus":1.1,"combo_2_bonus":0.85,"combo_3_bonus":1.35,"combo_4_bonus":1.85,"forward_pressure_bonus":0.8,"jump_reset_bonus":0.5,"hit_select_bonus":0.5,"strafe_switch_bonus":0.05,"shield_disable_bonus":1.8,"shield_block_bonus":0.3,"wind_charge_play_bonus":0.5,"pearl_play_bonus":1.3,"cobweb_trap_bonus":0.6,"bow_hit_bonus":1,"smart_heal_bonus":0.8,"wasted_heal_penalty":-0.5,"outnumbered_retreat_bonus":0.1,"kill_win":15,"death_loss":-10,"damage_taken":-0.8,"ring_out_penalty":-22,"missed_swing_penalty":-0.05,"early_swing_penalty":-0.1,"empty_jump_penalty":-0.1,"passive_stall_per_s":-0.15,"optimal_spacing_per_tick":0.03,"close_engagement_bonus":0.06,"facing_away_per_tick":-0.05,"spacing_min":2.35,"spacing_max":2.95,"facing_away_angle_deg":45,"stall_grace_s":2.5}''')
+EXPECTED = json.loads('''{"hit_landed":1.6,"sprint_crit_bonus":2,"falling_crit_bonus":1,"w_tap_combo_bonus":1.1,"combo_2_bonus":0.85,"combo_3_bonus":1.35,"combo_4_bonus":1.85,"forward_pressure_bonus":0.8,"jump_reset_bonus":0.75,"hit_select_bonus":0.5,"strafe_switch_bonus":0.05,"shield_disable_bonus":1.8,"shield_block_bonus":0.3,"wind_charge_play_bonus":0.5,"pearl_play_bonus":1.3,"cobweb_trap_bonus":0.6,"bow_hit_bonus":1,"smart_heal_bonus":0.8,"wasted_heal_penalty":-0.5,"outnumbered_retreat_bonus":0.1,"kill_win":15,"death_loss":-10,"damage_taken":-0.8,"ring_out_penalty":-22,"missed_swing_penalty":-0.12,"early_swing_penalty":-0.15,"empty_jump_penalty":-0.02,"passive_stall_per_s":-0.15,"optimal_spacing_per_tick":0.03,"close_engagement_bonus":0.06,"crosshair_lock_per_tick":0.04,"on_target_hit_bonus":0.85,"facing_away_per_tick":-0.05,"spacing_min":2.35,"spacing_max":2.95,"facing_away_angle_deg":25,"stall_grace_s":2.5}''')
 
 
 def calc():
@@ -18,14 +18,15 @@ def calc():
 
 
 class Shipped(unittest.TestCase):
-    def test_the_file_and_python_defaults_are_the_35_values(self):
-        self.assertEqual(len(EXPECTED), 35)
+    def test_the_file_and_python_defaults_are_the_37_values(self):
+        self.assertEqual(len(EXPECTED), 37)
         self.assertEqual(json.loads((CONFIG_DIR / "rewards.default.json").read_text()), EXPECTED)
         self.assertEqual(DEFAULTS, {k: float(v) for k, v in EXPECTED.items()})
 
     def test_every_key_is_wired_to_an_event_or_the_per_tick_shaping(self):
         per_tick = {"damage_taken", "optimal_spacing_per_tick", "close_engagement_bonus", "facing_away_per_tick", "spacing_min", "spacing_max", "facing_away_angle_deg",
-                    "combo_2_bonus", "combo_3_bonus", "combo_4_bonus", "passive_stall_per_s", "stall_grace_s"}
+                    "combo_2_bonus", "combo_3_bonus", "combo_4_bonus", "passive_stall_per_s", "stall_grace_s",
+                    "crosshair_lock_per_tick", "on_target_hit_bonus"}
         wired = set(EVENT_REWARD.values()) | per_tick
         self.assertEqual(wired, set(EXPECTED), "a reward key is dead (no event pays it) or an event pays an unknown key")
 
@@ -42,6 +43,41 @@ class Shipped(unittest.TestCase):
         self.assertAlmostEqual(c.compute({"angle_deg": 50, "dist": 2.9}, None), -0.05, msg="beyond facing_away_angle_deg")
 
 
+class CrosshairLock(unittest.TestCase):
+    """Aim & Crosshair: crosshair_lock_per_tick (capped per round) and on_target_hit_bonus (Anti-Miss Calibration)."""
+
+    def test_lock_pays_per_tick_while_the_ray_is_on_the_hitbox(self):
+        c = calc()
+        self.assertAlmostEqual(c.compute({"ray_on_hitbox": True, "angle_deg": 5, "dist": 4.0}, 0), 0.04)
+        self.assertAlmostEqual(c.compute({"ray_on_hitbox": False, "angle_deg": 5, "dist": 4.0}, 0), 0.0)
+        self.assertAlmostEqual(c.compute({"ray_on_hitbox": True}, 0), 0.0, msg="no enemy (dist 0): no lock")
+
+    def test_lock_is_capped_per_round_by_the_unmasked_death_loss_budget(self):
+        c = calc()
+        tick = {"ray_on_hitbox": True, "angle_deg": 5, "dist": 4.0}
+        for i in range(400):
+            c.compute(dict(tick, hit=(i % 50 == 0)), 1)  # a hit every 2.5 s keeps the fight live
+        paid = c._round[1]["crosshair_lock"]
+        budget = 0.4 * abs(EXPECTED["death_loss"])
+        self.assertAlmostEqual(paid, budget, places=6)
+        self.assertLess(paid, EXPECTED["kill_win"] / 2, "a locked crosshair never out-pays half a win")
+        c.skills.blocked_rewards = set(c.skills.blocked_rewards) | {"death_loss"}  # Survival & Match frozen: budget from the unmasked weight
+        self.assertAlmostEqual(c.shaping_budget(), budget)
+        c.end_round(1)
+        self.assertAlmostEqual(c.compute(tick, 1), 0.04, msg="the next round refills the budget")
+
+    def test_on_target_hit_pays_only_with_the_ray_on_the_hitbox(self):
+        c = calc()
+        self.assertAlmostEqual(c.compute({"hit": True, "ray_on_hitbox": True}, None), 1.6 + 0.85)
+        self.assertAlmostEqual(c.compute({"hit": True, "ray_on_hitbox": False}, None), 1.6)
+        self.assertAlmostEqual(c.compute({"ray_on_hitbox": True, "miss": True}, None), -0.12, msg="a miss is never an on-target hit")
+
+    def test_frozen_aim_category_pays_neither(self):
+        c = calc()
+        c.skills.blocked_rewards = set(c.skills.blocked_rewards) | {"crosshair_lock_per_tick", "on_target_hit_bonus"}
+        self.assertAlmostEqual(c.compute({"hit": True, "ray_on_hitbox": True, "angle_deg": 5, "dist": 4.0}, 0), 1.6)
+
+
 class ProRebalance(unittest.TestCase):
     """Combo chains, passive stalling, falling crits, forward pressure and empty jumps (Section 1 rebalance)."""
 
@@ -56,11 +92,11 @@ class ProRebalance(unittest.TestCase):
 
     def test_new_events_pay_exactly_their_weight(self):
         c = calc()
-        self.assertAlmostEqual(c.compute({"falling_crit": True}, None), 1.8)
+        self.assertAlmostEqual(c.compute({"falling_crit": True}, None), 1.0)
         self.assertAlmostEqual(c.compute({"forward_pressure": True}, None), 0.8)
-        self.assertAlmostEqual(c.compute({"miss": True}, None), -0.05, msg="missed_swing_penalty: a clean miss")
-        self.assertAlmostEqual(c.compute({"empty_jump": True}, None), -0.1)
-        self.assertAlmostEqual(c.compute({"early_swing": True}, None), -0.1)
+        self.assertAlmostEqual(c.compute({"miss": True}, None), -0.12, msg="missed_swing_penalty: a clean miss")
+        self.assertAlmostEqual(c.compute({"empty_jump": True}, None), -0.02)
+        self.assertAlmostEqual(c.compute({"early_swing": True}, None), -0.15)
         self.assertAlmostEqual(c.compute({"ring_out": True}, None), -22)
 
     def test_passive_stall_starts_after_the_grace_and_spares_closing_or_in_range_bots(self):

@@ -117,3 +117,21 @@ export function translateError(text) {
 }
 
 export const ERROR_RULES = RULES.length;
+
+// Calm, non-error notices (Python / Node `level: 'info'`): a brain save is good news, never "Something went wrong".
+const SAVED_RE = /^Saved models\/([^/]+)\/ on ([^:]+): (.*)$/;
+
+/** {title, help, raw, tone} for the banner. tone: 'ok' (green: a save went through), 'info' (cyan) or 'error' (red, translated). */
+export function describeNotice(text, level = 'error') {
+  const raw = String(text === undefined || text === null ? '' : text).trim();
+  const saved = SAVED_RE.exec(raw);
+  if (saved) { // a brain save is good news whatever level it was sent at
+    return { title: `Brain saved: ${saved[1]}`, help: `Saved on ${saved[2]}. ${saved[3]}`.trim(), raw: '', tone: 'ok' };
+  }
+  if (/^NOT saved/i.test(raw)) return { title: 'The brain was NOT saved', help: raw, raw: '', tone: 'error' };
+  if (level === 'info' || level === 'ok') {
+    for (const r of RULES) if (r.test.test(raw)) return { title: r.title, help: r.help, raw, tone: 'info' };
+    return { title: 'Notice', help: raw, raw: '', tone: level === 'ok' ? 'ok' : 'info' };
+  }
+  return { ...translateError(raw), tone: 'error' };
+}

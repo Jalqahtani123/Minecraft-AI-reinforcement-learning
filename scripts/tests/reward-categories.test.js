@@ -41,9 +41,9 @@ function setup() {
   return { dir, viewer, pushed, settingsFile, rewardsFile, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('5 categories hold all 35 reward keys exactly once, default on, and Python mirrors them', () => {
+test('5 categories hold all 37 reward keys exactly once, default on, and Python mirrors them', () => {
   const all = Object.values(rewards.REWARD_CATEGORIES).flatMap((c) => c.keys);
-  assert.strictEqual(all.length, 35);
+  assert.strictEqual(all.length, 37);
   assert.deepStrictEqual([...new Set(all)].sort(), Object.keys(rewards.DEFAULT_REWARDS).sort());
   assert.deepStrictEqual(Object.keys(rewards.REWARD_CATEGORIES), ['aim_crosshair', 'melee_combos', 'movement_spacing', 'shields_utility', 'survival_match']);
   assert.deepStrictEqual(rewards.REWARD_CATEGORIES.survival_match.keys, ['kill_win', 'death_loss', 'damage_taken', 'ring_out_penalty', 'outnumbered_retreat_bonus']);
@@ -56,7 +56,7 @@ test('5 categories hold all 35 reward keys exactly once, default on, and Python 
 test('categoryBlocked / mergeCategories: only an explicit false freezes; bad input is refused', () => {
   assert.strictEqual(rewards.categoryBlocked(undefined).size, 0);
   assert.strictEqual(rewards.categoryBlocked({ survival_match: 'no' }).size, 0, 'anything but false is on');
-  assert.deepStrictEqual([...rewards.categoryBlocked({ aim_crosshair: false })].sort(), ['close_engagement_bonus', 'facing_away_angle_deg', 'facing_away_per_tick']);
+  assert.deepStrictEqual([...rewards.categoryBlocked({ aim_crosshair: false })].sort(), ['close_engagement_bonus', 'crosshair_lock_per_tick', 'facing_away_angle_deg', 'facing_away_per_tick', 'on_target_hit_bonus']);
   assert.deepStrictEqual(rewards.mergeCategories({}, { survival_match: false }).survival_match, false);
   assert.throws(() => rewards.mergeCategories({}, { nope: false }), /unknown reward category/);
   assert.throws(() => rewards.mergeCategories({}, { melee_combos: 0 }), /true or false/);
@@ -97,8 +97,8 @@ test('POST /api/rewards/categories toggles each category, saves settings.json, k
   }
 });
 
-test('every one of the 35 reward sliders and every combat slider has the four ? help fields', () => {
-  assert.strictEqual(Object.keys(REWARD_HELP).length, 35);
+test('every one of the 37 reward sliders and every combat slider has the four ? help fields', () => {
+  assert.strictEqual(Object.keys(REWARD_HELP).length, 37);
   for (const [k, m] of Object.entries(rewards.REWARD_META)) {
     for (const f of ['description', 'recommended', 'tooLow', 'tooHigh']) assert.ok(m.help && typeof m.help[f] === 'string' && m.help[f].length > 10, `${k}.${f}`);
   }
@@ -121,7 +121,7 @@ test('the ? popover: >= 24 px touch target, aria-label, hover / focus / tap, Esc
   assert.match(PAGE, /Survival &amp; Match is OFF/);
 });
 
-test('Relentless Rush: one click lays the 11 calibrated values over the current tuning (other values kept)', async () => {
+test('Relentless Rush: one click lays the 18 calibrated values over the current tuning (other values kept)', async () => {
   const s = setup();
   try {
     const custom = { ...JSON.parse(fs.readFileSync(s.rewardsFile, 'utf8')), hit_landed: 1.0, kill_win: 20, spacing_min: 1.5, spacing_max: 2.0 };
@@ -132,7 +132,7 @@ test('Relentless Rush: one click lays the 11 calibrated values over the current 
     for (const [k, v] of Object.entries(rewards.RELENTLESS_RUSH.rewards)) assert.strictEqual(rw[k], v, k);
     assert.strictEqual(rw.kill_win, 20, 'a value Rush does not set is kept');
     const st = JSON.parse(fs.readFileSync(s.settingsFile, 'utf8'));
-    assert.deepStrictEqual([st.combat.smart_swing_gate, st.combat.max_swing_reach, st.combat.swing_aim_cone_deg, st.combat.min_attack_charge], [true, 3.65, 52, 0.85]);
+    assert.deepStrictEqual([st.combat.smart_swing_gate, st.combat.max_swing_reach, st.combat.swing_aim_cone_deg, st.combat.min_attack_charge, st.combat.crit_timing_assist], [true, 3.15, 20, 0.9, false]);
     assert.ok(s.pushed.some((m) => m.type === 'settings'));
     assert.match(APP, /post\('\/api\/tuning\/rush'/);
   } finally {
@@ -151,5 +151,15 @@ test('legacy defaults migrate only while unmodified; ordered pairs never invert'
   assert.deepStrictEqual([tuned.missed_swing_penalty, tuned.early_swing_penalty], [-0.18, -0.02], 'missed -0.05 would no longer be milder than a tuned early -0.02');
   const s = { combat: { max_swing_reach: 3.35, swing_aim_cone_deg: 40, min_attack_charge: 0.9 } };
   migrateLegacySettings(s);
-  assert.deepStrictEqual(s.combat, { max_swing_reach: 3.65, swing_aim_cone_deg: 40, min_attack_charge: 0.85 });
+  assert.deepStrictEqual(s.combat, { max_swing_reach: 3.15, swing_aim_cone_deg: 40, min_attack_charge: 0.9 });
+  // Anti-Miss Calibration: the unmodified Relentless Rush gate 3.65 / 52 / 0.85 and crit_assist true move to 3.15 / 20 / 0.90 / off
+  const rush = { combat: { max_swing_reach: 3.65, swing_aim_cone_deg: 52, min_attack_charge: 0.85, crit_assist: true } };
+  migrateLegacySettings(rush);
+  assert.deepStrictEqual(rush.combat, { max_swing_reach: 3.15, swing_aim_cone_deg: 20, min_attack_charge: 0.9 }, 'crit_assist dropped: mergeMissing adds crit_timing_assist false');
+  const mine = { combat: { max_swing_reach: 3.4, swing_aim_cone_deg: 30, crit_assist: false } };
+  migrateLegacySettings(mine);
+  assert.deepStrictEqual(mine.combat, { max_swing_reach: 3.4, swing_aim_cone_deg: 30, crit_timing_assist: false }, 'tuned values are kept, a tuned crit_assist moves');
+  const prev = { ...CANONICAL_REWARDS, missed_swing_penalty: -0.05, early_swing_penalty: -0.1, facing_away_angle_deg: 45, empty_jump_penalty: -0.1, falling_crit_bonus: 1.8, jump_reset_bonus: 0.5 };
+  assert.strictEqual(migrateLegacyRewards(prev), 6);
+  assert.deepStrictEqual(prev, { ...CANONICAL_REWARDS });
 });
