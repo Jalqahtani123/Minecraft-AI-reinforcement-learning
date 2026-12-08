@@ -14,9 +14,10 @@
 //
 // Placement (arenaCenter): a compact grid of GRID_COLS (8) columns, so 60 arenas fill 8 rows (8 x 8 cells). The pitch is
 // arenas.spacing when it is set (>= width + ARENA_GAP), else 0 = compact: COMPACT_SPACING = the widest floor (63) + a
-// 64-block gap, rounded up to whole chunks = 128 blocks. 64 empty blocks between floors is more than the 48-block players
-// tracking range and view distance 2 (+1 chunk), so no fighter is ever sent the entities or chunks of another arena; the
-// pitch does not depend on the current width, so resizing a floor never moves an arena.
+// 64-block gap, rounded up to whole chunks = 128 blocks. At the default width (33: view-distance 3, 48-block players tracking
+// range) a fighter at its floor's edge sees at most (3 + 1) chunks = 64 blocks out, short of the next floor 95 blocks away, so
+// no fighter is sent the entities or chunks of another arena; the pitch does not depend on the current width, so resizing a
+// floor never moves an arena.
 
 const LAYOUTS = {
   flat: { label: 'Flat Standard', about: 'Wide, high-ceiling tournament duel floor.' },
@@ -60,7 +61,7 @@ function structures(layout, radius) {
 }
 
 const GRID_COLS = 8; // 8 x 8 cells hold the 60-arena maximum
-const ARENA_GAP = 64; // empty blocks between two floors: > players tracking range 48 and (view distance 2 + 1) chunks
+const ARENA_GAP = 64; // empty blocks between two floors: >= players tracking range 48 and (view-distance 3 + 1) chunks at width 33
 const alignChunk = (v) => Math.ceil(v / 16) * 16;
 const COMPACT_SPACING = alignChunk(WIDTH.max + ARENA_GAP); // 128: the widest floor (WIDTH.max) + the gap, in whole chunks
 

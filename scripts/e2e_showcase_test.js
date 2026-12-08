@@ -1,0 +1,671 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * End-to-end showcase test: `npm run test:showcase` (options after `--`: --json, --only A,C, --no-browser).
+ *
+ *   A  Cold start: the doctor on an empty folder (folders, config self-heal, a models/ .zip only reported, a stale .tmp
+ *      quarantined, PaperMC view-distance for arena widths 33 / 64, the PyTorch probe), then Initialize Starter Brain over
+ *      HTTP: real Python creates starter_brain with the frozen contract (172 inputs, heads [3,3,2,2,2,9,7,2,10], [256, 256]).
+ *   B  Tuning over HTTP: every reward category frozen evaluates to 0 in Python's RewardCalculator, the 35 "?" help entries,
+ *      Relentless Rush (your other values kept), the Arenas control 1 / 20 / 60 with the Auto Optimizer switched off, 0 / 61 refused.
+ *   C  Bot Takeover in a real browser (Playwright; HTTP only without it): Fight Bot > BOT TAKEOVER, W / hotbar reach the bot,
+ *      F7 hands it to the AI brain (Agent.act, 43-field observation), F7 takes it back with every key released, 50 Hz frames.
+ *   D  Screen Control dry run (MCPVP_FAKE_SCREEN=1): 120 FPS capture, detector speed, 43 fields, window title rejection, overlay.
+ *   E  Training: a real short PPO run, rollback with LR x0.75, the rl.min_ent_coef floor, 1 / 20 / 60 arena throughput, and the
+ *      dashboard's 0 Hz idle skip (no client = no frame built).
+ *
+ * Everything runs in temp folders: the repository's models/, config/, local_server/ and the external backup vault
+ * (MCRL_VAULT=off) are never touched, and a final guard proves models/ is byte-for-byte unchanged and holds no .zip.
+ */
+process.env.MCRL_VAULT = 'off';
+process.env.MCRL_OVERLAY = 'off';
+process.env.MCPVP_FAKE_SCREEN = '1';
+process.env.VEXBOT_NO_BROWSER = '1';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const doctor = require('./doctor');
+const { Viewer } = require('../bot/viewer');
+const { Models } = require('../bot/models');
+const { SkillStore } = require('../bot/skills');
+const { Access } = require('../bot/access');
+const { Manager } = require('../bot/manager');
+const { ArenaOptimizer } = require('../bot/optimizer');
+const { Pacer } = require('../bot/pacer');
+const { TakeoverSession } = require('../bot/takeover');
+const { HumanDemoRecorder } = require('../bot/demos');
+const { OBS_DIM } = require('../bot/obs');
+const { findPython } = require('../bot/python');
+const { REWARD_CATEGORIES, RELENTLESS_RUSH } = require('../bot/rewards');
+
+const DEF = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.default.json'), 'utf8'));
+const CONTRACT = { obs: [172], heads: [3, 3, 2, 2, 2, 9, 7, 2, 10], arch: [256, 256] };
+const args = process.argv.slice(2);
+const JSON_OUT = args.includes('--json');
+const NO_BROWSER = args.includes('--no-browser');
+const onlyArg = args.find((a) => a.startsWith('--only'));
+const ONLY = onlyArg ? (onlyArg.includes('=') ? onlyArg.split('=')[1] : args[args.indexOf(onlyArg) + 1] || '').toUpperCase().split(',').filter(Boolean) : null;
+
+const GROUPS = {
+  A: 'Cold start, doctor, starter brain',
+  B: 'Tuning over HTTP (categories, help, Rush, arenas)',
+  C: 'Bot Takeover (F7) in the dashboard',
+  D: 'Screen Control dry run (120 FPS)',
+  E: 'Training: PPO, rollback, throughput, idle skip',
+  G: 'Guard: repository models/ untouched',
+};
+const results = [];
+const groupMs = {};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const say = (...a) => {
+  if (!JSON_OUT) console.log(...a);
+};
+const tmpRoot = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `mcrl-showcase-${tag}-`));
+const readJson = (...p) => JSON.parse(fs.readFileSync(path.join(...p), 'utf8'));
+
+/** One row of the report: runs fn (sync or async); a thrown error or a falsy `ok` is a FAIL. */
+async function check(group, name, fn) {
+  const t0 = Date.now();
+  let ok = false;
+  let detail = '';
+  try {
+    const r = await fn();
+    if (r && typeof r === 'object' && 'ok' in r) {
+      ok = !!r.ok;
+      detail = r.detail === undefined ? '' : String(r.detail);
+    } else {
+      ok = r !== false;
+      detail = typeof r === 'string' ? r : '';
+    }
+  } catch (err) {
+    detail = err && err.message ? err.message : String(err);
+  }
+  const row = { group, name, ok, detail: detail.slice(0, 240), ms: Date.now() - t0 };
+  results.push(row);
+  say(`  ${ok ? 'PASS' : 'FAIL'}  ${group}  ${name}${detail ? `  (${row.detail})` : ''}  [${row.ms} ms]`);
+  return ok;
+}
+
+function assert(cond, message) {
+  if (!cond) throw new Error(message);
+}
+
+/** python -m rl.showcase <cmd>: its one JSON line, every Python check added as a row of `group`. */
+function pyShowcase(group, cmd, extra = [], timeoutMs = 600000) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const child = spawn(findPython(), ['-m', 'rl.showcase', cmd, ...extra], { cwd: ROOT, windowsHide: true, env: process.env });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    const done = (code) => {
+      clearTimeout(timer);
+      const line = out.trim().split(/\r?\n/).filter(Boolean).pop() || '';
+      let res = null;
+      try {
+        res = JSON.parse(line);
+      } catch (_) {
+        res = { checks: [{ name: `python -m rl.showcase ${cmd}`, ok: false, detail: `exit ${code}: ${(err || out).trim().slice(-300)}` }] };
+      }
+      const ms = Date.now() - t0;
+      res.checks.forEach((c, i) => {
+        // the Python process time goes on its first row (one process runs all of its checks)
+        const row = { group, name: `${cmd}: ${c.name}`, ok: !!c.ok, detail: String(c.detail || '').slice(0, 240), ms: i === 0 ? ms : null };
+        results.push(row);
+        say(`  ${row.ok ? 'PASS' : 'FAIL'}  ${group}  ${row.name}${row.detail ? `  (${row.detail})` : ''}`);
+      });
+      if (res.trace) say(res.trace);
+      resolve(res);
+    };
+    child.on('error', (e) => {
+      err += e.message;
+      done(1);
+    });
+    child.on('close', done);
+  });
+}
+
+/** A temp project root: config/ from the shipped defaults (plus your-own-copy settings.json / rewards.json), empty models/. */
+function projectRoot(tag) {
+  const root = tmpRoot(tag);
+  const cfg = path.join(root, 'config');
+  fs.mkdirSync(cfg, { recursive: true });
+  fs.mkdirSync(path.join(root, 'models'));
+  for (const f of ['settings.default.json', 'rewards.default.json']) fs.copyFileSync(path.join(ROOT, 'config', f), path.join(cfg, f));
+  fs.copyFileSync(path.join(ROOT, 'config', 'settings.default.json'), path.join(cfg, 'settings.json'));
+  fs.copyFileSync(path.join(ROOT, 'config', 'rewards.default.json'), path.join(cfg, 'rewards.json'));
+  return root;
+}
+
+/** A real dashboard (HTTP + telemetry WebSocket on free ports, 127.0.0.1) over a temp root. */
+async function startViewer(root, manager) {
+  const settingsFile = path.join(root, 'config', 'settings.json');
+  const rewardsFile = path.join(root, 'config', 'rewards.json');
+  const models = new Models({}, path.join(root, 'models'));
+  const saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  const cfg = { ...saved, viewer: { ...saved.viewer, enabled: true, host: '127.0.0.1', port: 0, ws_port: 0, open_browser: false } };
+  const share = { pinHint: null, port: 0, status: () => ({ running: false }), stop() {}, start: async () => ({}) };
+  const viewer = new Viewer(cfg, manager, { models, settingsFile, rewardsFile, skills: new SkillStore({ settingsFile, models }), share, access: new Access({ pin: '0000' }) });
+  await viewer.start();
+  const port = viewer.ports().http;
+  const call = async (method, p, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch (_) {
+      json = { text };
+    }
+    return { status: res.status, json };
+  };
+  return {
+    viewer, port, settingsFile, rewardsFile, models,
+    get: (p) => call('GET', p),
+    post: (p, b = {}) => call('POST', p, b),
+    stop: () => viewer.stop(),
+  };
+}
+
+/** A light manager with the real Manager methods the dashboard calls (no referee, no bots, no PaperMC). */
+function lightManager(extra = {}) {
+  const m = Object.create(Manager.prototype);
+  Object.assign(m, {
+    cfg: DEF, mode: 'idle', count: 20, arenaSetting: 20, arenas: [], evaluating: false, play: null, paused: false, watchIndex: 0, speed: 1,
+    teamSize: 1, kit: 'sword', launch: 'idle', notice: null, serverReady: true, takeover: false, takeoverRecord: false, pushed: [],
+    optimizer: new ArenaOptimizer({ ...DEF.auto_optimize, enabled: false }), pacer: new Pacer(DEF.pacer), bridge: null,
+    viewer: { setInfo() {} }, setKit() {},
+    push(msg) {
+      this.pushed.push(msg);
+      return true;
+    },
+    ...extra,
+  });
+  return m;
+}
+
+/** Every file under dir: relative path -> sha1 (the guard's fingerprint of the real models/). */
+function fingerprint(dir) {
+  const out = {};
+  const walk = (d) => {
+    if (!fs.existsSync(d)) return;
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out[path.relative(dir, p).split(path.sep).join('/')] = crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+// ---- A: cold start ----------------------------------------------------------------------------------------------------------
+async function testA() {
+  const root = tmpRoot('a');
+  try {
+    await check('A', 'doctor: cold start creates the 4 folders and 4 config files', () => {
+      const r = doctor.runDoctor({ root, quick: true });
+      assert(r.ok, 'doctor reported a problem');
+      assert(r.folders.created.length === 4, `created ${r.folders.created.join(', ')}`);
+      for (const f of ['settings.default.json', 'rewards.default.json', 'settings.json', 'rewards.json']) readJson(root, 'config', f);
+      assert(doctor.runDoctor({ root, quick: true }).folders.created.length === 0, 'second run is not idempotent');
+      return { ok: true, detail: `${r.config.repaired.length} config file(s) recreated in ${r.ms} ms` };
+    });
+    await check('A', 'doctor: models/ .zip only reported; stale .tmp quarantined', () => {
+      const zip = path.join(root, 'models', 'old_run', 'checkpoint_1.zip');
+      const stale = path.join(root, 'models', 'half_saved', 'weights.pt.tmp');
+      for (const f of [zip, stale]) {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, 'x');
+      }
+      const old = (Date.now() - 2 * doctor.STALE_TMP_MS) / 1000;
+      fs.utimesSync(stale, old, old);
+      const r = doctor.runDoctor({ root, quick: true });
+      assert(fs.existsSync(zip), 'the zip was moved');
+      assert(r.warnings.some((w) => w.includes('models/old_run/checkpoint_1.zip')), 'no zip warning');
+      assert(!fs.existsSync(stale) && r.models.quarantined.length === 1, 'the stale .tmp was not quarantined');
+      assert(fs.existsSync(path.join(root, r.models.quarantine_dir, 'models', 'half_saved', 'weights.pt.tmp')), 'the quarantined file is gone');
+      fs.rmSync(path.join(root, 'models', 'old_run'), { recursive: true, force: true }); // this temp test's own fixtures
+      fs.rmSync(path.join(root, 'models', 'half_saved'), { recursive: true, force: true });
+      return { ok: true, detail: `zip warned + kept, 1 .tmp -> ${r.models.quarantine_dir}/` };
+    });
+    await check('A', 'PaperMC view-distance: width 33 -> 3, 64 -> 6 (sim 2)', () => {
+      assert(doctor.viewDistanceFor(33) === 3 && doctor.viewDistanceFor(64) === 6, `got ${doctor.viewDistanceFor(33)} / ${doctor.viewDistanceFor(64)}`);
+      const props = path.join(root, 'local_server', 'server.properties');
+      fs.mkdirSync(path.dirname(props), { recursive: true });
+      fs.writeFileSync(props, 'motd=showcase\nview-distance=10\nsimulation-distance=10\n');
+      const seen = [];
+      for (const width of [33, 63]) {
+        doctor.tuneServer(root, { arenas: { width } });
+        const text = fs.readFileSync(props, 'utf8');
+        seen.push(Number(/^view-distance=(\d+)$/m.exec(text)[1]));
+        assert(/^simulation-distance=2$/m.test(text) && /^motd=showcase$/m.test(text), 'simulation-distance / your keys');
+      }
+      assert(seen[0] === 3 && seen[1] === 6, `server.properties view-distance ${seen.join(' / ')}`);
+      return { ok: true, detail: `width 33 -> ${seen[0]}, width 63/64 -> ${seen[1]}` };
+    });
+    await check('A', 'doctor: hardware + PyTorch device probe', () => {
+      const hw = doctor.hardware({ torch: true });
+      assert(hw.torch && hw.torch.torch, `PyTorch: ${hw.torch && hw.torch.error}`);
+      return { ok: true, detail: `${hw.cpu_cores} cores, ${hw.ram_gb} GB, torch ${hw.torch.torch}, Auto device ${hw.torch.best}` };
+    });
+
+    const m = lightManager();
+    const d = await startViewer(root, m);
+    try {
+      await check('A', 'dashboard: GET /api/models lists 0 brains (vault off)', async () => {
+        const r = await d.get('/api/models');
+        assert(r.status === 200, `HTTP ${r.status}`);
+        assert(r.json.models.length === 0, `${r.json.models.length} brains`);
+        return { ok: true, detail: `0 brains, vault enabled=${!!(r.json.vault && r.json.vault.enabled)}` };
+      });
+      await check('A', 'POST /api/models/starter: real Python creates starter_brain', async () => {
+        const r = await d.post('/api/models/starter');
+        assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+        assert(r.json.starter === 'starter_brain', `starter ${r.json.starter}`);
+        const dir = path.join(root, 'models', 'starter_brain');
+        assert(fs.statSync(path.join(dir, 'weights.pt')).size > 100000, 'weights.pt missing');
+        assert(d.models.selection().active === 'starter_brain', 'not active');
+        assert(m.pushed.some((x) => x.type === 'brain'), 'the trainer was not told');
+        return { ok: true, detail: `${(fs.statSync(path.join(dir, 'weights.pt')).size / 1e6).toFixed(2)} MB weights.pt` };
+      });
+      await check('A', 'starter_brain metadata: frozen 172 / 9-head / [256,256] contract', () => {
+        const sig = readJson(root, 'models', 'starter_brain', 'metadata.json').shape_signature || {};
+        const ok = JSON.stringify(sig.obs_shape) === JSON.stringify(CONTRACT.obs) && JSON.stringify(sig.action_dims) === JSON.stringify(CONTRACT.heads)
+          && JSON.stringify(sig.net_arch && sig.net_arch.pi) === JSON.stringify(CONTRACT.arch) && JSON.stringify(sig.net_arch && sig.net_arch.vf) === JSON.stringify(CONTRACT.arch);
+        return { ok, detail: JSON.stringify({ obs_shape: sig.obs_shape, action_dims: sig.action_dims, net_arch: sig.net_arch }) };
+      });
+      await check('A', 'starter_brain strict-loads (rl.brains inspect), no .zip / .tmp', async () => {
+        const out = await new Promise((resolve) => {
+          const c = spawn(findPython(), ['-m', 'rl.brains', 'inspect', 'starter_brain', '--models-dir', path.join(root, 'models')], { cwd: ROOT, windowsHide: true });
+          let s = '';
+          c.stdout.on('data', (x) => (s += x));
+          c.stderr.on('data', (x) => (s += x));
+          c.on('close', (code) => resolve({ code, s }));
+        });
+        assert(out.code === 0, out.s.trim().slice(-300));
+        const files = Object.keys(fingerprint(path.join(root, 'models')));
+        const bad = files.filter((f) => /\.zip$|\.tmp$/i.test(f));
+        assert(!bad.length, `unexpected ${bad.join(', ')}`);
+        return { ok: true, detail: `${files.length} files, no .zip / .tmp; ${out.s.trim().split(/\r?\n/).pop().slice(0, 120)}` };
+      });
+      await check('A', 'second starter request refused (409): no brain replaced', async () => {
+        const r = await d.post('/api/models/starter');
+        return { ok: r.status === 409, detail: `HTTP ${r.status}: ${r.json.error}` };
+      });
+    } finally {
+      d.stop();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// ---- B: tuning over HTTP ----------------------------------------------------------------------------------------------------
+async function testB() {
+  const root = projectRoot('b');
+  const m = lightManager({ optimizer: new ArenaOptimizer({ ...DEF.auto_optimize, enabled: true }), hasTrainer: () => false });
+  const d = await startViewer(root, m);
+  const settings = () => readJson(d.settingsFile);
+  const rewards = () => readJson(d.rewardsFile);
+  try {
+    const ids = Object.keys(REWARD_CATEGORIES);
+    await check('B', 'POST /api/rewards/categories: all 5 frozen, saved, trainer told', async () => {
+      const r = await d.post('/api/rewards/categories', Object.fromEntries(ids.map((id) => [id, false])));
+      assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+      assert(r.json.frozen.length === 5, `frozen ${r.json.frozen}`);
+      assert(ids.every((id) => settings().rewards_enabled[id] === false), 'not saved');
+      assert(m.pushed.some((x) => x.type === 'settings'), 'no settings push');
+      return { ok: true, detail: r.json.message };
+    });
+    await pyShowcase('B', 'categories', ['--settings', d.settingsFile, '--rewards', d.rewardsFile]);
+    await check('B', 'categories back on; rewards.json slider values untouched', async () => {
+      const before = JSON.stringify(rewards());
+      const r = await d.post('/api/rewards/categories', Object.fromEntries(ids.map((id) => [id, true])));
+      assert(r.status === 200 && r.json.frozen.length === 0, `HTTP ${r.status}`);
+      return { ok: JSON.stringify(rewards()) === before, detail: r.json.message };
+    });
+    await check('B', 'GET /api/rewards: 35 rewards with "?" help, 5 categories, Rush', async () => {
+      const r = await d.get('/api/rewards');
+      const meta = Object.entries(r.json.meta || {});
+      assert(meta.length === 35, `${meta.length} rewards`);
+      const noHelp = meta.filter(([, v]) => !v.help || !['description', 'recommended', 'tooLow', 'tooHigh'].every((f) => typeof v.help[f] === 'string' && v.help[f].length > 10));
+      assert(!noHelp.length, `no help: ${noHelp.map(([k]) => k).join(', ')}`);
+      assert(Object.keys(r.json.categories.meta).length === 5 && r.json.rush && r.json.rush.label === 'Relentless Rush', 'categories / rush');
+      return { ok: true, detail: '35 / 35 help entries' };
+    });
+    await check('B', 'POST /api/tuning/rush: saved, your other values kept', async () => {
+      const mine = await d.post('/api/rewards', { kill_win: 12.5 });
+      assert(mine.status === 200, `HTTP ${mine.status}`);
+      const r = await d.post('/api/tuning/rush');
+      assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+      const rw = rewards();
+      const wrong = Object.entries(RELENTLESS_RUSH.rewards).filter(([k, v]) => rw[k] !== v);
+      assert(!wrong.length, `not applied: ${wrong.map(([k]) => k).join(', ')}`);
+      assert(rw.kill_win === 12.5, `kill_win ${rw.kill_win}: your value was overwritten`);
+      const c = settings().combat;
+      assert(c.max_swing_reach === 3.65 && c.swing_aim_cone_deg === 52 && c.min_attack_charge === 0.85 && c.smart_swing_gate === true, JSON.stringify(c));
+      return { ok: true, detail: `${Object.keys(RELENTLESS_RUSH.rewards).length} rewards + 4 combat values; kill_win 12.5 kept` };
+    });
+    for (const n of [1, 20, 60]) {
+      await check('B', `POST /api/arenas {n: ${n}} with Auto on: saved, Auto switched off`, async () => {
+        m.setAutoOptimize(true, 8);
+        const s = settings();
+        s.auto_optimize.enabled = true;
+        fs.writeFileSync(d.settingsFile, JSON.stringify(s, null, 2));
+        assert(m.optimizer.enabled, 'Auto did not turn on');
+        const r = await d.post('/api/arenas', { n });
+        assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+        const after = settings();
+        assert(r.json.arenas === n && r.json.auto === false, JSON.stringify(r.json));
+        assert(after.parallel_arenas === n && after.auto_optimize.enabled === false, `saved ${after.parallel_arenas}, auto ${after.auto_optimize.enabled}`);
+        assert(!m.optimizer.enabled && m.arenaSetting === n, `live auto ${m.optimizer.enabled}, arenaSetting ${m.arenaSetting}`);
+        const st = await d.get('/api/state');
+        assert(st.json.arenas_setting === n, `frame arenas_setting ${st.json.arenas_setting}`);
+        return { ok: true, detail: r.json.message };
+      });
+    }
+    await check('B', 'POST /api/arenas {n: 0} / {n: 61} refused (400), nothing saved', async () => {
+      const before = fs.readFileSync(d.settingsFile, 'utf8');
+      const codes = [];
+      for (const n of [0, 61]) codes.push((await d.post('/api/arenas', { n })).status);
+      return { ok: codes.every((c) => c === 400) && fs.readFileSync(d.settingsFile, 'utf8') === before, detail: `HTTP ${codes.join(' / ')}` };
+    });
+  } finally {
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// ---- C: Bot Takeover ------------------------------------------------------------------------------------------------------
+/** A TakeoverSession whose bot is a mineflayer stub (no Minecraft): logs every call; the brain's Agent.act is stubbed too. */
+function takeoverSession() {
+  const { Vec3 } = require('vec3');
+  const demos = new HumanDemoRecorder({ ...DEF.demos, min_frames: 1 }, DEF.env, {});
+  const s = new TakeoverSession(DEF, { run() {}, idle: async () => {} }, () => false, { external: true, demos, record: false });
+  const calls = [];
+  const me = { type: 'player', username: s.agent.username, id: 1, position: new Vec3(0, 64, 0), yaw: 0, pitch: 0, onGround: true, velocity: new Vec3(0, 0, 0) };
+  const foe = { type: 'player', username: 'Steve', id: 7, position: new Vec3(0, 64, -2.5), yaw: Math.PI, pitch: 0, onGround: true, velocity: new Vec3(0, 0, 0) };
+  const control = {};
+  const bot = {
+    username: s.agent.username, entity: me, entities: { 1: me, 7: foe }, health: 20, food: 20, quickBarSlot: 0, controlState: control,
+    inventory: { slots: [], items: () => [] }, heldItem: null,
+    setControlState: (k, v) => {
+      control[k] = v;
+      calls.push(['control', k, v]);
+    },
+    clearControlStates: () => {
+      for (const k of Object.keys(control)) control[k] = false;
+      calls.push(['clear']);
+    },
+    look: async (yaw, pitch) => calls.push(['look', yaw, pitch]),
+    setQuickBarSlot: (n) => {
+      bot.quickBarSlot = n;
+      calls.push(['slot', n]);
+    },
+    activateItem: (off) => calls.push(['activate', off]),
+    deactivateItem: () => calls.push(['deactivate']),
+    entityAtCursor: () => (Math.abs(me.yaw) < 0.3 ? foe : null),
+    attack: (e) => calls.push(['attack', e.username]),
+    swingArm: () => calls.push(['swing']),
+    chat: (t) => calls.push(['chat', t]),
+    getControlState: (k) => !!control[k],
+  };
+  Object.assign(s.agent, { bot, alive: true, connected: true });
+  s.active = true;
+  const acted = [];
+  s.agent.act = (dec, target) => acted.push([dec.forward, target && target.username]);
+  s.agent.observe = () => ({ obs: new Array(OBS_DIM).fill(0.25) });
+  s.telemetry = () => [{ name: s.agent.username, team: 'TeamA', x: 0, y: 64, z: 0, yaw: 0, pitch: 0, hp: 20 }, { name: 'Steve', team: 'TeamB', x: 0, y: 64, z: -2.5, yaw: Math.PI, pitch: 0, hp: 20 }];
+  return { s, bot, calls, acted };
+}
+
+function takeoverManager(session) {
+  const m = lightManager({ arenaSetting: 0, count: 0 });
+  m.push = function push(msg) {
+    this.pushed.push(msg);
+    if (msg.type === 'mode' && msg.mode === 'play' && msg.takeover) Object.assign(this, { mode: 'play', takeover: true, play: session.s });
+    if (msg.type === 'mode' && msg.mode === 'idle') Object.assign(this, { mode: 'idle', takeover: false, play: null });
+    return true;
+  };
+  return m;
+}
+
+async function waitFor(fn, ms = 4000, step = 25) {
+  const end = Date.now() + ms;
+  for (;;) {
+    let v = false;
+    try {
+      v = await fn();
+    } catch (_) {
+      v = false;
+    }
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out');
+    await sleep(step);
+  }
+}
+
+async function testC() {
+  const root = projectRoot('c');
+  const sess = takeoverSession();
+  const m = takeoverManager(sess);
+  const d = await startViewer(root, m);
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    if (!chromium) {
+      await check('C', 'Playwright not installed (or --no-browser): HTTP-only takeover checks', () => ({ ok: true, detail: 'browser part skipped' }));
+      await check('C', 'POST /api/start {mode: takeover}: YOU drive', async () => {
+        const r = await d.post('/api/start', { mode: 'takeover', server: '127.0.0.1:25565', kit: 'sword' });
+        assert(r.status === 200, `HTTP ${r.status}: ${r.json.error}`);
+        return { ok: m.takeoverState().controller === 'human', detail: r.json.message };
+      });
+      await check('C', 'W via /api/takeover/input reaches the bot', async () => {
+        await d.post('/api/takeover/input', { keys: { forward: true } });
+        return { ok: sess.bot.controlState.forward === true };
+      });
+      await check('C', 'F7 (/api/takeover/control): AI brain drives, keys released', async () => {
+        const r = await d.post('/api/takeover/control', { to: 'toggle' });
+        return { ok: r.json.takeover.controller === 'brain' && sess.bot.controlState.forward === false, detail: r.json.message };
+      });
+    } else {
+      browser = await chromium.launch();
+      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+      await check('C', 'Chromium: Fight Bot > BOT TAKEOVER, panel shows YOU drive', async () => {
+        await page.goto(`http://127.0.0.1:${d.port}/`);
+        await page.waitForSelector('#go-fight', { state: 'visible', timeout: 10000 });
+        await page.click('#go-fight');
+        await page.waitForSelector('#fight-dialog:not([hidden])', { timeout: 5000 });
+        await page.click('#btn-takeover');
+        await page.waitForSelector('#takeover-panel:not([hidden])', { timeout: 5000 });
+        await waitFor(async () => (await page.textContent('#tk-who')) === 'YOU drive');
+        const start = m.pushed.find((x) => x.type === 'mode' && x.takeover);
+        assert(start && start.mode === 'play' && start.host === '127.0.0.1' && start.port === 25565, JSON.stringify(start));
+        return { ok: await page.evaluate(() => document.body.classList.contains('takeover-view')), detail: 'body.takeover-view, #tk-who "YOU drive"' };
+      });
+      await check('C', 'takeover frames: 3D view hidden, HUD frames at 50 Hz', async () => {
+        await waitFor(() => d.viewer._clients().length && d.viewer._clients().every((ws) => ws.view3d === false));
+        const plan = d.viewer.broadcastPlan();
+        const s0 = { ...d.viewer.broadcastStats };
+        await sleep(1000);
+        const sent = d.viewer.broadcastStats.hud - s0.hud + d.viewer.broadcastStats.full - s0.full;
+        return { ok: plan.hz === 50 && sent >= 30, detail: `plan ${plan.kind} ${plan.hz} Hz, ${sent} frames in 1 s` };
+      });
+      await check('C', 'keyboard W (held) and hotbar 3 reach the bot; W released', async () => {
+        await page.locator('#tk-pad').focus().catch(() => {});
+        await page.keyboard.down('KeyW');
+        await waitFor(() => sess.bot.controlState.forward === true);
+        await page.keyboard.press('Digit3');
+        await waitFor(() => sess.bot.quickBarSlot === 2);
+        await page.keyboard.up('KeyW');
+        await waitFor(() => sess.bot.controlState.forward === false);
+        return { ok: true, detail: 'forward true -> false, hotbar slot 3' };
+      });
+      await check('C', 'F7: AI BRAIN drives, held keys released', async () => {
+        await page.keyboard.down('KeyW');
+        await waitFor(() => sess.bot.controlState.forward === true);
+        await page.keyboard.press('F7');
+        await waitFor(() => sess.s.controller === 'brain');
+        await waitFor(async () => (await page.textContent('#tk-who')) === 'AI BRAIN drives');
+        assert(sess.bot.controlState.forward === false, 'W still held after the hand-over');
+        assert((await page.textContent('#tk-toggle')).includes('Take Back Control [F7]'), 'toggle label');
+        await page.keyboard.up('KeyW');
+        return { ok: sess.calls.some((c) => c[0] === 'clear'), detail: '#tk-toggle "Take Back Control [F7]"' };
+      });
+      await check('C', 'brain step: 43-field obs in, Agent.act out, your keys ignored', async () => {
+        const col = sess.s.collect();
+        assert(col.red[0].ready && col.red[0].obs.length === OBS_DIM && OBS_DIM === 43, `obs ${col.red[0].obs && col.red[0].obs.length}`);
+        sess.s.applyActions([[1, 0, 0, 0, 0, 4, 3, 0, 0]]);
+        assert(sess.acted.length === 1 && sess.acted[0][0] === true && sess.acted[0][1] === 'Steve', JSON.stringify(sess.acted));
+        const n = sess.calls.length;
+        await page.keyboard.down('KeyS');
+        await sleep(150);
+        await page.keyboard.up('KeyS');
+        await sleep(100);
+        return { ok: !sess.calls.slice(n).some((c) => c[0] === 'control' && c[1] === 'back'), detail: '43 fields, act(forward, Steve)' };
+      });
+      await check('C', 'F7 again: YOU drive, every key released, no browser errors', async () => {
+        await page.keyboard.press('F7');
+        await waitFor(() => sess.s.controller === 'human');
+        await waitFor(async () => (await page.textContent('#tk-who')) === 'YOU drive');
+        assert(sess.s.collect().red[0].ready === false, 'Python still gets observations');
+        assert(Object.values(sess.bot.controlState).every((v) => !v), JSON.stringify(sess.bot.controlState));
+        assert(!errors.length, errors.join(' | '));
+        return { ok: true, detail: `${sess.s.state().switches} hand-overs` };
+      });
+    }
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// ---- D: Screen Control ----------------------------------------------------------------------------------------------------
+async function testD() {
+  await pyShowcase('D', 'screen', ['--frames', '120']);
+}
+
+// ---- E: training --------------------------------------------------------------------------------------------------------------
+async function testE() {
+  await pyShowcase('E', 'ppo', ['--steps', '2048', '--arenas', '8']);
+  await pyShowcase('E', 'throughput', ['--arenas', '1,20,60', '--steps', '60']);
+  const root = projectRoot('e');
+  const m = lightManager({ mode: 'selfplay', speed: 'max' });
+  const d = await startViewer(root, m);
+  let built = 0;
+  const frame = d.viewer.frame.bind(d.viewer);
+  d.viewer.frame = (...a) => {
+    built += 1;
+    return frame(...a);
+  };
+  try {
+    await check('E', 'no dashboard client while training: 0 Hz, no frame built', async () => {
+      const s0 = { ...d.viewer.broadcastStats };
+      await sleep(1100);
+      const st = d.viewer.broadcastStats;
+      const ok = built === 0 && st.full === s0.full && st.hud === s0.hud && st.skipped - s0.skipped >= 3;
+      return { ok, detail: `${st.skipped - s0.skipped} polls skipped (250 ms), ${built} frames built` };
+    });
+    await check('E', 'client connects: 5 Hz frames at Max; leaves: back to 0 Hz', async () => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:${d.port}/ws`);
+      let got = 0;
+      ws.on('message', () => (got += 1));
+      await new Promise((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      await sleep(1100);
+      const plan = d.viewer.broadcastPlan();
+      ws.close();
+      await waitFor(() => d.viewer._clients().length === 0);
+      const b0 = built;
+      await sleep(600);
+      return { ok: got >= 4 && plan.kind === 'full' && plan.hz === 5 && built === b0, detail: `${got} frames in 1.1 s at ${plan.hz} Hz, then ${built - b0} built` };
+    });
+  } finally {
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// ---- report ---------------------------------------------------------------------------------------------------------------
+function pad(s, n) {
+  s = String(s);
+  return s.length > n ? `${s.slice(0, n - 1)}~` : s + ' '.repeat(n - s.length);
+}
+
+async function main() {
+  const t0 = Date.now();
+  const models = path.join(ROOT, 'models');
+  const before = fingerprint(models);
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE };
+  say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
+  for (const [id, fn] of Object.entries(run)) {
+    if (ONLY && !ONLY.includes(id)) continue;
+    say(`Test ${id}: ${GROUPS[id]}`);
+    const g0 = Date.now();
+    try {
+      await fn();
+    } catch (err) {
+      results.push({ group: id, name: `Test ${id} crashed`, ok: false, detail: String(err && err.stack ? err.stack : err).slice(0, 400), ms: Date.now() - g0 });
+      say(`  FAIL  ${id}  crashed: ${err && err.stack ? err.stack : err}`);
+    }
+    groupMs[id] = Date.now() - g0;
+    say('');
+  }
+  const g0 = Date.now();
+  await check('G', 'repository models/ byte-for-byte unchanged, 0 .zip', () => {
+    const after = fingerprint(models);
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((f) => before[f] !== after[f]);
+    const zips = Object.keys(after).filter((f) => /\.zip$/i.test(f));
+    return { ok: !changed.length && !zips.length, detail: changed.length ? `changed: ${changed.join(', ')}` : zips.length ? `zips: ${zips.join(', ')}` : `${Object.keys(after).length} files, 0 .zip` };
+  });
+  groupMs.G = Date.now() - g0;
+
+  const seconds = (Date.now() - t0) / 1000;
+  const passed = results.filter((r) => r.ok).length;
+  const failed = results.length - passed;
+  if (JSON_OUT) {
+    const groups = Object.fromEntries(Object.keys(groupMs).map((g) => [g, { title: GROUPS[g], ms: groupMs[g], passed: results.filter((r) => r.group === g && r.ok).length, total: results.filter((r) => r.group === g).length }]));
+    console.log(JSON.stringify({ passed, failed, seconds, groups, checks: results }));
+  } else {
+    const line = `+------+${'-'.repeat(68)}+--------+----------+`;
+    console.log(line);
+    console.log(`| Test | ${pad('Check', 66)} | Result |     Time |`);
+    console.log(line);
+    for (const r of results) console.log(`| ${pad(r.group, 4)} | ${pad(r.name, 66)} | ${r.ok ? 'PASS  ' : 'FAIL  '} | ${(r.ms === null ? '"' : `${r.ms} ms`).padStart(8)} |`);
+    console.log(line);
+    for (const g of Object.keys(groupMs)) {
+      const rows = results.filter((r) => r.group === g);
+      console.log(`  ${g}  ${pad(GROUPS[g], 52)} ${rows.filter((r) => r.ok).length}/${rows.length} passed  ${(groupMs[g] / 1000).toFixed(1)} s`);
+    }
+    console.log(`\nShowcase: ${passed}/${results.length} checks passed, ${failed} failed, in ${seconds.toFixed(1)} s`);
+    for (const r of results.filter((x) => !x.ok)) console.log(`  FAILED ${r.group} ${r.name}: ${r.detail}`);
+  }
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

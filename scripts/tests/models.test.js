@@ -56,7 +56,7 @@ test('create asks Python for a fresh brain and refuses duplicates', async () => 
     return { code: 0, stdout: '', stderr: '' };
   };
   assert.strictEqual(await m.create('fresh', ok), 'fresh');
-  assert.deepStrictEqual(args, ['-m', 'rl.brains', 'create', 'fresh']);
+  assert.deepStrictEqual(args, ['-m', 'rl.brains', 'create', 'fresh', '--models-dir', dir], 'the brain lands in this Models folder, never the configured one');
   await assert.rejects(m.create('fresh', ok), /already exists/);
   await assert.rejects(m.create('nope', async () => ({ code: 1, stdout: '', stderr: 'No module named torch' })), /could not create the brain: No module named torch/);
 });

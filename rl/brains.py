@@ -1081,9 +1081,15 @@ def main(argv=None) -> None:
     p = argparse.ArgumentParser(description="Brain folder tools")
     p.add_argument("cmd", choices=["list", "migrate", "verify", "inspect", "create", "select", "rename", "duplicate", "delete", "restore", "purge", "skills", "skill-mode", "skill-reset", "peak"])
     p.add_argument("args", nargs="*", help="inspect [brain] | peak <brain> [new name] | create <name> | select <brain> [sparring opponent|-] | rename <old> <new> | duplicate <src> [copy] | delete <name> | restore <trash id> | purge <trash id> | skills <brain> | skill-mode <brain> <skill> <active|frozen|off> | skill-reset <brain> <skill>")
+    p.add_argument("--models-dir", help="the brain store to use (default: storage.model_dir in config/settings.json); the dashboard "
+                   "passes its own folder so a brain is always created where it looks for it")
     args = p.parse_args(argv)
     settings = load_settings()
-    store = ensure_brains(settings)
+    if args.models_dir:
+        store = BrainStore(Path(args.models_dir))
+        store.dir.mkdir(parents=True, exist_ok=True)
+    else:
+        store = ensure_brains(settings)
     try:
         if args.cmd == "list":
             for b in store.list():

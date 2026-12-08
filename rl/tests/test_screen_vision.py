@@ -451,3 +451,36 @@ class Standby(unittest.TestCase):
         row, seen, _ = screen_step(ctl)
         self.assertTrue(seen, "after F8 the brain gets the observation")
         self.assertEqual(len(row), OBS_DIM)
+
+
+class ShrinkCache(unittest.TestCase):
+    """The previous frame's detection-size copy is reused (one INTER_AREA resize per frame instead of two), with identical
+    results, and never for a buffer whose pixels changed in place."""
+
+    def test_same_detection_with_and_without_the_cache(self):
+        import rl.screen_vision as sv
+
+        a, b = scene((420, 150, 200)), scene((440, 152, 200))
+        sv.detect_target(a)
+        cached = sv.detect_target(b, prev_frame=a)
+        sv._LAST_SMALL.update(src=None, key=None, small=None)
+        fresh = sv.detect_target(b, prev_frame=a)
+        self.assertIsNotNone(fresh)
+        self.assertEqual(cached, fresh, "identical box and score")
+
+    def test_a_buffer_changed_in_place_is_shrunk_again(self):
+        import rl.screen_vision as sv
+
+        cv2 = sv._cv2()
+        a = scene((420, 150, 200))
+        sv.detect_target(a)
+        a[:] = scene((300, 150, 200))  # a capture that reuses its buffer
+        seen = []
+        real = sv._evidence
+        sv._evidence = lambda small, prev: seen.append(prev) or real(small, prev)
+        try:
+            sv.detect_target(scene((310, 150, 200)), prev_frame=a)
+        finally:
+            sv._evidence = real
+        want = cv2.resize(a, (seen[0].shape[1], seen[0].shape[0]), interpolation=cv2.INTER_AREA)
+        self.assertTrue(np.array_equal(seen[0], want), "the changed pixels were shrunk again, not the stale copy")

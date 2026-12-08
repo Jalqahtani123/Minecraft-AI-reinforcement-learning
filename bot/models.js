@@ -238,7 +238,7 @@ class Models {
   async create(name, run = runPython) {
     const folder = this.folder(name);
     if (fs.existsSync(folder)) throw fail(409, `a brain called "${name}" already exists`);
-    const r = await run(['-m', 'rl.brains', 'create', String(name)]);
+    const r = await run(['-m', 'rl.brains', 'create', String(name), '--models-dir', this.dir]); // Python writes where this store looks
     if (r.code !== 0 || !this.has(name)) {
       const why = (r.stderr || r.stdout || '').trim().split('\n').filter((l) => !/^Picked up|^\[brains\]/.test(l)).pop() || 'Python / PyTorch is not set up yet (run UPDATE_REPAIR.bat, or ./update-repair.sh on Linux / macOS)';
       throw fail(500, `could not create the brain: ${why}`);

@@ -295,11 +295,21 @@ def as_bgr(frame) -> np.ndarray | None:
     return np.ascontiguousarray(f)
 
 
+# The last frame's detection-size copy: the next call gets that frame back as `prev_frame`, so it is not shrunk twice (the
+# INTER_AREA resize is the most expensive step at 120+ FPS). Reused only for the very same array with the same pixels.
+_LAST_SMALL: dict = {"src": None, "key": None, "small": None}
+
+
+def _fingerprint(f: np.ndarray) -> bytes:
+    return f[:: max(1, f.shape[0] // 7), :: max(1, f.shape[1] // 11)].tobytes()
+
+
 def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_width: int = 320,
                   prev_frame: np.ndarray | None = None) -> Detection | None:
     """Best humanoid silhouette in a BGR frame (H x W x 3, uint8), or None. Boxes are in the frame's own pixels.
     Cues: strong edges, weak vertical gradients, skin colour and motion against `prev_frame` (any subset may be missing)."""
     cv2 = _cv2()
+    frame_in, prev_in = frame, prev_frame
     frame, prev_frame = as_bgr(frame), as_bgr(prev_frame)
     if frame is None:
         return None
@@ -311,7 +321,15 @@ def detect_target(frame: np.ndarray, require_nameplate: bool = False, detect_wid
 
     small = shrink(frame)
     h, w = small.shape[:2]
-    ev = _evidence(small, None if prev_frame is None else shrink(prev_frame))
+    prev_small = None
+    if prev_frame is not None:
+        c = _LAST_SMALL
+        if c["src"] is prev_in and c["key"] == (prev_frame.shape, scale, _fingerprint(prev_frame)):
+            prev_small = c["small"]
+        else:
+            prev_small = shrink(prev_frame)
+    _LAST_SMALL.update(src=frame_in, key=(frame.shape, scale, _fingerprint(frame)), small=small)
+    ev = _evidence(small, prev_small)
     gray = ev["gray"]
     combined = ev["strong"] | ev["weak"] | ev["skin"] | ev["motion"] | ev["fg"]
     k = max(3, int(h * 0.025) | 1)

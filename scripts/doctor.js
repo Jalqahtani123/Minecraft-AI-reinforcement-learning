@@ -165,7 +165,8 @@ function pythonFor(root = ROOT) {
   return fs.existsSync(venv) ? venv : isWin ? 'python' : 'python3';
 }
 
-/** CPU / RAM from the OS; with `torch` the PyTorch build (python -m rl.device --json). Never throws. */
+/** CPU / RAM from the OS; with `torch` the PyTorch build (python -m rl.device --json). Never throws. `root` is the code
+ *  folder the probe runs in (where rl/ lives), not the folder being checked. */
 function hardware({ root = ROOT, torch = true, run = spawnSync, timeoutMs = PROBE_TIMEOUT_MS } = {}) {
   const cpus = os.cpus() || [];
   const out = {
@@ -204,7 +205,7 @@ function runDoctor(opts = {}) {
   const settings = defaults.readObject(path.join(root, 'config', 'settings.json')) || defaults.loadDefaults('settings', path.join(root, 'config'));
   const models = scanModels(root, { check, now: opts.now || Date.now() });
   const server = tuneServer(root, settings, { check });
-  const hw = hardware({ root, torch: !opts.quick, run: opts.run });
+  const hw = hardware({ torch: !opts.quick, run: opts.run }); // probed with this checkout's rl/, whatever folder is checked
   const warnings = [];
   for (const z of models.zips) warnings.push(`${z}: a .zip inside models/ (left as it is: the bot never moves, extracts or deletes zips; delete or move it yourself if you do not need it)`);
   for (const t of check ? models.tmps : []) warnings.push(`${t}: an interrupted save (.tmp older than 15 minutes); run npm run doctor to move it to replays/quarantine/`);
