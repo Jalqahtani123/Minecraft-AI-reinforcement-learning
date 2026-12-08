@@ -7,6 +7,14 @@ const { MsptTracker } = require('./pacer');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** [[a1, a2, a3], [b1, b2]] -> [a1, b1, a2, b2, a3]: every list keeps its own order. */
+function interleave(lists) {
+  const out = [];
+  const n = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < n; i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
 /**
  * The op'd `Referee` bot: builds arenas, teleports/heals fighters and listens for `!bot` chat.
  * Ops are exempt from vanilla's chat-spam kick, which is why it must be opped.
@@ -78,6 +86,38 @@ class Referee {
 
   run(cmd) {
     this.queue.push(cmd.startsWith('/') ? cmd : `/${cmd}`);
+    this._pump();
+  }
+
+  /**
+   * Batched arena reset: several arenas that reset on the same event-loop tick (round ends are usually synchronous across
+   * 20-60 arenas) send their command lists here. They are merged into ONE ordered batch: commands identical to ones already
+   * waiting in the queue are dropped, and the lists are interleaved position by position (every arena's cobweb clear, then every arena's entity
+   * clear, ... in each arena's own order), so the heavy /fill and /kill commands are spread across the batch instead of piling
+   * up in one server tick, and all arenas wait on one idle() instead of N interleaved ones. Resolves when the batch was sent.
+   */
+  resetBatch(cmds) {
+    if (!this._batch) {
+      this._batch = { lists: [], promise: null };
+      const batch = this._batch;
+      batch.promise = new Promise((resolve) => setImmediate(() => {
+        if (this._batch === batch) this._batch = null;
+        this.runBatch(interleave(batch.lists));
+        this.idle().then(resolve);
+      }));
+    }
+    this._batch.lists.push(cmds.map((c) => (c.startsWith('/') ? c : `/${c}`)));
+    return this._batch.promise;
+  }
+
+  /** Queue a list of commands as one contiguous group; a command identical to one still waiting from BEFORE the batch is not
+   *  sent twice (repeats inside the batch, such as two identical kit items, are kept). */
+  runBatch(cmds) {
+    const pending = new Set(this.queue);
+    for (const raw of cmds) {
+      const cmd = raw.startsWith('/') ? raw : `/${raw}`;
+      if (!pending.has(cmd)) this.queue.push(cmd);
+    }
     this._pump();
   }
 
@@ -214,4 +254,4 @@ const WORLD_RULES = [
   'log_admin_commands false',
 ];
 
-module.exports = { Referee, NullReferee, WORLD_RULES };
+module.exports = { interleave, Referee, NullReferee, WORLD_RULES };

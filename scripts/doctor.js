@@ -9,6 +9,11 @@
 //                replays/quarantine/<time>/models/... (kept, never deleted). --check only reports it.
 //   config/      self-heal (bot/defaults.js ensureConfig): a missing / unreadable file is recreated (an unreadable one is kept as
 //                <name>.broken), newer default keys are merged, your values are kept
+//   settings     an out-of-range parallel_arenas / auto_optimize.max_arenas in config/settings.json is clamped to 1-60 (a value
+//                that is not a number becomes 20 / 60); valid values are never changed
+//   contract     every brain's metadata.json (models/<name>/ with weights.pt, default_brain and yours) must describe the frozen
+//                network: 172 inputs, heads [3,3,2,2,2,9,7,2,10], pi / vf [256, 256]. Read only: a mismatch is a warning, the
+//                brain is never touched (python -m rl.brains inspect <brain> proves a strict load)
 //   PaperMC      local_server/: view-distance = max(2, ceil(arenas.width * 1.45 / 16)) and the low-MSPT tuning
 //                (scripts/setup_local_server.js tuneServerFiles: the same patch every PaperMC start applies)
 //   hardware     CPU cores / model and RAM; the full run also asks PyTorch for CUDA / Intel XPU / Apple MPS / DirectML
@@ -32,6 +37,88 @@ const MAX_DEPTH = 8;
 const PROBE_TIMEOUT_MS = 30000;
 const isWin = process.platform === 'win32';
 const rel = (root, p) => path.relative(root, p).split(path.sep).join('/');
+const CONTRACT = Object.freeze({ obs_shape: [172], action_dims: [3, 3, 2, 2, 2, 9, 7, 2, 10], net_arch: [256, 256] });
+const MAX_ARENAS = 60;
+const DEFAULT_ARENAS = 20;
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** An integer arena count clamped to 1-60 (anything that is not a number becomes `fallback`). */
+function clampArenas(v, fallback = DEFAULT_ARENAS) {
+  const n = Number(v);
+  if (v === null || v === '' || typeof v === 'boolean' || !Number.isFinite(n)) return fallback;
+  return Math.min(MAX_ARENAS, Math.max(1, Math.round(n)));
+}
+
+/** config/settings.json: clamps parallel_arenas and auto_optimize.max_arenas to 1-60 (only invalid values change). */
+function clampSettings(root = ROOT, { check = false } = {}) {
+  const file = path.join(root, 'config', 'settings.json');
+  const settings = defaults.readObject(file);
+  const out = { clamped: [] };
+  if (!settings) return out;
+  const n = clampArenas(settings.parallel_arenas);
+  if (settings.parallel_arenas !== undefined && settings.parallel_arenas !== n) out.clamped.push(['parallel_arenas', settings.parallel_arenas, n]);
+  const ao = settings.auto_optimize;
+  if (isObj(ao) && ao.max_arenas !== undefined && ao.max_arenas !== clampArenas(ao.max_arenas, MAX_ARENAS)) {
+    out.clamped.push(['auto_optimize.max_arenas', ao.max_arenas, clampArenas(ao.max_arenas, MAX_ARENAS)]);
+  }
+  if (out.clamped.length && !check) {
+    defaults.updateSettings(file, (st) => {
+      for (const [key, , v] of out.clamped) {
+        if (key === 'parallel_arenas') st.parallel_arenas = v;
+        else st.auto_optimize = { ...(st.auto_optimize || {}), max_arenas: v };
+      }
+    });
+  }
+  out.lines = out.clamped.map(([k, from, to]) => `${k} ${JSON.stringify(from)} -> ${to}`);
+  return out;
+}
+
+/** The network contract a metadata.json describes: null = it does not say (nothing to compare). */
+function brainSignature(meta) {
+  const sig = isObj(meta && meta.shape_signature) ? meta.shape_signature : null;
+  if (!sig) return null;
+  const arch = sig.net_arch;
+  const pi = Array.isArray(arch) ? arch : isObj(arch) ? arch.pi : null;
+  const vf = isObj(arch) ? arch.vf : pi;
+  return { obs_shape: sig.obs_shape || null, action_dims: sig.action_dims || null, pi: pi || null, vf: vf || null };
+}
+
+/** Mismatched contract fields of a metadata.json (empty = it matches or says nothing). */
+function contractProblems(meta) {
+  const s = brainSignature(meta);
+  if (!s) return [];
+  const bad = [];
+  if (s.obs_shape && !same(s.obs_shape.map(Number), CONTRACT.obs_shape)) bad.push(`inputs ${JSON.stringify(s.obs_shape)} (want [172])`);
+  if (s.action_dims && !same(s.action_dims.map(Number), CONTRACT.action_dims)) bad.push(`action heads ${JSON.stringify(s.action_dims)} (want [3,3,2,2,2,9,7,2,10])`);
+  for (const [k, v] of [['pi', s.pi], ['vf', s.vf]]) if (v && !same(v.map(Number), CONTRACT.net_arch)) bad.push(`${k} ${JSON.stringify(v)} (want [256,256])`);
+  return bad;
+}
+
+/** Every brain in models/ (a folder with weights.pt) against the frozen contract. Read only. */
+function checkContracts(root = ROOT) {
+  const dir = path.join(root, 'models');
+  const out = { brains: [], mismatched: [], unreadable: [], unsigned: [] };
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (_) {
+    return out;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('.') || e.name === 'trash_backups') continue;
+    if (!fs.existsSync(path.join(dir, e.name, 'weights.pt'))) continue;
+    out.brains.push(e.name);
+    const meta = defaults.readObject(path.join(dir, e.name, 'metadata.json'));
+    if (!meta) out.unreadable.push(e.name);
+    else if (!brainSignature(meta)) out.unsigned.push(e.name);
+    else {
+      const bad = contractProblems(meta);
+      if (bad.length) out.mismatched.push(`${e.name}: ${bad.join(', ')}`);
+    }
+  }
+  return out;
+}
 
 /** Creates the folders the bot writes into. Returns {created: [...], failed: [...]} (relative paths). */
 function ensureFolders(root = ROOT, { check = false } = {}) {
@@ -202,6 +289,8 @@ function runDoctor(opts = {}) {
   const t0 = Date.now();
   const folders = ensureFolders(root, { check });
   const config = healConfig(root, { check });
+  const clamp = clampSettings(root, { check });
+  const contract = checkContracts(root);
   const settings = defaults.readObject(path.join(root, 'config', 'settings.json')) || defaults.loadDefaults('settings', path.join(root, 'config'));
   const models = scanModels(root, { check, now: opts.now || Date.now() });
   const server = tuneServer(root, settings, { check });
@@ -210,6 +299,9 @@ function runDoctor(opts = {}) {
   for (const z of models.zips) warnings.push(`${z}: a .zip inside models/ (left as it is: the bot never moves, extracts or deletes zips; delete or move it yourself if you do not need it)`);
   for (const t of check ? models.tmps : []) warnings.push(`${t}: an interrupted save (.tmp older than 15 minutes); run npm run doctor to move it to replays/quarantine/`);
   for (const p of config.problems) warnings.push(p);
+  for (const l of check ? clamp.lines || [] : []) warnings.push(`config/settings.json: ${l} needed (out of range)`);
+  for (const b of contract.mismatched) warnings.push(`models/${b} does not match the frozen contract (the brain was not touched)`);
+  for (const b of contract.unreadable) warnings.push(`models/${b}/metadata.json is unreadable (the brain was not touched; python -m rl.brains verify)`);
   for (const e of models.errors) warnings.push(`could not quarantine ${e}`);
   if (server.error) warnings.push(`local_server/: ${server.error}`);
   if (hw.torch && !hw.torch.torch) warnings.push(`PyTorch: ${hw.torch.error || 'not installed'} (run UPDATE_REPAIR.bat / ./update-repair.sh)`);
@@ -219,6 +311,8 @@ function runDoctor(opts = {}) {
     check,
     folders,
     config,
+    clamp,
+    contract,
     models,
     server,
     hardware: hw,
@@ -241,6 +335,9 @@ function formatReport(r) {
   const f = r.folders;
   lines.push(`  folders   ${f.created.length ? `created ${f.created.join(', ')}` : f.missing.length ? `missing ${f.missing.join(', ')}` : 'models/, config/, replays/, replays/human_demos/ OK'}${f.failed.length ? `; FAILED ${f.failed.join('; ')}` : ''}`);
   lines.push(`  config    ${r.config.repaired.length ? r.config.repaired.join('; ') : r.config.problems.length ? r.config.problems.join('; ') : 'settings / rewards OK (your values kept)'}`);
+  if (r.clamp && r.clamp.lines && r.clamp.lines.length && !r.check) lines.push(`  settings  clamped ${r.clamp.lines.join('; ')}`);
+  const c = r.contract || { brains: [], mismatched: [], unreadable: [], unsigned: [] };
+  lines.push(`  contract  ${c.brains.length ? `${c.brains.length - c.mismatched.length - c.unreadable.length}/${c.brains.length} brain(s) match 172 inputs, heads [3,3,2,2,2,9,7,2,10], [256, 256]${c.unsigned.length ? ` (${c.unsigned.length} without a signature: checked on load)` : ''}` : 'no brain in models/ yet'}`);
   const m = r.models;
   lines.push(`  models/   ${m.zips.length} .zip, ${m.tmps.length} stale .tmp${m.quarantined.length ? ` (moved to ${m.quarantine_dir}/)` : ''}${m.fresh_tmps.length ? `, ${m.fresh_tmps.length} recent .tmp left alone` : ''}`);
   const s = r.server;
@@ -261,6 +358,7 @@ function quickDoctor(root = ROOT, log = console.log, { check = false } = {}) {
     const r = runDoctor({ root, quick: true, check });
     const said = [];
     if (r.folders.created.length) said.push(`created ${r.folders.created.join(', ')}`);
+    if (!check && r.clamp.lines && r.clamp.lines.length) said.push(`clamped config/settings.json ${r.clamp.lines.join('; ')}`);
     if (r.models.quarantined.length) said.push(`moved ${r.models.quarantined.length} interrupted save(s) out of models/ to ${r.models.quarantine_dir}/`);
     for (const w of r.warnings) said.push(w);
     for (const line of said) log(`[doctor] ${line}`);
@@ -271,7 +369,7 @@ function quickDoctor(root = ROOT, log = console.log, { check = false } = {}) {
   }
 }
 
-module.exports = { runDoctor, quickDoctor, formatReport, ensureFolders, scanModels, healConfig, tuneServer, hardware, suggestRam, viewDistanceFor, FOLDERS, STALE_TMP_MS };
+module.exports = { runDoctor, quickDoctor, formatReport, ensureFolders, scanModels, healConfig, clampSettings, clampArenas, checkContracts, contractProblems, brainSignature, tuneServer, hardware, suggestRam, viewDistanceFor, CONTRACT, FOLDERS, STALE_TMP_MS };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);

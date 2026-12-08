@@ -293,7 +293,10 @@ const CANONICAL_SETTINGS = deepFreeze({
     "enabled": false,
     "min_arenas": 2,
     "max_arenas": 60,
-    "window_s": 15
+    "window_s": 15,
+    "mspt_target_ms": 2.2,
+    "mspt_up_ms": 1.8,
+    "mspt_down_ms": 2.8
   },
   "gauntlet": {
     "matches_per_archetype": 10,
@@ -460,12 +463,16 @@ function mergeMissing(local, defaults) {
 // shipped default is replaced by the new default (missed_swing -0.05 -> missed_swing_penalty). The old key is removed.
 const LEGACY_REWARD_KEYS = { missed_swing: ['missed_swing_penalty', -0.05] };
 
-// Changed reward defaults: key -> the old shipped default. A user's rewards.json that still holds exactly the old default gets the
-// new one (Relentless Rush, see RELENTLESS_RUSH in bot/rewards.js); a value tuned by hand is kept. Pairs that must stay ordered
-// (spacing_min <= spacing_max, early_swing_penalty < missed_swing_penalty) are only moved when the result still is.
+// Changed reward defaults: key -> every old shipped default (a list). A user's rewards.json that still holds exactly an old
+// default gets the current one (Relentless Rush, see RELENTLESS_RUSH in bot/rewards.js); a value tuned by hand is kept. The
+// second value of a list is the short-lived rebalance that was briefly shipped on main (commit 2299642, merged into these
+// defaults). Pairs that must stay ordered (spacing_min <= spacing_max, early_swing_penalty < missed_swing_penalty) are only
+// moved when the result still is.
 const LEGACY_REWARD_DEFAULTS = {
-  hit_landed: 1.3, forward_pressure_bonus: 0.45, close_engagement_bonus: 0.03, missed_swing_penalty: -0.18, early_swing_penalty: -0.28,
-  spacing_min: 2.75, spacing_max: 3.15,
+  hit_landed: [1.3], forward_pressure_bonus: [0.45], close_engagement_bonus: [0.03], missed_swing_penalty: [-0.18], early_swing_penalty: [-0.28],
+  spacing_min: [2.75], spacing_max: [3.15],
+  combo_2_bonus: [1.1], combo_3_bonus: [1.65], combo_4_bonus: [2.2], w_tap_combo_bonus: [1.35], hit_select_bonus: [0.35],
+  facing_away_per_tick: [-0.08], passive_stall_per_s: [-0.35], stall_grace_s: [1.5], damage_taken: [-0.55],
 };
 const ORDERED_REWARD_PAIRS = [['spacing_min', 'spacing_max', (a, b) => a <= b], ['early_swing_penalty', 'missed_swing_penalty', (a, b) => a < b]];
 
@@ -480,8 +487,8 @@ function migrateLegacyRewards(local, defaults = CANONICAL_REWARDS) {
     n += 1;
   }
   const before = {};
-  for (const [key, oldDefault] of Object.entries(LEGACY_REWARD_DEFAULTS)) {
-    if (local[key] !== oldDefault || defaults[key] === undefined || defaults[key] === oldDefault) continue;
+  for (const [key, olds] of Object.entries(LEGACY_REWARD_DEFAULTS)) {
+    if (!olds.includes(local[key]) || defaults[key] === undefined || olds.includes(defaults[key])) continue;
     before[key] = local[key];
     local[key] = defaults[key];
   }

@@ -373,4 +373,8 @@ def make_overlay(settings: dict, env=None, platform: str | None = None, tk_modul
             return null
     if cfg["mode"] == "full" and not (platform or sys.platform).startswith("win"):
         cfg["mode"] = "pill"  # no colour-key transparency here: a full canvas would hide the game
-    return ScreenOverlay(cfg, tk_module)
+    try:
+        return ScreenOverlay(cfg, tk_module)
+    except Exception as exc:  # noqa: BLE001 - the HUD is optional: Screen Control always goes on without it
+        null.reason = f"overlay unavailable ({type(exc).__name__})"
+        return null

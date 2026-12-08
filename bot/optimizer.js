@@ -11,13 +11,21 @@
 // (default 2-60, both clamped to 1-60), never more than the arenas that are connected. Picking a number in the Arenas dropdown
 // (or - / +) switches the optimizer off (POST /api/arenas); Auto switches it back on.
 //
+// MSPT guard (auto_optimize.mspt_*): with a live PaperMC /mspt reading the climber maximises total Steps/s (active arenas x
+// measured TPS) while keeping MSPT at or under mspt_target_ms (2.2 ms, 400 TPS leaves 2.5 ms per tick):
+//   MSPT > mspt_down_ms (2.8)          scale down by `step` at once, whatever EQT says
+//   mspt_target_ms < MSPT <= 2.8       scale down smoothly, one arena per window
+//   mspt_up_ms (1.8) <= MSPT <= 2.2    hill-climb on EQT but never add arenas (the server is at its budget)
+//   MSPT < 1.8 and the TPS healthy     hill-climb freely (more arenas are allowed)
+// Without an MSPT reading (an external server) it is the plain EQT hill-climb.
+//
 // "Soft parking": the arena count Python trains on does not change (no restart, no reconnects). A parked arena ends its
 // round (reason 'parked', a truncation), its fighters let go of their keys and it reports not-ready filler ticks until
 // it is unparked, which starts a fresh round.
 
 const { MAX_ARENAS } = require('./counts');
 
-const DEFAULTS = { enabled: false, min_arenas: 2, max_arenas: MAX_ARENAS, window_s: 15, step: 2 };
+const DEFAULTS = { enabled: false, min_arenas: 2, max_arenas: MAX_ARENAS, window_s: 15, step: 2, mspt_target_ms: 2.2, mspt_up_ms: 1.8, mspt_down_ms: 2.8 };
 const clampArenas = (v, fallback) => (Number.isFinite(Number(v)) ? Math.min(MAX_ARENAS, Math.max(1, Math.round(Number(v)))) : fallback);
 
 class ArenaOptimizer {
@@ -77,8 +85,21 @@ class ArenaOptimizer {
     return { sps, vhf, eqt: sps * vhf };
   }
 
-  /** Timer: at the end of each window decide the next active count. Returns the new count when it changed, else null. */
-  update(now, connected, paused = false) {
+  /** What the live MSPT allows this window: 'down_fast' | 'down' | 'hold_up' (no more arenas) | 'free' (null mspt = 'free'). */
+  msptBand(mspt, tpsHealthy = true) {
+    const c = this.cfg;
+    if (!Number.isFinite(mspt) || mspt === null) return 'free';
+    if (mspt > c.mspt_down_ms) return 'down_fast';
+    if (mspt > c.mspt_target_ms) return 'down';
+    if (mspt >= c.mspt_up_ms || !tpsHealthy) return 'hold_up';
+    return 'free';
+  }
+
+  /**
+   * Timer: at the end of each window decide the next active count. Returns the new count when it changed, else null.
+   * `load` = {mspt (live PaperMC ms/tick or null), tpsHealthy (measured TPS >= 90 % of the target)}.
+   */
+  update(now, connected, paused = false, load = {}) {
     if (!this.enabled) return null;
     if (this.windowStart === null) this._resetWindow(now);
     if (paused) {
@@ -95,15 +116,25 @@ class ArenaOptimizer {
       this.active = cur;
       return null; // nothing stepped (reconnects, resets): no verdict
     }
-    this.history.push({ t: now, active: cur, eqt: Math.round(m.eqt * 10) / 10, sps: Math.round(m.sps * 10) / 10, vhf: Math.round(m.vhf * 1000) / 1000 });
+    const mspt = load && Number.isFinite(load.mspt) ? load.mspt : null;
+    const band = this.msptBand(mspt, !load || load.tpsHealthy !== false);
+    this.history.push({ t: now, active: cur, eqt: Math.round(m.eqt * 10) / 10, sps: Math.round(m.sps * 10) / 10, vhf: Math.round(m.vhf * 1000) / 1000, mspt, band });
     if (this.history.length > 40) this.history.shift();
     if (!this.best || m.eqt > this.best.eqt) this.best = { active: cur, eqt: m.eqt };
     if (this.prev && m.eqt < this.prev.eqt * 0.98) this.dir = -this.dir; // worse than the last setting: turn around
     this.prev = { active: cur, eqt: m.eqt };
-    let next = cur + this.dir * this.cfg.step;
-    if (next > hi || next < lo) {
-      this.dir = -this.dir;
+    let next;
+    if (band === 'down_fast' || band === 'down') {
+      this.dir = -1; // over the MSPT budget: shed arenas (fast above 2.8 ms, one at a time above 2.2 ms)
+      next = cur - (band === 'down_fast' ? this.cfg.step : 1);
+    } else {
+      if (band === 'hold_up' && this.dir > 0) this.dir = -1; // at the MSPT budget: explore downward only
       next = cur + this.dir * this.cfg.step;
+      if (next > hi || next < lo) {
+        this.dir = -this.dir;
+        next = cur + this.dir * this.cfg.step;
+      }
+      if (band === 'hold_up') next = Math.min(next, cur);
     }
     next = Math.min(hi, Math.max(lo, next));
     const changed = next !== this.active ? next : null;
@@ -120,6 +151,9 @@ class ArenaOptimizer {
       eqt: last ? last.eqt : null,
       sps: last ? last.sps : null,
       vhf: last ? last.vhf : null,
+      mspt: last ? last.mspt : null,
+      band: last ? last.band : null,
+      mspt_target_ms: this.cfg.mspt_target_ms,
       best: this.best ? { active: this.best.active, eqt: Math.round(this.best.eqt * 10) / 10 } : null,
       window_s: this.cfg.window_s,
     };

@@ -667,6 +667,7 @@ module.exports = String.raw`<!doctype html>
 <dialog id="confirm-dialog" aria-labelledby="confirm-title">
   <h3 id="confirm-title">Are you sure?</h3>
   <p id="confirm-text"></p>
+  <input id="confirm-input" type="text" autocomplete="off" spellcheck="false" hidden>
   <div class="buttons"><button id="confirm-cancel" class="ghost" type="button">Cancel</button><button id="confirm-ok" class="danger" type="button">Confirm</button></div>
 </dialog>
 <dialog id="pin-dialog">

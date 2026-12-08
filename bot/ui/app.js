@@ -538,6 +538,7 @@ document.querySelectorAll('[data-layer]').forEach((cb) => {
 // ---- styled confirmation dialog (replaces window.confirm) ------------------------------------------
 function confirmDialog(text, okLabel = 'Confirm', title = 'Are you sure?') {
   const d = $('confirm-dialog');
+  $('confirm-input').hidden = true;
   $('confirm-title').textContent = title;
   $('confirm-text').textContent = text;
   $('confirm-ok').textContent = okLabel;
@@ -551,6 +552,40 @@ function confirmDialog(text, okLabel = 'Confirm', title = 'Are you sure?') {
     d.oncancel = () => resolve(false);
     d.showModal();
     $('confirm-cancel').focus();
+  });
+}
+
+/** Styled text prompt (replaces window.prompt): resolves to the trimmed text, or null when cancelled. */
+function promptDialog(text, value = '', okLabel = 'OK', title = 'Enter a name') {
+  const d = $('confirm-dialog');
+  const input = $('confirm-input');
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('confirm-ok').textContent = okLabel;
+  input.hidden = false;
+  input.value = value;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      input.onkeydown = null;
+      d.close();
+      input.hidden = true;
+      resolve(v);
+    };
+    $('confirm-ok').onclick = () => done(input.value.trim() || null);
+    $('confirm-cancel').onclick = () => done(null);
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        done(input.value.trim() || null);
+      }
+    };
+    d.oncancel = () => {
+      input.hidden = true;
+      resolve(null);
+    };
+    d.showModal();
+    input.focus();
+    input.select();
   });
 }
 
@@ -2452,8 +2487,8 @@ async function loadBrains() {
     btns.push(m.opponent
       ? brainButton('Clear Sparring Opponent', 'Go back to playing against your own past selves', () => post('/api/models/select', { opponent: null }))
       : brainButton('Set Sparring Opponent', 'Team B plays a frozen copy of this brain', () => post('/api/models/select', { opponent: m.name })));
-    btns.push(brainButton('Rename', 'Renames the folder in models/', () => {
-      const to = prompt(`New name for "${m.name}" (letters, digits, _ - .)`, m.name);
+    btns.push(brainButton('Rename', 'Renames the folder in models/', async () => {
+      const to = await promptDialog(`New name for "${m.name}" (letters, digits, _ - .)`, m.name, 'Rename', 'Rename brain');
       if (!to || to === m.name) return Promise.reject(cancelled('rename cancelled'));
       return post('/api/models/rename', { name: m.name, to: to.trim() });
     }));
@@ -2467,8 +2502,8 @@ async function loadBrains() {
       status('brains-status', `Fine-tuning ${m.name} on your duels... (this can take a minute)`, '');
       return post('/api/models/finetune', { name: m.name, confirm: confirmMain, polish });
     }));
-    btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', () => {
-      const to = prompt(`Name for the copy of "${m.name}"`, `${m.name}-copy`);
+    btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', async () => {
+      const to = await promptDialog(`Name for the copy of "${m.name}"`, `${m.name}-copy`, 'Duplicate', 'Duplicate brain');
       if (!to) return Promise.reject(cancelled('duplicate cancelled'));
       return post('/api/models/duplicate', { name: m.name, to: to.trim() });
     }));

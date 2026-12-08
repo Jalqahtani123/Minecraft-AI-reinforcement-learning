@@ -275,7 +275,10 @@
     "enabled": false,
     "min_arenas": 2,
     "max_arenas": 60,
-    "window_s": 15
+    "window_s": 15,
+    "mspt_target_ms": 2.2,
+    "mspt_up_ms": 1.8,
+    "mspt_down_ms": 2.8
   },
   "gauntlet": {
     "matches_per_archetype": 10,

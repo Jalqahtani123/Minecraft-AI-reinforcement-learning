@@ -179,7 +179,7 @@ class HumanDemoRecorder {
       s = { bot: extra.botName || null, started: extra.now || Date.now(), obs: [], act: [], last: null, source: extra.source || null };
       this.sessions.set(name, s);
     }
-    s.obs.push(obs);
+    s.obs.push(obs.slice()); // a copy: the caller's buffer may be refilled on the next tick
     s.act.push(act);
     if (s.act.length >= this.cfg.max_frames) this.finish(name, 'time');
     return true;

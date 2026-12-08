@@ -205,7 +205,7 @@ class TakeoverSession extends PlaySession {
         this.demos.pushPair(this._recKey(), this._pendingObs, takeoverAction(this._acc, env), { botName: agent.username, source: 'takeover' });
         this.recorded += 1;
       }
-      this._pendingObs = o ? o.obs : null;
+      this._pendingObs = o ? o.obs.slice() : null; // a copy: the agent refills its one observation buffer every tick
       if (!o) this._finishRecording('no target');
     }
     this._acc = this._blankAcc();

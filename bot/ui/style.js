@@ -432,6 +432,7 @@ body.spectator #takeover-panel > .view-only { display: block; }
 #confirm-dialog h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
 #confirm-dialog p { margin: 0 0 16px; color: var(--dim); }
 #confirm-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+#confirm-input { display: block; width: 100%; margin: -6px 0 16px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
 #skill-list li.mode-active { border-left: 3px solid var(--cyan); }
 #skill-list li.mode-frozen { border-left: 3px solid #a78bfa; }
 #skill-list li.mode-off { border-left: 3px solid var(--line2); }
