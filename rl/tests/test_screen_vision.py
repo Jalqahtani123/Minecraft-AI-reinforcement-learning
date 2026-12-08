@@ -158,11 +158,23 @@ class RealGameTuning(unittest.TestCase):
 
     def test_pipeline_debug_frames_are_throttled_to_about_5_fps(self):
         pipe = Pipeline(ListSource([stander(W / 2, 140, 200)]), Observer(OBS_DIM))
+        pipe.want_debug(now=1.0)
         self.assertIsNone(pipe.debug_jpeg(now=1.0), "no frame yet")
         pipe.step(now=1.0)
         self.assertIsNotNone(pipe.debug_jpeg(now=1.0))
         self.assertIsNone(pipe.debug_jpeg(now=1.1), "max ~5 per second")
         self.assertIsNotNone(pipe.debug_jpeg(now=1.25))
+
+    def test_no_jpeg_is_encoded_unless_the_preview_was_polled_in_the_last_2_s(self):
+        from unittest import mock
+        import rl.screen_vision as sv
+        pipe = Pipeline(ListSource([stander(W / 2, 140, 200)] * 10), Observer(OBS_DIM))
+        pipe.step(now=1.0)
+        with mock.patch.object(sv, "render_debug", side_effect=AssertionError("encoded without a viewer")):
+            self.assertIsNone(pipe.debug_jpeg(now=1.0), "nobody polls /api/screen/debug.jpg: no encode at all")
+        pipe.want_debug(now=1.0)
+        self.assertIsNotNone(pipe.debug_jpeg(now=2.9))
+        self.assertIsNone(pipe.debug_jpeg(now=3.1), "the poll is older than 2 s: encoding stops again")
 
 
 class BadFrames(unittest.TestCase):
@@ -374,11 +386,19 @@ class Observation(unittest.TestCase):
         ob = Observer(OBS_DIM)
         a = ob.features(Detection(500, 100, 580, 260, W, H, 0.9), now=1.0)
         self.assertEqual((a["hp"], a["enemies_near"], a["on_ground"]), (20, 1, True))
-        self.assertNotIn("d_yaw", a, "no velocity on the first frame")
+        from rl.screen_vision import OBS_FIELDS
+        self.assertEqual(set(a), set(OBS_FIELDS), "all 43 observation fields are populated")
+        self.assertEqual(a["d_yaw"], 0.0, "no velocity on the first frame")
         b = ob.features(Detection(460, 100, 540, 260, W, H, 0.9), now=1.05)  # target moved left in the image
         self.assertGreater(b["d_yaw"], 0)
-        c = ob.features(Detection(460, 100, 540, 260, W, H, 0.9), now=1.10, own_turn_rad=b["d_yaw"] * -1)
-        self.assertLess(abs(c["d_yaw"]), abs(b["d_yaw"]) + 1e-9, "our own camera turn is removed")
+        # a target standing still while WE turn the camera left: it slides right in the image, but its world bearing is unchanged
+        still = Observer(OBS_DIM)
+        d1, d2 = Detection(500, 100, 580, 260, W, H, 0.9), Detection(540, 100, 620, 260, W, H, 0.9)
+        turn = measure(d1)["yaw_err"] - measure(d2)["yaw_err"]
+        still.features(d1, now=1.0)
+        c = still.features(d2, now=1.05, own_turn_rad=turn)
+        self.assertAlmostEqual(c["d_yaw"], 0.0, places=6, msg="our own camera turn is never mistaken for target motion")
+        self.assertAlmostEqual(c["yaw_err"], measure(d2)["yaw_err"], places=6)
         obs = build_obs(b)
         self.assertEqual(len(obs), OBS_DIM)
 
@@ -417,6 +437,7 @@ class Standby(unittest.TestCase):
         backend = Backend(f8=[1])
         ctl = ScreenController(load_settings(), backend, clock=lambda: 1000.0, countdown_s=0, active=False)
         ctl.pipeline = Pipeline(ListSource([alex(x=500)] * 40), Observer(OBS_DIM))
+        ctl.pipeline.want_debug()  # the dashboard polls /api/screen/debug.jpg
         row, seen, jpg = screen_step(ctl)
         self.assertTrue(ctl.pipeline.source.running, "capture runs on standby")
         self.assertFalse(seen, "no observation reaches the brain on standby")

@@ -48,6 +48,9 @@ const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLES
 const log = require('./log');
 
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
+const SCREEN_FPS = [30, 60, 120, 144, 240]; // rl/screen_vision.py FPS_CHOICES (screen.fps)
+const DEBUG_WANTED_MS = 1000;
+const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v)) < Math.abs(best - Number(v)) ? c : best), 120); // the preview poll tells Python at most once a second that someone is watching (it encodes for 2 s)
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
 const UI = path.join(__dirname, 'ui');
@@ -644,12 +647,17 @@ class Viewer {
       if (p === '/api/telemetry') return send(res, 200, { sys: this.sys(), hit: this.hitStats(), info: this.info });
       if (p === '/api/screen/debug.jpg') {
         if (!this._isThisPc(req)) return send(res, 403, { error: 'The Screen Control preview shows this PC\'s screen, so it is only served to this PC (http://localhost:3001).' });
+        const mgr = this.manager;
+        if (mgr && mgr.mode === 'screen' && Date.now() - (this._debugWantedAt || 0) >= DEBUG_WANTED_MS) {
+          this._debugWantedAt = Date.now(); // Python encodes JPEG previews only while this is polled (no viewer = no encoding)
+          mgr.push({ type: 'screen_debug_wanted', source: 'dashboard' });
+        }
         const img = this.screenDebug;
         if (!img || Date.now() - this.screenDebugAt > 5000) return send(res, 404, { error: 'No Screen Control preview yet: start Screen Control and focus Minecraft.' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': img.length });
         return res.end(img);
       }
-      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament' });
+      if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament', fps: screenFps(this.cfg.screen && this.cfg.screen.fps), fps_choices: SCREEN_FPS });
       if (p === '/api/models' || p === '/api/brains') { // /api/brains: read-only alias
         if (!this.access.canControl(req)) return send(res, 403, { error: 'Only the host (or someone with the Host PIN) can manage brains.' });
         // the 1v1 Match selectors list every brain, the active one (saved or not yet), the baselines and valid preselections
@@ -1146,6 +1154,17 @@ class Viewer {
         if (this.cfg.screen) this.cfg.screen.profile = profile;
         if (m.mode === 'screen') m.push({ type: 'screen_profile', profile, source: 'dashboard' }); // live, no restart
         return { profile, message: `Screen Control profile: ${SCREEN_PROFILES[profile]} (saved)` };
+      }
+      case '/api/screen/fps': {
+        // Capture rate 30 / 60 / 120 / 144 / 240 FPS: saved to config/settings.json and applied live (the policy stays at 20 Hz)
+        const fps = Number(body.fps);
+        if (!SCREEN_FPS.includes(fps)) throw fail(400, `fps must be one of: ${SCREEN_FPS.join(', ')}`);
+        updateSettings(this.settingsFile, (s) => {
+          s.screen = { ...(s.screen || {}), fps };
+        });
+        if (this.cfg.screen) this.cfg.screen.fps = fps;
+        if (m.mode === 'screen') m.push({ type: 'screen_fps', fps, source: 'dashboard' }); // live, no restart
+        return { fps, message: `Screen Control captures at ${fps} FPS (${Math.max(1, Math.round(fps / 20))} mouse slices per 50 ms brain tick, saved)` };
       }
       case '/api/screen/test':
         if (!this._isThisPc(req)) throw fail(403, 'Test Move moves the mouse of this PC, so it can only be started from this PC (http://localhost:3001).');

@@ -182,7 +182,11 @@
     "blue_brain": "standing_dummy"
   },
   "screen": {
-    "fps": 30,
+    "fps": 120,
+    "capture": "auto",
+    "tracking": "kalman",
+    "mouse_interp": true,
+    "kit": "",
     "detect_width": 320,
     "mc_sensitivity": 0.5,
     "use_options_txt": true,
@@ -193,6 +197,7 @@
     "profile": "tournament",
     "overlay": {
       "enabled": true,
+      "mode": "full",
       "corner": "top-right",
       "opacity": 0.88
     }

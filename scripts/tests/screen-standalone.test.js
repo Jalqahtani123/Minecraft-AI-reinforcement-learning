@@ -98,7 +98,7 @@ test('browser auto-open: --no-browser, VEXBOT_NO_BROWSER=1 or viewer.open_browse
 test('Require Nameplate defaults to OFF, is saved by the dashboard toggle and pushed live to the vision worker', () => {
   const cfg = load();
   assert.strictEqual(cfg.screen.require_nameplate, false);
-  assert.strictEqual(cfg.screen.fps, 30);
+  assert.strictEqual(cfg.screen.fps, 120);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcrl-np-'));
   const file = path.join(dir, 'settings.json');
   fs.writeFileSync(file, JSON.stringify({ parallel_arenas: 7, screen: { mc_sensitivity: 0.3 } }));

@@ -1,13 +1,20 @@
-"""Always-on-top mini HUD for Screen Control: a small borderless, click-through pill in a corner of the screen, above Minecraft.
+"""Always-on-top Screen Control HUD, drawn over YOUR Minecraft window (never over the dashboard).
 
-    ACTIVE (green) / PAUSED [F8] (amber)  |  brain name + Elo  |  LOCKED / SEARCHING  |  weapon cooldown bar
+screen.overlay.mode
+  full  (default on Windows) a transparent, click-through canvas exactly over Minecraft's client area:
+        ACTIVE [F8] / PAUSED [F8], brain + Elo, capture FPS + vision ms, the target box with its confidence and distance,
+        an aim line from the crosshair to the aim point, the weapon cooldown bar under the crosshair and the pressed keys.
+  pill  a small borderless pill in a screen corner: status | brain + Elo | LOCKED / SEARCHING | cooldown bar.
 
-Settings `screen.overlay` {enabled (default true), corner top-right | top-left | bottom-right | bottom-left, opacity}. The pill
-is a tkinter window on its own daemon thread (`overrideredirect`, `-topmost`); on Windows it is also made click-through and
-kept out of the taskbar and Alt+Tab (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE), so it never
-takes the focus or a click from the game. It is a clean no-op (NullOverlay) when it is turned off, `MCRL_OVERLAY=off`, tkinter
-is missing, there is no display (headless Linux, a cloud box, a test run) or on macOS (Tk must own the main thread there).
-The HUD only shows what the play loop hands it (`update(overlay_state(...))`): it reads nothing and presses nothing.
+Settings `screen.overlay` {enabled (default true), mode full | pill, corner (pill) top-right | top-left | bottom-right |
+bottom-left, opacity}. The HUD is a tkinter window on its own daemon thread (`overrideredirect`, `-topmost`); on Windows the
+full canvas uses a colour key (`-transparentcolor`) so everything not drawn is see-through, and both modes are made
+click-through and kept out of the taskbar and Alt+Tab (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
+WS_EX_NOACTIVATE), so the HUD never takes the focus or a click from the game. Elsewhere (no colour key) `full` falls back to
+the pill. It is a clean no-op (NullOverlay) when it is turned off, `MCRL_OVERLAY=off`, tkinter is missing, there is no
+display (headless Linux, a cloud box, a test run) or on macOS (Tk must own the main thread there). The HUD only shows what
+the play loop hands it (`update(overlay_state(...))`): it reads nothing and presses nothing, and a drawing error never stops
+Screen Control.
 """
 from __future__ import annotations
 
@@ -16,17 +23,23 @@ import sys
 import threading
 
 CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
-DEFAULTS = {"enabled": True, "corner": "top-right", "opacity": 0.88}
+MODES = ("full", "pill")
+DEFAULTS = {"enabled": True, "mode": "full", "corner": "top-right", "opacity": 0.88}
 GREEN, AMBER, CYAN, DIM, BG = "#34d399", "#fbbf24", "#38d6f0", "#9aa7b8", "#0b1220"
-SIZE = (300, 58)  # px
+KEY = "#010203"  # colour key of the full canvas: every pixel of this colour is transparent (Windows -transparentcolor)
+SIZE = (300, 58)  # px (pill)
 MARGIN = 14
 REFRESH_MS = 100  # 10 Hz is plenty for a status pill
+FULL_REFRESH_MS = 33  # the full canvas follows the target box at ~30 Hz
+KEY_CAPS = (("w", "W"), ("a", "A"), ("s", "S"), ("d", "D"), ("sprint", "SPRINT"), ("jump", "JUMP"), ("lmb", "LMB"), ("rmb", "RMB"))
 
 
 def overlay_cfg(settings: dict) -> dict:
     cfg = {**DEFAULTS, **(((settings or {}).get("screen") or {}).get("overlay") or {})}
     if cfg["corner"] not in CORNERS:
         cfg["corner"] = DEFAULTS["corner"]
+    if cfg["mode"] not in MODES:
+        cfg["mode"] = DEFAULTS["mode"]
     try:
         cfg["opacity"] = min(1.0, max(0.3, float(cfg["opacity"])))
     except (TypeError, ValueError):
@@ -54,6 +67,100 @@ def overlay_state(screen, brain: str | None, elo, paused: bool = False) -> dict:
         "lock": "LOCKED" if found else "SEARCHING",
         "cooldown": round(min(1.0, max(0.0, since / cd_s)), 3),
     }
+
+
+def overlay_frame(screen, brain: str | None, elo, paused: bool = False) -> dict:
+    """overlay_state plus what the full canvas draws: client rect, capture FPS / vision ms, target box, confidence, distance,
+    pressed keys. Fail-safe: anything unreadable is simply left out (the HUD never stops Screen Control)."""
+    try:
+        out = overlay_state(screen, brain, elo, paused)
+    except Exception:  # an unreadable controller: show "paused" rather than nothing
+        return {"status": "PAUSED [F8]", "color": AMBER, "brain": str(brain or "--"), "elo": "--", "lock": "SEARCHING",
+                "cooldown": 0.0, "keys": {}}
+    try:
+        charge = getattr(screen, "charge", None)
+        if callable(charge):
+            out["cooldown"] = round(float(charge()), 3)  # the axe recharges slower than the sword
+    except Exception:
+        pass
+    pipe = getattr(screen, "pipeline", None)
+    try:
+        src = getattr(pipe, "source", None)
+        rect = getattr(src, "rect", None)
+        out["client"] = [int(v) for v in rect] if rect else None
+        mf = getattr(src, "measured_fps", None)
+        out["fps"] = round(float(mf())) if callable(mf) else None
+        ms = getattr(pipe, "step_ms", None)
+        out["ms"] = None if ms is None else round(float(ms), 1)
+        det = getattr(pipe, "detection", None)
+        if det is not None:
+            out["box"] = [float(det.x0), float(det.y0), float(det.x1), float(det.y1), int(det.frame_w), int(det.frame_h)]
+            out["confidence"] = round(float(det.score), 2)
+            ob = getattr(pipe, "observer", None)
+            dist = None
+            if ob is not None:
+                est = ob.tracker.estimate(screen.clock()).get("dist") if hasattr(ob, "tracker") else None
+                dist = est[0] if est else None
+            if dist is None:
+                from rl.screen_vision import measure
+                dist = measure(det)["dist"]
+            out["distance"] = round(float(dist), 1)
+    except Exception:
+        pass
+    try:
+        keys = getattr(screen, "keys", None)
+        out["keys"] = dict(keys()) if callable(keys) else {}
+    except Exception:
+        out["keys"] = {}
+    return out
+
+
+def overlay_scene(s: dict, w: int, h: int) -> list:
+    """The full canvas for a w x h Minecraft client area, as draw primitives (pure: unit-tested):
+    ("text", x, y, text, opts) | ("rect", x0, y0, x1, y1, opts) | ("line", x0, y0, x1, y1, opts) | ("oval", x0, y0, x1, y1, opts)."""
+    out = []
+    color = s.get("color", AMBER)
+    status = str(s.get("status", "PAUSED [F8]"))
+    if "[F8]" not in status:
+        status += " [F8]"
+    # status panel, top-left
+    out.append(("rect", 10, 10, 292, 78, {"fill": BG, "outline": "#24324a"}))
+    out.append(("oval", 20, 20, 30, 30, {"fill": color, "outline": ""}))
+    out.append(("text", 38, 25, status, {"fill": color, "anchor": "w", "font": ("Segoe UI", 10, "bold")}))
+    lock = str(s.get("lock", "SEARCHING"))
+    out.append(("text", 282, 25, lock, {"fill": CYAN if lock == "LOCKED" else DIM, "anchor": "e", "font": ("Segoe UI", 9, "bold")}))
+    out.append(("text", 20, 45, f"{str(s.get('brain', '--'))[:24]}  Elo {s.get('elo', '--')}", {"fill": "#e5edf7", "anchor": "w", "font": ("Segoe UI", 9)}))
+    fps, ms = s.get("fps"), s.get("ms")
+    perf = f"{'--' if fps is None else fps} FPS  \u00b7  {'--' if ms is None else f'{ms:.1f}'} ms"
+    out.append(("text", 20, 64, perf, {"fill": DIM, "anchor": "w", "font": ("Consolas", 9)}))
+    cx, cy = w / 2.0, h / 2.0
+    box = s.get("box")
+    if box:
+        fw, fh = max(1, box[4]), max(1, box[5])
+        sx, sy = w / fw, h / fh
+        x0, y0, x1, y1 = box[0] * sx, box[1] * sy, box[2] * sx, box[3] * sy
+        out.append(("rect", x0, y0, x1, y1, {"outline": CYAN, "width": 2}))
+        label = f"{round(100 * float(s.get('confidence') or 0))}%"
+        if s.get("distance") is not None:
+            label += f"  \u00b7  {float(s['distance']):.1f} m"
+        out.append(("text", x0, max(12, y0 - 10), label, {"fill": CYAN, "anchor": "w", "font": ("Segoe UI", 9, "bold")}))
+        ax, ay = (x0 + x1) / 2.0, y0 + 0.3 * (y1 - y0)  # aim point: the upper chest
+        out.append(("line", cx, cy, ax, ay, {"fill": GREEN if x0 <= cx <= x1 and y0 <= cy <= y1 else AMBER, "width": 1}))
+    # cooldown bar under the crosshair
+    cd = max(0.0, min(1.0, float(s.get("cooldown", 0.0) or 0.0)))
+    out.append(("rect", cx - 40, cy + 22, cx + 40, cy + 26, {"fill": "#1f2a3a", "outline": ""}))
+    out.append(("rect", cx - 40, cy + 22, cx - 40 + 80 * cd, cy + 26, {"fill": GREEN if cd >= 0.9 else AMBER, "outline": ""}))
+    # pressed keys, bottom-left above the hotbar line
+    keys = s.get("keys") or {}
+    x = 12
+    y = h - 40
+    for k, cap in KEY_CAPS:
+        on = bool(keys.get(k))
+        wcap = 18 if len(cap) == 1 else 9 * len(cap) + 6
+        out.append(("rect", x, y, x + wcap, y + 20, {"fill": GREEN if on else BG, "outline": "#24324a"}))
+        out.append(("text", x + wcap / 2.0, y + 10, cap, {"fill": BG if on else DIM, "anchor": "center", "font": ("Segoe UI", 8, "bold")}))
+        x += wcap + 4
+    return out
 
 
 def placement(corner: str, screen_w: int, screen_h: int, size=SIZE, margin=MARGIN) -> tuple[int, int]:
@@ -100,9 +207,13 @@ class ScreenOverlay:
 
     def __init__(self, cfg: dict, tk_module=None):
         self.cfg = cfg
+        self.full = cfg.get("mode") == "full"
         self.tk = tk_module
         self.state: dict | None = None
         self.reason = None
+        self.draw_errors = 0
+        self._rect = None
+        self._shown = True
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.root = None
@@ -126,7 +237,7 @@ class ScreenOverlay:
     def _run(self) -> None:
         try:
             self._build()
-            self.root.after(REFRESH_MS, self._tick)
+            self.root.after(FULL_REFRESH_MS if self.full else REFRESH_MS, self._tick)
             self.root.mainloop()
         except Exception as exc:  # no display after all, Tk errors...: the HUD is optional, Screen Control goes on
             self.reason = f"overlay unavailable: {exc}"
@@ -153,11 +264,18 @@ class ScreenOverlay:
             root.attributes("-alpha", self.cfg["opacity"])
         except Exception:
             pass
-        w, h = SIZE
-        x, y = placement(self.cfg["corner"], root.winfo_screenwidth(), root.winfo_screenheight())
-        root.geometry(f"{w}x{h}+{x}+{y}")
-        root.configure(bg=BG)
-        c = tk.Canvas(root, width=w, height=h, bg=BG, highlightthickness=0, bd=0)
+        bg = BG
+        if self.full:
+            bg = KEY
+            root.attributes("-transparentcolor", KEY)  # raises where there is no colour key: _run reports it, the game goes on
+            w, h = 640, 360
+            root.geometry(f"{w}x{h}+0+0")
+        else:
+            w, h = SIZE
+            x, y = placement(self.cfg["corner"], root.winfo_screenwidth(), root.winfo_screenheight())
+            root.geometry(f"{w}x{h}+{x}+{y}")
+        root.configure(bg=bg)
+        c = tk.Canvas(root, width=w, height=h, bg=bg, highlightthickness=0, bd=0)
         c.pack()
         self.canvas = c
         root.deiconify()
@@ -169,8 +287,42 @@ class ScreenOverlay:
             self.root.quit()
             return
         if self.state is not None:
-            self.draw(self.state)
-        self.root.after(REFRESH_MS, self._tick)
+            try:
+                self.draw_full(self.state) if self.full else self.draw(self.state)
+            except Exception:  # fail-safe: a bad state never ends the HUD thread, let alone Screen Control
+                self.draw_errors += 1
+        self.root.after(FULL_REFRESH_MS if self.full else REFRESH_MS, self._tick)
+
+    def draw_full(self, s: dict) -> None:
+        """Follow Minecraft's client area; hide while Minecraft is not the focused window."""
+        rect = s.get("client")
+        root, c = self.root, self.canvas
+        if not rect or rect[2] < 64 or rect[3] < 64:
+            if self._shown:
+                root.withdraw()
+                self._shown = False
+            return
+        if list(rect) != self._rect:
+            self._rect = list(rect)
+            root.geometry(f"{rect[2]}x{rect[3]}+{rect[0]}+{rect[1]}")
+            try:
+                c.config(width=rect[2], height=rect[3])
+            except Exception:
+                pass
+        if not self._shown:
+            root.deiconify()
+            self._shown = True
+        c.delete("all")
+        for item in overlay_scene(s, rect[2], rect[3]):
+            kind, args, opts = item[0], item[1:-1], item[-1]
+            if kind == "text":
+                c.create_text(args[0], args[1], text=args[2], **opts)
+            elif kind == "rect":
+                c.create_rectangle(*args, **opts)
+            elif kind == "line":
+                c.create_line(*args, **opts)
+            elif kind == "oval":
+                c.create_oval(*args, **opts)
 
     def draw(self, s: dict) -> None:
         c = self.canvas
@@ -219,4 +371,6 @@ def make_overlay(settings: dict, env=None, platform: str | None = None, tk_modul
         except Exception:
             null.reason = "tkinter is not installed"
             return null
+    if cfg["mode"] == "full" and not (platform or sys.platform).startswith("win"):
+        cfg["mode"] = "pill"  # no colour-key transparency here: a full canvas would hide the game
     return ScreenOverlay(cfg, tk_module)

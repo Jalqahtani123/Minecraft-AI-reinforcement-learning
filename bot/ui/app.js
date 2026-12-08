@@ -611,7 +611,7 @@ function updateHud(fr) {
     const v = i.screen_vision;
     if (v) {
       const lock = v.target_found ? `LOCKED | ${Math.round((v.confidence || 0) * 100)}% | yaw ${v.yaw_offset >= 0 ? '+' : ''}${v.yaw_offset} | ${v.distance} blocks` : v.status;
-      $('screen-vision').textContent = `${lock} | ${v.fps} FPS`;
+      $('screen-vision').textContent = `${lock} | ${v.fps}${v.target_fps ? `/${v.target_fps}` : ''} FPS${v.capture ? ` (${v.capture})` : ''}${v.tracking ? ` | ${v.tracking}` : ''}`;
       $('screen-vision').classList.toggle('locked', !!v.target_found);
       const prof = i.screen_profile || {};
       const ms = (x) => (x === null || x === undefined ? '--' : `${x} ms`);
@@ -1173,6 +1173,13 @@ $('screen-profile').addEventListener('change', async (e) => {
     status('screen-status', err.message, 'err');
   }
 });
+$('screen-fps').addEventListener('change', async (e) => {
+  try {
+    status('screen-status', (await post('/api/screen/fps', { fps: Number(e.target.value) })).message, 'ok');
+  } catch (err) {
+    status('screen-status', err.message, 'err');
+  }
+});
 $('screen-nameplate').addEventListener('change', async (e) => {
   try {
     const r = await post('/api/screen/target', { require_nameplate: e.target.checked });
@@ -1185,6 +1192,7 @@ $('screen-nameplate').addEventListener('change', async (e) => {
 function showScreenBinds(b) {
   if (typeof b.require_nameplate === 'boolean') $('screen-nameplate').checked = b.require_nameplate;
   if (b.profile) $('screen-profile').value = b.profile;
+  if (b.fps && document.activeElement !== $('screen-fps')) $('screen-fps').value = String(b.fps);
   $('screen-binds-src').textContent = b.found ? `Keybinds from ${b.path} (mouse sensitivity ${Math.round(b.sensitivity * 200)}%)` : 'Minecraft options.txt not found - using the clean defaults.';
   $('screen-rawinput').hidden = b.raw_mouse_input !== true; // options.txt rawMouseInput:true -> "set Raw Input: OFF" banner
   const table = $('screen-binds');

@@ -14,3 +14,4 @@ websockets>=13.0
 numpy
 opencv-python-headless>=4.9
 mss>=9.0
+# Optional (Windows): dxcam - Screen Control installs it on first start for 120-240 FPS capture; mss is the fallback.

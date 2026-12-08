@@ -5,10 +5,11 @@ import unittest
 from types import SimpleNamespace
 
 from rl.config import CONFIG_DIR, read_json
-from rl.overlay import (AMBER, CORNERS, GREEN, SIZE, NullOverlay, ScreenOverlay, headless_reason, make_overlay, overlay_cfg,
-                        overlay_state, placement)
+from rl.overlay import (AMBER, CORNERS, CYAN, GREEN, KEY, SIZE, NullOverlay, ScreenOverlay, headless_reason, make_overlay,
+                        overlay_cfg, overlay_frame, overlay_scene, overlay_state, placement)
 
 SHIPPED = read_json(CONFIG_DIR / "settings.default.json")
+PILL = {**SHIPPED, "screen": {**SHIPPED["screen"], "overlay": {**SHIPPED["screen"]["overlay"], "mode": "pill"}}}
 
 
 def screen(active=True, found=True, since=1.0, cd=0.625):
@@ -37,9 +38,88 @@ class State(unittest.TestCase):
         self.assertLess(placement("top-left", 1920, 1080)[0], 100)
 
     def test_settings(self):
-        self.assertEqual(SHIPPED["screen"]["overlay"], {"enabled": True, "corner": "top-right", "opacity": 0.88})
+        self.assertEqual(SHIPPED["screen"]["overlay"], {"enabled": True, "mode": "full", "corner": "top-right", "opacity": 0.88})
         self.assertEqual(overlay_cfg({"screen": {"overlay": {"corner": "middle", "opacity": "x"}}})["corner"], "top-right")
         self.assertEqual(overlay_cfg({})["opacity"], 0.88)
+        self.assertEqual(overlay_cfg({"screen": {"overlay": {"mode": "huge"}}})["mode"], "full")
+
+
+class FullCanvas(unittest.TestCase):
+    STATE = {"status": "ACTIVE", "color": GREEN, "brain": "default_brain", "elo": "3116", "lock": "LOCKED", "cooldown": 0.5,
+             "client": [100, 50, 1280, 720], "fps": 120, "ms": 3.24, "box": [600, 200, 680, 400, 1280, 720],
+             "confidence": 0.91, "distance": 3.42, "keys": {"w": True, "sprint": True, "lmb": False}}
+
+    def test_scene_shows_status_perf_target_aim_cooldown_and_keys(self):
+        scene = overlay_scene(self.STATE, 1280, 720)
+        texts = [it[3] for it in scene if it[0] == "text"]
+        self.assertIn("ACTIVE [F8]", texts)
+        self.assertIn("120 FPS  \u00b7  3.2 ms", texts)
+        self.assertIn("91%  \u00b7  3.4 m", texts, "confidence and distance label the box")
+        self.assertTrue(any("default_brain" in t and "3116" in t for t in texts))
+        box = [it for it in scene if it[0] == "rect" and it[5].get("outline") == CYAN]
+        self.assertEqual(box[0][1:5], (600.0, 200.0, 680.0, 400.0), "the target box in client pixels")
+        aim = [it for it in scene if it[0] == "line"]
+        self.assertEqual(aim[0][1:3], (640.0, 360.0), "the aim line starts at the crosshair")
+        self.assertEqual(aim[0][5]["fill"], GREEN, "green: the crosshair is on the target")
+        bars = [it for it in scene if it[0] == "rect" and it[5].get("fill") in (GREEN, AMBER) and it[2] == 360 + 22]
+        self.assertEqual(bars[0][3] - bars[0][1], 40.0, "half charged = half the 80 px cooldown bar")
+        caps = {it[3]: it for it in scene if it[0] == "text" and it[3] in ("W", "A", "SPRINT", "LMB")}
+        self.assertEqual(set(caps), {"W", "A", "SPRINT", "LMB"})
+        pressed = [it for it in scene if it[0] == "rect" and it[5].get("fill") == GREEN and it[2] == 720 - 40]
+        self.assertEqual(len(pressed), 2, "W and SPRINT are lit")
+
+    def test_scene_scales_a_smaller_detector_frame_and_survives_a_bare_state(self):
+        scene = overlay_scene({**self.STATE, "box": [300, 100, 340, 200, 640, 360]}, 1280, 720)
+        box = [it for it in scene if it[0] == "rect" and it[5].get("outline") == CYAN][0]
+        self.assertEqual(box[1:5], (600.0, 200.0, 680.0, 400.0))
+        bare = overlay_scene({}, 854, 480)
+        self.assertIn("PAUSED [F8]", [it[3] for it in bare if it[0] == "text"])
+        self.assertFalse([it for it in bare if it[0] == "line"], "no target: no aim line")
+
+    def test_overlay_frame_is_fail_safe(self):
+        s = overlay_frame(SimpleNamespace(active=True), "x", 1)  # nothing else readable
+        self.assertEqual(s["status"], "ACTIVE")
+        self.assertEqual(s["keys"], {})
+
+        class Broken:
+            active = True
+            pipeline = property(lambda self: 1 / 0)
+
+        self.assertIn("status", overlay_frame(Broken(), "x", None))
+
+    def test_full_mode_only_where_a_colour_key_exists(self):
+        tk = SimpleNamespace(Tk=lambda: None, Canvas=None)
+        self.assertTrue(make_overlay(SHIPPED, env={}, platform="win32", tk_module=tk).full)
+        self.assertFalse(make_overlay(SHIPPED, env={"DISPLAY": ":0"}, platform="linux", tk_module=tk).full, "Linux: the pill")
+
+    def test_the_canvas_follows_minecraft_and_hides_when_it_is_not_focused(self):
+        root = FakeRoot()
+        canvases = []
+
+        def canvas(*a, **kw):
+            c = FakeCanvas()
+            canvases.append(c)
+            return c
+
+        o = make_overlay(SHIPPED, env={}, platform="win32", tk_module=SimpleNamespace(Tk=lambda: root, Canvas=canvas))
+        o.update(self.STATE)
+        o.start()
+        deadline = time.time() + 3
+        while time.time() < deadline and not (canvases and canvases[0].items):
+            time.sleep(0.01)
+        self.assertEqual(root.attrs["-transparentcolor"], KEY, "everything not drawn is see-through")
+        self.assertEqual(root.geom, "1280x720+100+50", "exactly over Minecraft's client area")
+        self.assertTrue(any(kind == "line" for kind, *_ in canvases[0].items))
+        o.update({**self.STATE, "client": None})
+        deadline = time.time() + 3
+        while time.time() < deadline and o._shown:
+            time.sleep(0.01)
+        self.assertFalse(o._shown, "Minecraft not focused: the overlay hides")
+        o.update({"client": [0, 0, 800, 600], "box": "junk"})  # a broken state never ends the HUD thread
+        time.sleep(0.1)
+        self.assertTrue(o._thread.is_alive())
+        o.stop()
+        self.assertFalse(o._thread.is_alive())
 
 
 class Fallback(unittest.TestCase):
@@ -82,6 +162,12 @@ class FakeCanvas:
 
     def create_rectangle(self, *a, **kw):
         self.items.append(("rect", a, kw))
+
+    def create_line(self, *a, **kw):
+        self.items.append(("line", a, kw))
+
+    def config(self, **kw):
+        pass
 
 
 class FakeRoot:
@@ -138,7 +224,7 @@ class Drawing(unittest.TestCase):
             return c
 
         tk = SimpleNamespace(Tk=lambda: root, Canvas=canvas)
-        o = make_overlay(SHIPPED, env={}, platform="win32", tk_module=tk)
+        o = make_overlay(PILL, env={}, platform="win32", tk_module=tk)
         self.assertIsInstance(o, ScreenOverlay)
         o.update(overlay_state(screen(), "default_brain", 3116))
         o.start()

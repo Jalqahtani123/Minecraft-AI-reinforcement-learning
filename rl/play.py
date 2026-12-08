@@ -33,7 +33,7 @@ from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.screen_vision import VisionError
 from rl.netinfo import dashboard_banner
 from rl.inference import act as infer, configure as configure_inference, temperature_of
-from rl.overlay import make_overlay, overlay_state
+from rl.overlay import make_overlay, overlay_frame
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.terminal import HELP, Terminal
@@ -63,6 +63,32 @@ def screen_step(screen):
     yaw_turn, pitch_turn = screen.take_turn() if screen.active else (0.0, 0.0)
     row, seen = screen.pipeline.step(own_turn_rad=yaw_turn, own_pitch_rad=pitch_turn)
     return row, bool(seen and screen.active), screen.pipeline.debug_jpeg()
+
+
+def screen_subticks(screen, tick_start: float, on_frame=None, sleep=time.sleep, clock=time.monotonic) -> int:
+    """Between two 20 Hz policy steps: screen.fps / 20 sub-ticks, each sending the next mouse slice of this tick's turn and
+    feeding every newly captured frame to the tracker. Returns how many frames were processed."""
+    n = max(1, int(getattr(screen, "subticks", 1)))
+    frames = 0
+    for i in range(1, n):
+        sleep(max(0.0, tick_start + 0.05 * i / n - clock()))
+        screen.subtick()
+        yaw, pitch = screen.take_turn() if screen.active else (0.0, 0.0)
+        if screen.pipeline.subtick(own_turn_rad=yaw, own_pitch_rad=pitch):
+            frames += 1
+            if on_frame is not None:
+                on_frame()
+    return frames
+
+
+def _hud_update(overlay, screen, brain, elo, paused) -> None:
+    """Fail-safe: the HUD overlay never stops Screen Control."""
+    if overlay is None:
+        return
+    try:
+        overlay.update(overlay_frame(screen, brain, elo, paused))
+    except Exception:
+        pass
 
 
 def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
@@ -144,7 +170,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         return {"mode": "idle"}
     n_stack = flat // obs_dim
     k = 1 if screen is not None else max(1, int(ack.get("bots") or request.get("bots") or 1))
-    delay_ticks = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
+    # Screen Control reacts to the newest frame at once: the capture itself is the only latency (no reaction_delay_ticks)
+    delay_ticks = 0 if screen is not None else int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
     neutral = _neutral(env_cfg)
     start_skill = ack.get("skill", settings["play"]["skill"])
     skills = [SkillController(env_cfg["yaw_bins_deg"], env_cfg["pitch_bins_deg"], neutral, start_skill) for _ in range(k)]
@@ -213,6 +240,12 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 name = screen.set_profile(str(ev.get("profile", "tournament")))
                 print(f"\n[screen] profile: {name} (reaction {screen.reaction_ms()} ms)")
                 hud()
+            if ev.get("type") == "screen_debug_wanted" and screen is not None:  # the dashboard polls /api/screen/debug.jpg
+                screen.pipeline.want_debug()
+            if ev.get("type") == "screen_fps" and screen is not None:  # 30 / 60 / 120 / 144 / 240 FPS, live
+                fps = screen.set_fps(ev.get("fps"))
+                print(f"\n[screen] capture {fps} FPS, {screen.subticks} mouse slice(s) per 50 ms tick")
+                hud()
             if ev.get("type") == "screen_test" and screen is not None:
                 _notice(bridge, "Test Move: click into the Minecraft window now - the camera nudges in a moment.", "info")
                 ok, msg = screen.self_test()
@@ -271,7 +304,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
         ready = np.zeros(k, dtype=bool)
         tick_start = time.monotonic()
         if screen is not None:
-            row, seen, jpg = screen_step(screen)  # the newest frame (captured at 30-60 FPS on its own thread)
+            row, seen, jpg = screen_step(screen)  # the newest frame (captured at screen.fps on its own thread)
             if seen:
                 obs[0], ready[0] = row, True
                 screen.patch_obs(obs[0])
@@ -305,8 +338,8 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
             screen.apply(actions[0] if ready[0] and not paused else None,
                          "paused" if paused else None if ready[0] else screen.pipeline.status)
             hud_pill = getattr(screen, "overlay", None)
-            if hud_pill is not None:
-                hud_pill.update(overlay_state(screen, ckpt, meta.get("elo"), paused))
+            _hud_update(hud_pill, screen, ckpt, meta.get("elo"), paused)
+            screen_subticks(screen, tick_start, lambda: _hud_update(hud_pill, screen, ckpt, meta.get("elo"), paused))
             time.sleep(max(0.0, 0.05 - (time.monotonic() - tick_start)))  # the policy runs at the arenas' 20 ticks per second
             tick_no += 1
             if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard

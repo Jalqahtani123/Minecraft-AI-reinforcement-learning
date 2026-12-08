@@ -95,7 +95,16 @@ def build_keymap(options: dict | None = None) -> dict:
     except ValueError:
         gui = 0
     return {"actions": actions, "sensitivity": min(1.0, max(0.0, sens)), "fov": parse_fov(options.get("fov")),
-            "raw_mouse_input": raw_mouse_input(options), "gui_scale": gui}
+            "raw_mouse_input": raw_mouse_input(options), "gui_scale": gui, "fov_effect": parse_fov_effect(options.get("fovEffectScale"))}
+
+
+def parse_fov_effect(value) -> float:
+    """options.txt `fovEffectScale` (Accessibility > FOV Effects, 0-1): how much sprinting widens the FOV; 1.0 by default."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(1.0, max(0.0, v)) if v == v else 1.0
 
 
 def raw_mouse_input(options: dict | None) -> bool:

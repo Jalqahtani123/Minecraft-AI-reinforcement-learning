@@ -222,6 +222,23 @@ test('/api/screen/debug.jpg serves the latest vision preview (404 before any fra
     assert.strictEqual(res.headers.get('cache-control'), 'no-store');
     assert.deepStrictEqual(Buffer.from(await res.arrayBuffer()), jpg);
   });
+  await withServer(async (port, viewer) => {
+    // Python encodes JPEG previews only while someone polls: each poll (at most once a second) says so
+    const pushed = [];
+    viewer.manager.mode = 'screen';
+    viewer.manager.push = (m) => (pushed.push(m), true);
+    const url = `http://127.0.0.1:${port}/api/screen/debug.jpg`;
+    await fetch(url);
+    await fetch(url);
+    assert.deepStrictEqual(pushed, [{ type: 'screen_debug_wanted', source: 'dashboard' }], 'throttled to once a second');
+    viewer._debugWantedAt -= 1500;
+    await fetch(url);
+    assert.strictEqual(pushed.length, 2);
+    viewer.manager.mode = 'idle';
+    viewer._debugWantedAt = 0;
+    await fetch(url);
+    assert.strictEqual(pushed.length, 2, 'nothing is pushed outside Screen Control');
+  });
   const page = require('../../bot/ui/page');
   assert.match(page, /id="screen-debug"/);
   assert.match(read('bot', 'ui', 'app.js'), /\/api\/screen\/debug\.jpg/);

@@ -35,3 +35,33 @@ test('the Screen Control panel has the profile picker, the Esc kill switch note 
   assert.match(panel, /Esc<\/kbd> is the kill switch/);
   assert.match(panel, /id="screen-latency"/);
 });
+
+test('POST /api/screen/fps saves screen.fps (30 / 60 / 120 / 144 / 240) and reaches a running session; the panel has the selector', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vexbot-fps-'));
+  const settingsFile = path.join(dir, 'settings.json');
+  fs.copyFileSync(path.join(CONFIG, 'settings.default.json'), settingsFile);
+  const pushed = [];
+  const manager = { push: (m) => (pushed.push(m), true), arenas: [], setKit() {}, mode: 'screen' };
+  const cfg = { ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), viewer: { enabled: false, port: 0, ws_port: 0 } };
+  const viewer = new Viewer(cfg, manager, { settingsFile, rewardsFile: path.join(dir, 'rewards.json'), share: { pinHint: null }, access: { pin: '0000' } });
+  assert.strictEqual(cfg.screen.fps, 120, '120 FPS is the default');
+  const r = await viewer._post('/api/screen/fps', { fps: 240 }, {});
+  assert.match(r.message, /240 FPS \(12 mouse slices per 50 ms brain tick, saved\)/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).screen.fps, 240);
+  assert.deepStrictEqual(pushed, [{ type: 'screen_fps', fps: 240, source: 'dashboard' }]);
+  for (const bad of [0, 59, 300, 'x', null]) await assert.rejects(viewer._post('/api/screen/fps', { fps: bad }, {}), /fps must be one of: 30, 60, 120, 144, 240/);
+  const html = require('../../bot/ui/page');
+  assert.match(html, /<select id="screen-fps"/);
+  for (const n of [30, 60, 120, 144, 240]) assert.match(html, new RegExp(`<option value="${n}"`));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('an untouched legacy screen.fps 30 migrates to 120, a hand-picked value is kept', () => {
+  const { migrateLegacySettings } = require('../../bot/defaults');
+  const old = { screen: { fps: 30 } };
+  assert.strictEqual(migrateLegacySettings(old), 1);
+  assert.strictEqual(old.screen.fps, 120);
+  const picked = { screen: { fps: 60 } };
+  migrateLegacySettings(picked);
+  assert.strictEqual(picked.screen.fps, 60);
+});

@@ -124,7 +124,7 @@ module.exports = String.raw`<!doctype html>
             misread the mouse movement Screen Control sends. In Minecraft set <b>Options &rarr; Controls &rarr; Mouse Settings &rarr; Raw Input: OFF</b>,
             then start Screen Control.</p>
           <ol class="steps">
-            <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Hold a sword in hotbar 1 (axe in 2, shield in your off-hand).</span></li>
+            <li><b>1</b><span>Open Minecraft 1.21.11 and join your world. Use the arena hotbar: 1 sword, 2 axe, 3 bow, 4 wind charge, 5 pearl, 6 cobweb, 7 golden apple, 8 healing, 9 buff potion (shield in your off-hand); only the items you carry are used.</span></li>
             <li><b>2</b><span>Click <b>Start Screen Control</b> here, or focus the Minecraft window and press <kbd class="f8k">F8</kbd> or <kbd class="f8k">F9</kbd>. The brain drives your mouse and keyboard in real time.</span></li>
             <li><b>3</b><span>Press <kbd class="f8k">F8</kbd> / <kbd class="f8k">F9</kbd> again (or <b>Stop</b>) to release every key and take over.</span></li>
           </ol>
@@ -136,6 +136,15 @@ module.exports = String.raw`<!doctype html>
             <select id="screen-profile" aria-label="Screen Control profile">
               <option value="tournament">Tournament Pro (50ms / 1-tick)</option>
               <option value="human">Human-Like Pro (65-85ms + GCD mouse curve)</option>
+            </select>
+          </label>
+          <label class="field">Capture FPS
+            <select id="screen-fps" aria-label="Screen Control capture FPS" title="How often your Minecraft window is captured and tracked. The brain still decides 20 times a second; higher FPS = smoother mouse slices and fresher target tracking (dxcam on Windows when installed).">
+              <option value="30">30 FPS</option>
+              <option value="60">60 FPS</option>
+              <option value="120" selected>120 FPS (recommended)</option>
+              <option value="144">144 FPS</option>
+              <option value="240">240 FPS</option>
             </select>
           </label>
           <label class="check"><input type="checkbox" id="screen-nameplate"> Require Nameplate (OFF = track any humanoid silhouette on screen, e.g. Singleplayer or custom skins; ON = only targets with a visible nameplate above them)</label>

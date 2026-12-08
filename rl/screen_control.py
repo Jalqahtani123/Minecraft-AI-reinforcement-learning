@@ -7,8 +7,11 @@ Safety first:
   * Input is only sent while the focused window's title contains "Minecraft"; alt-tab away and all
     keys are released until you click back in.
   * Your own bindings are read from Minecraft's options.txt (rl/keybinds.py); clean defaults otherwise.
-  * Only movement, jump, sprint, attack, the shield (right mouse) and the sword / axe hotbar keys are
-    used - no utility items, no chat, no menus.
+  * Only movement, jump, sprint, attack, right mouse (shield / item use) and the hotbar keys 1-9 are used, in the fixed
+    kit layout of bot/kit.js (1 sword, 2 axe, 3 bow, 4 wind charge, 5 pearl, 6 cobweb, 7 golden apple, 8 healing, 9 buff
+    potion) - no chat, no menus.
+  * The policy steps at 20 Hz; each step's camera turn is split into screen.fps / 20 whole-count mouse slices sent between
+    steps (sub-tick interpolation), so the crosshair glides at the capture rate instead of jumping once per tick.
 
 Windows only (SendInput / GetAsyncKeyState through ctypes, no extra packages). The pure logic
 (ScreenController) is unit-tested with a fake backend on any OS.
@@ -106,6 +109,13 @@ class ScreenController:
         self.window_word = str(sc.get("window_title", "Minecraft")).lower()
         self.countdown_s = float(sc.get("countdown_s", 0) if countdown_s is None else countdown_s)
         self.cooldown_s = settings["combat"]["sword_cooldown_ticks"] * 0.05
+        self.axe_cooldown_s = float(settings["combat"].get("axe_cooldown_ticks", 22.22)) * 0.05
+        from rl.screen_track import SelfState
+        from rl.screen_vision import DEFAULT_FPS, normalize_fps
+        self.mouse_interp = bool(sc.get("mouse_interp", True))
+        self.set_fps(sc.get("fps", DEFAULT_FPS))
+        self._slices: list[tuple[int, int]] = []  # the rest of this tick's mouse turn, sent by subtick()
+        self.me = SelfState(sc.get("kit") or (settings.get("kit") or {}).get("preset") or "sword")  # shared with the Observer
         self.armed_at = self.clock() + self.countdown_s
         self.held: set[str] = set()
         self.right_down = False
@@ -120,6 +130,16 @@ class ScreenController:
         self.active = active  # False = standby: nothing is pressed until F8 / the dashboard starts control
         self.turn_deg = self.pitch_deg = 0.0  # camera turn we sent since the last take_turn() (vision removes it from d_yaw)
         self.pipeline = None  # rl.screen_vision.Pipeline, set by make_screen_controller (frames come from your own window)
+
+    def set_fps(self, fps) -> int:
+        """screen.fps (30 / 60 / 120 / 144 / 240): capture rate and the number of mouse slices per 50 ms policy tick."""
+        from rl.screen_vision import normalize_fps
+        self.fps = normalize_fps(fps)
+        self.subticks = max(1, int(round(self.fps / 20.0))) if self.mouse_interp else 1
+        src = getattr(self.pipeline, "source", None) if getattr(self, "pipeline", None) is not None else None
+        if src is not None and hasattr(src, "set_fps"):
+            src.set_fps(self.fps)
+        return self.fps
 
     def set_profile(self, name: str) -> str:
         """Tournament Pro: 1-tick reaction, Snappy aim. Human-Like Pro: 15-35 ms more per action (65-85 ms in total), a softer
@@ -249,10 +269,15 @@ class ScreenController:
         from rl.keybinds import describe
         return describe(self.keymap)
 
+    def charge(self, now: float | None = None) -> float:
+        """Attack cooldown progress 0-1 since our last click (the axe recharges slower than the sword)."""
+        now = self.clock() if now is None else now
+        full = self.axe_cooldown_s if self.me.slot == 2 else self.cooldown_s
+        return min(1.0, max(0.0, (now - self.last_click) / max(full, 1e-3)))
+
     def patch_obs(self, row) -> None:
         """Fill in what only this side knows: the attack cooldown since our last click."""
-        since = self.clock() - self.last_click
-        row[OBS_INDEX["cooldown"]] = min(1.0, max(0.0, since / self.cooldown_s))
+        row[OBS_INDEX["cooldown"]] = round(self.charge() * 10000) / 10000
         row[OBS_INDEX["busy"]] = 0.0
 
     # ---- input ------------------------------------------------------------------------------------
@@ -274,6 +299,25 @@ class ScreenController:
             self._press("use", False)
             self.right_down = False
         self.v_yaw = self.v_pitch = 0.0
+        self._slices = []
+
+    def _move(self, dx: int, dy: int) -> None:
+        if dx or dy:
+            self.backend.move(dx, dy)
+            self.turn_deg += -dx / self.cpd  # mouse left (negative dx) = +yaw
+            self.pitch_deg += -dy / self.cpd
+
+    def _flush_slices(self) -> None:
+        """Whatever is left of the previous tick's turn goes out now: every tick's full turn is always delivered."""
+        while self._slices:
+            self._move(*self._slices.pop(0))
+
+    def subtick(self) -> bool:
+        """Between policy steps: send the next mouse slice of this tick's turn. True when one was sent."""
+        if not self._slices or not self.active or not self.focused:
+            return False
+        self._move(*self._slices.pop(0))
+        return True
 
     def _set_keys(self, want: set[str]) -> None:
         for k in sorted(self.held - want):
@@ -317,13 +361,17 @@ class ScreenController:
         if getattr(self.backend, "failures", 0) > self._fails:
             self._fails = getattr(self.backend, "failures", 0)
             self.warning = "Windows blocked some input (SendInput failed): run Minecraft and MC-RL-bot at the same privilege level."
+        now = self.clock()
         if action is None or not self.focused:
             self.release()
+            self.me.tick(set(), False, now)
             return
         a = self._clean_action(action)
         if a is None:  # malformed policy output: release everything instead of crashing the control loop
             self.release()
+            self.me.tick(set(), False, now)
             return
+        self._flush_slices()
         want = set()
         if a[0] == 1:
             want.add("forward")
@@ -352,24 +400,31 @@ class ScreenController:
         fy = -self.v_pitch * self.cpd + self.rest_y
         dx, dy = int(round(fx)), int(round(fy))
         self.rest_x, self.rest_y = fx - dx, fy - dy
-        if dx or dy:
-            self.backend.move(dx, dy)
-            self.turn_deg += -dx / self.cpd  # mouse left (negative dx) = +yaw
-            self.pitch_deg += -dy / self.cpd
+        n = self.subticks  # whole-count slices: their sum is exactly (dx, dy), so the GCD grid and the total stay exact
+        cuts = [(round(dx * (i + 1) / n) - round(dx * i / n), round(dy * (i + 1) / n) - round(dy * i / n)) for i in range(n)]
+        self._move(*cuts[0])
+        self._slices = [c for c in cuts[1:]]
 
-        if a[8] in (1, 2):
-            slot = "slot1" if a[8] == 1 else "slot2"  # kit layout: sword in slot 1, axe in slot 2
+        if 1 <= a[8] <= 9:  # item action n = hotbar slot n (bot/kit.js ITEM_ACTIONS)
+            slot = f"slot{a[8]}"
             self._press(slot, True)
             self._press(slot, False)
-        block = a[7] == 1 and a[4] != 1
-        if block != self.right_down:
-            self._press("use", block)
-            self.right_down = block
-        now = self.clock()
+            self.me.select(a[8])
+        right = a[7] == 1 and a[4] != 1  # shield (sword / axe in hand) or use the selected item
+        if right != self.right_down:
+            self._press("use", right)
+            self.right_down = right
+            if right:
+                self.me.use_item(now)
+        self.me.tick(want, right and self.me.shield and self.me.slot in (1, 2), now)
         if a[4] == 1 and now - self.last_click >= CLICK_GAP_S:
+            charge = self.charge(now)
             self._press("attack", True)
             self._press("attack", False)
             self.last_click = now
+            ob = getattr(self.pipeline, "observer", None) if self.pipeline is not None else None
+            if ob is not None and ob.on_crosshair(now):
+                ob.register_hit(now, charge)  # the target's hurt / health estimate (the screen shows no damage numbers)
 
 
 class WindowsInput:
@@ -475,7 +530,7 @@ class WindowsInput:
 
 def make_screen_controller(settings: dict, active: bool = True, source=None) -> ScreenController:
     """Controller + the vision pipeline that feeds it. `source` replaces the live window capture (tests / dry runs)."""
-    from rl.screen_vision import MssCapture, Observer, Pipeline, ensure_dependencies
+    from rl.screen_vision import Observer, Pipeline, ensure_dependencies, ensure_fast_capture, make_capture
     ensure_dependencies()  # pip-installs mss / opencv-python-headless once if they are missing
     if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
         raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). Use Fight Bot instead.")
@@ -492,10 +547,15 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
     ctl = ScreenController(settings, backend, keymap=keymap, active=active)
     fov = float(sc.get("fov") or keymap.get("fov") or 70.0)
     if source is None:
+        if str(sc.get("capture", "auto")).lower() in ("auto", "dxcam"):
+            ensure_fast_capture()  # Windows only, optional
         if not hasattr(backend, "client_rect"):
             raise ScreenError("Screen Control needs the Windows screen capture; this dry run has no window to capture.")
-        source = MssCapture(backend, float(sc.get("fps", 30)), ctl.window_word)
-    ctl.pipeline = Pipeline(source, Observer(settings["env"]["obs_dim"], fov), bool(sc.get("require_nameplate", False)),
+        source = make_capture(backend, ctl.fps, ctl.window_word, sc.get("capture", "auto"))
+    observer = Observer(settings["env"]["obs_dim"], fov, tracking=str(sc.get("tracking", "kalman")), kit=ctl.me.kit,
+                        fov_effect=float(keymap.get("fov_effect", 1.0)))
+    observer.me = ctl.me  # one body: the controller dead-reckons it from the keys it presses, the observation reads it
+    ctl.pipeline = Pipeline(source, observer, bool(sc.get("require_nameplate", False)),
                             int(sc.get("detect_width", 320)), int(sc.get("gui_scale") or keymap.get("gui_scale") or 0))
     return ctl
 

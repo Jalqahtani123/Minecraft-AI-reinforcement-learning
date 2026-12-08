@@ -200,7 +200,11 @@ const CANONICAL_SETTINGS = deepFreeze({
     "blue_brain": "standing_dummy"
   },
   "screen": {
-    "fps": 30,
+    "fps": 120,
+    "capture": "auto",
+    "tracking": "kalman",
+    "mouse_interp": true,
+    "kit": "",
     "detect_width": 320,
     "mc_sensitivity": 0.5,
     "use_options_txt": true,
@@ -211,6 +215,7 @@ const CANONICAL_SETTINGS = deepFreeze({
     "profile": "tournament",
     "overlay": {
       "enabled": true,
+      "mode": "full",
       "corner": "top-right",
       "opacity": 0.88
     }
@@ -493,6 +498,7 @@ const LEGACY_SETTING_DEFAULTS = [
   ['combat', 'swing_aim_cone_deg', 38],
   ['combat', 'min_attack_charge', 0.9],
   ['arenas', 'spacing', 500],
+  ['screen', 'fps', 30], // Screen Control capture: 30 FPS -> 120 FPS (sub-tick mouse interpolation)
   ['local_server', 'java_args', ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=35', '-XX:+UnlockExperimentalVMOptions',
     '-XX:+DisableExplicitGC', '-XX:G1NewSizePercent=30', '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M']],
 ];
