@@ -27,7 +27,7 @@ function fakeClock(tps = 20) {
   return { t, clock };
 }
 
-test('the shipped defaults: 20x lockstep toward 400 TPS, PaperMC max RAM 8G with the low-pause G1GC flags', () => {
+test('the shipped defaults: 20x lockstep toward 400 TPS, PaperMC max RAM 8G with the ultra-low-pause JVM flags', () => {
   assert.strictEqual(DEF.pacer.turbo_tps, 400);
   assert.strictEqual(DEF.pacer.lockstep, true);
   assert.strictEqual(DEF.pacer.lockstep_tolerance, 1.25);
@@ -35,10 +35,15 @@ test('the shipped defaults: 20x lockstep toward 400 TPS, PaperMC max RAM 8G with
   assert.strictEqual(DEF.local_server.max_ram, '8G');
   assert.strictEqual(DEF.local_server.min_ram, '2G');
   assert.ok(!DEF.local_server.java_args.some((a) => /^-Xm[sx]/.test(a)), 'the heap comes from max_ram / min_ram only');
-  assert.deepStrictEqual(server.javaArgs(DEF.local_server).args, [
-    '-Xms2G', '-Xmx8G', '-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=35', '-XX:+UnlockExperimentalVMOptions',
-    '-XX:+DisableExplicitGC', '-XX:G1NewSizePercent=30', '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M',
-  ]);
+  const full = [
+    '-Xms2G', '-Xmx8G', '-XX:+UseG1GC', '-XX:+AlwaysPreTouch', '-XX:+PerfDisableSharedMem', '-XX:+ParallelRefProcEnabled',
+    '-XX:MaxGCPauseMillis=15', '-XX:+UnlockExperimentalVMOptions', '-XX:+DisableExplicitGC', '-XX:G1NewSizePercent=30',
+    '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M', '-XX:G1ReservePercent=15', '-XX:InitiatingHeapOccupancyPercent=20',
+    '-Dio.netty.eventLoopThreads=4',
+  ];
+  assert.deepStrictEqual(server.javaArgs(DEF.local_server).args, full);
+  assert.deepStrictEqual(server.javaArgs({}).args, full, 'the built-in flags equal the shipped java_args');
+  assert.deepStrictEqual(DEF.local_server.java_args, full.slice(2));
 });
 
 test('PaperMC RAM: 4G / 6G / 8G / 12G, an old -Xmx3G in config/settings.json no longer caps the heap, another GC is respected', () => {
@@ -55,7 +60,13 @@ test('PaperMC RAM: 4G / 6G / 8G / 12G, an old -Xmx3G in config/settings.json no 
   assert.strictEqual(server.javaArgs({ max_ram: '6G' }, '12G').max, '12G', '--server-ram / MCRL_SERVER_RAM win');
   assert.strictEqual(server.javaArgs({ max_ram: 'lots' }).max, '8G');
   const zgc = server.javaArgs({ max_ram: '4G', java_args: ['-XX:+UseZGC'] }).args;
-  assert.deepStrictEqual(zgc, ['-Xms2G', '-Xmx4G', '-XX:+UseZGC']);
+  assert.deepStrictEqual(zgc, ['-Xms2G', '-Xmx4G', '-XX:+UseZGC', '-XX:+AlwaysPreTouch', '-XX:+PerfDisableSharedMem', '-XX:+DisableExplicitGC', '-Dio.netty.eventLoopThreads=4'],
+    'another collector: no G1 flags, the collector-neutral ones stay');
+  for (const ram of ['4G', '6G', '8G', '12G']) {
+    const a = server.javaArgs(DEF.local_server, ram).args;
+    assert.deepStrictEqual(a.slice(0, 2), ['-Xms2G', `-Xmx${ram}`], `--server-ram ${ram}`);
+    assert.ok(a.includes('-XX:+AlwaysPreTouch') && a.includes('-XX:MaxGCPauseMillis=15'), `--server-ram ${ram} keeps the flags`);
+  }
   assert.strictEqual(server.javaArgs({ max_ram: '4G', min_ram: '6G' }).args[0], '-Xms4G', 'Xms never above Xmx');
 });
 
@@ -65,7 +76,7 @@ test('launcher --server-ram accepts the four sizes and refuses the rest', () => 
   assert.throws(() => parseArgs(['--server-ram', '5G']), /4G, 6G, 8G, 12G/);
   const supervisor = fs.readFileSync(path.join(__dirname, '..', 'supervisor.js'), 'utf8');
   assert.match(supervisor, /javaArgs\(ls, process\.env\.MCRL_SERVER_RAM/);
-  assert.match(supervisor, /tuneServerFiles\(dir\)/, 'every PaperMC start applies the headless tuning');
+  assert.match(supervisor, /tuneServerFiles\(dir, settings\.arenas \|\| \{\}\)/, 'every PaperMC start applies the headless tuning');
 });
 
 test('headless arena tuning patches single keys of the Paper files, keeps everything else, and is idempotent', () => {
@@ -76,7 +87,7 @@ test('headless arena tuning patches single keys of the Paper files, keeps everyt
   fs.mkdirSync(path.join(dir, 'config'));
   fs.writeFileSync(path.join(dir, 'config', 'paper-world-defaults.yml'), '_version: 31\ncollisions:\n  allow-player-cramming-damage: false\n  max-entity-collisions: 8\n');
   const changed = server.tuneServerFiles(dir);
-  assert.deepStrictEqual(changed.sort(), ['bukkit.yml', path.join('config', 'paper-world-defaults.yml'), 'server.properties', 'spigot.yml'].sort());
+  assert.deepStrictEqual(changed.sort(), ['bukkit.yml', path.join('config', 'paper-world-defaults.yml'), 'server.properties', 'spigot.yml'].sort(), 'paper-global.yml is left to Paper until it exists');
   const props = fs.readFileSync(path.join(dir, 'server.properties'), 'utf8');
   assert.match(props, /^view-distance=2$/m);
   assert.match(props, /^simulation-distance=2$/m);
@@ -91,10 +102,10 @@ test('headless arena tuning patches single keys of the Paper files, keeps everyt
   assert.match(bukkit, /^ {2}period-in-ticks: 600$/m, 'other keys stay');
   assert.match(bukkit, /^# comment$/m);
   const spigot = fs.readFileSync(path.join(dir, 'spigot.yml'), 'utf8');
-  assert.match(spigot, /^ {6}animals: 8$/m);
-  assert.match(spigot, /^ {6}flying-monsters: 8$/m);
+  assert.match(spigot, /entity-activation-range:\n {6}animals: 1\n {6}monsters: 1\n {6}misc: 1\n/);
+  assert.match(spigot, /^ {6}flying-monsters: 1$/m);
   assert.match(spigot, /^ {6}item: 0\.5$/m);
-  assert.match(fs.readFileSync(path.join(dir, 'config', 'paper-world-defaults.yml'), 'utf8'), /^ {2}max-entity-collisions: 2$/m);
+  assert.match(fs.readFileSync(path.join(dir, 'config', 'paper-world-defaults.yml'), 'utf8'), /^ {2}max-entity-collisions: 1$/m);
   assert.deepStrictEqual(server.tuneServerFiles(dir), [], 'a second run changes nothing');
   assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')), 'atomic writes leave no temp files');
   assert.match(server.serverProperties({ server: { port: 25565 } }), /^simulation-distance=2$/m);

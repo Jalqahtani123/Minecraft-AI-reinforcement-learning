@@ -54,7 +54,7 @@ test('pacer Max: climbs +20 TPS after two healthy windows, cuts x0.7 on lost ack
   assert.strictEqual(p.rate, 20, 'never below pacer.min_tps');
   assert.ok(sent.every((r) => r >= 20 && r <= 200));
   const st = p.state();
-  assert.deepStrictEqual(Object.keys(st).sort(), ['ack_ms', 'ack_pct', 'action', 'lag_ms', 'lockstep', 'mode', 'preset', 'server_tps', 'speed_x', 'target_tps', 'ticks_per_step', 'tps']);
+  assert.deepStrictEqual(Object.keys(st).sort(), ['ack_ms', 'ack_pct', 'action', 'lag_ms', 'lockstep', 'mode', 'mspt', 'mspt_source', 'preset', 'server_tps', 'speed_x', 'target_tps', 'ticks_per_step', 'tps']);
 });
 
 test('step-gap guard: keys are released once a gap passes 250 ms and the round clocks skip it', () => {
@@ -84,9 +84,10 @@ test('3 s arena watchdog: reconnect a fighter that stays down, unstick a hung re
   assert.strictEqual(arenaVerdict({ ...base, resetting: true, resetSince: 0, agents: [up] }, 9000).unstick, false);
 });
 
-test('Auto Arena Optimizer: hill-climbs EQT inside 2-16 arenas and settles near the peak', () => {
+test('Auto Arena Optimizer: hill-climbs EQT inside 2-60 arenas (never past the connected ones) and settles near the peak', () => {
+  assert.strictEqual(DEF.auto_optimize.max_arenas, 60);
   const o = new ArenaOptimizer(DEF.auto_optimize);
-  assert.strictEqual(o.setEnabled(true, 20), 16, 'starts at the top of 2-16 (only 16 of the 20 connected arenas)');
+  assert.strictEqual(o.setEnabled(true, 20), 20, 'starts at the top: all 20 connected arenas (the ceiling is 60)');
   // a PC whose throughput saturates at 8 arenas: past that, lag makes swings early and EQT drops
   const eqt = (k) => ({ steps: 20 * Math.min(k, 8) * 15, swings: 100, valid: Math.round(100 * (k <= 8 ? 0.95 : Math.max(0.2, 0.95 - 0.12 * (k - 8)))) });
   let t = 0;
@@ -102,7 +103,7 @@ test('Auto Arena Optimizer: hill-climbs EQT inside 2-16 arenas and settles near 
   const tail = seen.slice(-10);
   assert.ok(tail.every((k) => k >= 4 && k <= 12), `settles around 8: ${tail}`);
   assert.strictEqual(o.state(20).best.active, 8);
-  assert.ok(seen.every((k) => k >= 2 && k <= 16));
+  assert.ok(seen.every((k) => k >= 2 && k <= 20));
   assert.strictEqual(o.setEnabled(false, 20), null);
   assert.strictEqual(o.state(20).active, 20, 'off: every arena active');
   const few = new ArenaOptimizer(DEF.auto_optimize);
@@ -162,10 +163,10 @@ test('dashboard: /api/speed accepts 1, 5 and max; /api/arenas/auto saves auto_op
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('the Speed control offers 1x / 5x / 20x / Max and an Auto toggle sits next to the Arenas slider', () => {
+test('the Speed control offers 1x / 5x / 20x / Max and an Auto toggle sits next to the Arenas dropdown', () => {
   const html = require('../../bot/ui/page');
   assert.match(html, /data-speed="1">1x<\/button><button type="button" data-speed="5">5x<\/button><button type="button" data-speed="20"[^>]*>20x<\/button><button type="button" data-speed="max">Max<\/button>/);
-  assert.match(html, /id="arena-range"[\s\S]{0,120}id="btn-auto-arenas"/);
+  assert.match(html, /id="arena-select"[\s\S]{0,2200}id="arena-inc"[\s\S]{0,160}id="btn-auto-arenas"/);
   assert.match(html, /id="t-pacer"/);
   assert.match(html, /id="t-optimizer"/);
 });

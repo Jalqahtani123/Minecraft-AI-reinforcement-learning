@@ -1,24 +1,30 @@
 'use strict';
 
-// Auto Arena Optimizer (dashboard toggle next to the Arenas slider; settings auto_optimize).
+// Auto Arena Optimizer (the Auto toggle next to the Arenas dropdown; settings auto_optimize).
 //
 // Hill-climbs the number of ACTIVE arenas every `window_s` (15 s) on
 //     EQT = learner steps/s x Valid_Hit_Factor
 // where learner steps/s counts the ready Red bots stepped per second and Valid_Hit_Factor is the share of swings made at
 // >= 0.90 attack charge (lag and tick jitter make swings land early, which is what the cooldown discipline punishes).
 // More arenas raise steps/s until the PC (CPU, the PaperMC main thread, the trainer) saturates; past that point the
-// timing degrades and EQT falls, so the climber turns around. Bounds: auto_optimize.min_arenas..max_arenas (2-16),
-// never more than the arenas that are connected.
+// timing degrades and EQT falls, so the climber turns around. Bounds: auto_optimize.min_arenas..max_arenas
+// (default 2-60, both clamped to 1-60), never more than the arenas that are connected. Picking a number in the Arenas dropdown
+// (or - / +) switches the optimizer off (POST /api/arenas); Auto switches it back on.
 //
 // "Soft parking": the arena count Python trains on does not change (no restart, no reconnects). A parked arena ends its
 // round (reason 'parked', a truncation), its fighters let go of their keys and it reports not-ready filler ticks until
 // it is unparked, which starts a fresh round.
 
-const DEFAULTS = { enabled: false, min_arenas: 2, max_arenas: 16, window_s: 15, step: 2 };
+const { MAX_ARENAS } = require('./counts');
+
+const DEFAULTS = { enabled: false, min_arenas: 2, max_arenas: MAX_ARENAS, window_s: 15, step: 2 };
+const clampArenas = (v, fallback) => (Number.isFinite(Number(v)) ? Math.min(MAX_ARENAS, Math.max(1, Math.round(Number(v)))) : fallback);
 
 class ArenaOptimizer {
   constructor(cfg = {}) {
     this.cfg = { ...DEFAULTS, ...cfg };
+    this.cfg.max_arenas = clampArenas(this.cfg.max_arenas, DEFAULTS.max_arenas);
+    this.cfg.min_arenas = Math.min(this.cfg.max_arenas, clampArenas(this.cfg.min_arenas, DEFAULTS.min_arenas));
     this.enabled = !!this.cfg.enabled;
     this.active = null; // active arena count (null = all)
     this.dir = -1; // first move: fewer arenas (the default 20 is usually past the sweet spot on a laptop)

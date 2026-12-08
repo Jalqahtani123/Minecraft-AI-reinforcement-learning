@@ -14,6 +14,14 @@
 //                              30 s before probing again: the highest zero-drop rate, without flooding or stalling arenas.
 //                  In lockstep the bots' physics and every combat timer follow the server clock, so a faster server is
 //                  real extra env steps per second; state().speed_x is the measured multiple of real time.
+//                  Live MSPT (PaperMC ms per tick, MsptTracker, polled with /mspt by the referee every pacer.mspt_poll_ms)
+//                  gates 20x: it climbs only while MSPT < mspt_ramp_ms (2.2 ms; 400 TPS leaves 2.5 ms per tick), holds
+//                  between the two thresholds and, above mspt_throttle_ms (3.5 ms) while 1.15 x MSPT no longer fits the tick
+//                  budget (1000 / TPS), throttles smoothly (<= 15 % per window) toward 1000 / (1.15 x MSPT), the rate those
+//                  ticks sustain, so lockstep keeps one decision per server tick.
+//   MsptTracker    Parses Paper's /mspt reply ("Server tick times (avg/min/max) from last 5s, 10s, 1m:" then
+//                  "a/b/c, a/b/c, a/b/c"; comma decimals too), smooths the 5 s average (EMA), goes stale after 10 s; with
+//                  no reply the pacer falls back to 1000 / measured TPS while the server cannot hold its rate.
 //   StepGapGuard   The trainer stops sending step_all while PPO updates its weights (seconds). Past gap_ms (250) every
 //                  fighter lets go of its keys and the round clocks (stalemate watchdog) do not count the gap.
 //   arenaVerdict   Per-arena 3 s watchdog: reconnect a fighter that has been down too long, unstick a reset that hangs.
@@ -30,6 +38,9 @@ const DEFAULTS = {
   arena_stall_s: 3,
   window_ms: 2000,
   gap_ms: 250,
+  mspt_ramp_ms: 2.2,
+  mspt_throttle_ms: 3.5,
+  mspt_poll_ms: 2000,
 };
 const FIXED = { 1: 20, 5: 100 };
 const PRESETS = [1, 5, 20, 'max'];
@@ -55,7 +66,7 @@ class Pacer {
     this.ceiling = null; // {tps, windows}: a rate that just failed (turbo)
     this.windowStart = null;
     this.reset();
-    this.last = { ack_pct: null, ack_ms: null, lag_ms: null, server_tps: null, action: 'hold', speed_x: null, ticks_per_step: null };
+    this.last = { ack_pct: null, ack_ms: null, lag_ms: null, server_tps: null, action: 'hold', speed_x: null, ticks_per_step: null, mspt: null, mspt_source: null };
   }
 
   reset() {
@@ -127,8 +138,11 @@ class Pacer {
     }
   }
 
-  /** Close the window if it is due; returns the new rate when it changed, else null. `serverTps` = measured (or null). */
-  update(now, serverTps = null) {
+  /**
+   * Close the window if it is due; returns the new rate when it changed, else null. `serverTps` = measured (or null),
+   * `mspt` = live PaperMC ms per tick (MsptTracker.value(), or null when unknown).
+   */
+  update(now, serverTps = null, mspt = null) {
     if (this.windowStart === null) this.windowStart = now;
     if (now - this.windowStart < this.cfg.window_ms) return null;
     this.windowStart = now;
@@ -151,6 +165,17 @@ class Pacer {
     const loopBehind = lockstep && ticksPerStep > tol * 1.3; // the step loop cannot keep one decision per server tick
     const bad = ackPct < c.target_ack_pct - 2 || lag > 2 * c.max_lag_ms || behind || loopBehind;
     const healthy = ackPct >= c.target_ack_pct && lag <= c.max_lag_ms && keepsUp && (!lockstep || ticksPerStep <= tol);
+    // live MSPT; fallback: a server that cannot hold its rate spends the whole interval on each tick (1000 / measured TPS)
+    let msptNow = Number.isFinite(mspt) && mspt >= 0 ? mspt : null;
+    let msptSource = msptNow === null ? null : 'paper';
+    if (msptNow === null && serverTps && serverTps < 0.95 * this.rate) {
+      msptNow = 1000 / serverTps;
+      msptSource = 'estimate';
+    }
+    // MSPT is the work per tick and barely changes with the rate: throttle only while it does not fit the tick budget
+    // (1000 / TPS) with 15 % headroom, so the rate settles where the server sustains it instead of falling forever
+    const hot = msptNow !== null && msptNow > (c.mspt_throttle_ms || 3.5) && msptNow * 1.15 > 1000 / this.rate;
+    const canRamp = msptNow === null || msptNow < (c.mspt_ramp_ms || 2.2);
     let action = 'hold';
     let changed = null;
     const move = (rate) => {
@@ -178,6 +203,14 @@ class Pacer {
         this.ceiling = { tps: this.rate, windows: CEILING_WINDOWS };
         move(Math.max(c.min_tps, this.rate * 0.5, Math.min(sustain, this.rate * 0.95)));
         action = 'down';
+      } else if (hot) {
+        // ticks take longer than lockstep can absorb: ease off (at most 15 % per window) toward what the tick time sustains
+        this.good = 0;
+        move(Math.max(c.min_tps, this.rate * 0.85, Math.min(this.rate * 0.95, 1000 / (msptNow * 1.15))));
+        action = 'down';
+      } else if (healthy && !canRamp) {
+        this.good = 0; // MSPT between the two thresholds: hold this rate
+        action = 'hold';
       } else if (healthy && ++this.good >= 2) {
         this.good = 0;
         const cap = this.ceiling ? this.ceiling.tps - 20 : this.target;
@@ -193,12 +226,73 @@ class Pacer {
       action,
       speed_x: r1(speedX),
       ticks_per_step: ticksPerStep === null ? null : Math.round(ticksPerStep * 100) / 100,
+      mspt: msptNow === null ? null : Math.round(msptNow * 100) / 100,
+      mspt_source: msptSource,
     };
     return changed;
   }
 
+  /** The latest MSPT between two windows (the dashboard shows it at once, the pacer acts on it at the window's end). */
+  setMspt(mspt, source = 'paper') {
+    if (!Number.isFinite(mspt)) return;
+    this.last = { ...this.last, mspt: Math.round(mspt * 100) / 100, mspt_source: source };
+  }
+
   state() {
     return { mode: this.mode, preset: this.preset, tps: this.rate, target_tps: this.target, lockstep: this.cfg.lockstep !== false, ...this.last };
+  }
+}
+
+// ---- live PaperMC MSPT ----------------------------------------------------------------------------------------------
+const MSPT_HEADER = /server tick times/i;
+const MSPT_TRIPLE = /(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)/;
+const num = (s) => Number(String(s).replace(',', '.'));
+
+/** The 5 s window of a /mspt reply: {avg, min, max} in ms, or null when `text` holds no avg/min/max triple. */
+function parseMspt(text) {
+  const s = String(text || '');
+  const body = MSPT_HEADER.test(s) ? s.slice(s.search(/:\s*/) + 1) : s; // "(avg/min/max)" in the header is words, not numbers
+  const m = MSPT_TRIPLE.exec(body);
+  if (!m) return null;
+  const [avg, min, max] = [num(m[1]), num(m[2]), num(m[3])];
+  return [avg, min, max].every((v) => Number.isFinite(v) && v >= 0 && v < 100000) ? { avg, min, max } : null;
+}
+
+/** Live ms per tick from /mspt replies (system chat to the referee): EMA-smoothed 5 s average, stale after `staleMs`. */
+class MsptTracker {
+  constructor({ alpha = 0.5, staleMs = 10000, replyMs = 5000 } = {}) {
+    Object.assign(this, { alpha, staleMs, replyMs });
+    this.ms = null;
+    this.raw = null;
+    this.at = null;
+    this.askedAt = null;
+    this.headerAt = null;
+  }
+
+  asked(now) {
+    this.askedAt = now;
+  }
+
+  /** One system chat line. Returns the parsed 5 s window when it was a /mspt reply, else null. */
+  onMessage(text, now = Date.now()) {
+    const s = String(text || '');
+    const header = MSPT_HEADER.test(s);
+    if (header) this.headerAt = now;
+    // a reply is the header line (numbers in the same message or the next one); bare numbers only right after a header
+    const expecting = header || (this.headerAt !== null && now - this.headerAt <= this.replyMs);
+    if (!expecting) return null;
+    const r = parseMspt(s);
+    if (!r) return null;
+    this.headerAt = null;
+    this.raw = r;
+    this.ms = this.ms === null || this.at === null || now - this.at > this.staleMs ? r.avg : this.alpha * r.avg + (1 - this.alpha) * this.ms;
+    this.at = now;
+    return r;
+  }
+
+  /** Smoothed ms per tick, or null (never measured / older than staleMs). */
+  value(now = Date.now()) {
+    return this.ms !== null && this.at !== null && now - this.at <= this.staleMs ? Math.round(this.ms * 100) / 100 : null;
   }
 }
 
@@ -246,4 +340,4 @@ function arenaVerdict(a, now, stallS = DEFAULTS.arena_stall_s) {
   return out;
 }
 
-module.exports = { Pacer, StepGapGuard, arenaVerdict, parsePreset, PACER_DEFAULTS: DEFAULTS, FIXED_TPS: FIXED, SPEED_PRESETS: PRESETS };
+module.exports = { Pacer, StepGapGuard, arenaVerdict, parsePreset, MsptTracker, parseMspt, PACER_DEFAULTS: DEFAULTS, FIXED_TPS: FIXED, SPEED_PRESETS: PRESETS };

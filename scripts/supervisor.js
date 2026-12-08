@@ -3,7 +3,7 @@
 // Runs a command with its helpers' lifetimes tied to it:
 //   node scripts/supervisor.js [--local-server] [--bot "<bot/index.js args>"] [--bot-early] [--bot-log <file|none>] -- <cmd> [args...]
 //
-//   --local-server  start local_server/paper.jar (java -Xms2G -Xmx8G <G1GC flags> -jar paper.jar --nogui; the heap is
+//   --local-server  start local_server/paper.jar (java -Xms2G -Xmx8G <G1GC / AlwaysPreTouch / Netty flags> -jar paper.jar --nogui; the heap is
 //                   local_server.max_ram 4G / 6G / 8G / 12G, or --server-ram / MCRL_SERVER_RAM), wait until
 //                   127.0.0.1:<port> is ready, and send `stop` to it when the command exits
 //   --bot           start the Node bot server (bot/index.js) after the server is ready; stopped on exit
@@ -110,7 +110,7 @@ async function startLocalServer(quiet = false, onSpawn = () => {}) {
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
   const out = fs.createWriteStream(path.join(ROOT, 'logs', 'local_server.log'));
   try {
-    const tuned = tuneServerFiles(dir); // headless arena tuning (view / simulation distance 2, no autosave, no spawns, ...)
+    const tuned = tuneServerFiles(dir, settings.arenas || {}); // headless MSPT tuning (view / simulation distance 2, no autosave, no spawns, ...)
     if (tuned.length) log(`tuned ${tuned.join(', ')} for headless training arenas`);
   } catch (e) {
     log(`could not tune the server files (${e.message}); starting with them as they are`);

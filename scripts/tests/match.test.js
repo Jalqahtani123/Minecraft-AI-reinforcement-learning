@@ -243,5 +243,5 @@ test('dashboard: the top-bar 1v1 Match opens its own panel with the two-option s
   assert.match(APP, /BLUE: \$\{mt\.blue\.brain\} \(Elo \$\{eloText\(mt\.blue\.elo\)\}\)/);
   assert.match(STYLE, /body\.match-mode \.slider:has\(#brain-select\) \{ display: none; \}/, 'the single shared brain slider is hidden in a match');
   assert.match(STYLE, /\.pair\[hidden\] \{ display: none; \}/);
-  assert.match(STYLE, /body\.match-mode #btn-save, body\.match-mode \.slider:has\(#arena-range\)/, 'no Save Brain / arena count in a match');
+  assert.match(STYLE, /body\.match-mode #btn-save, body\.match-mode #arena-ctl/, 'no Save Brain / arena count in a match');
 });

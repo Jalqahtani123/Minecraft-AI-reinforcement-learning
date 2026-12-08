@@ -108,7 +108,7 @@ test('panel features are wired in the one frontend: Simple/Advanced, 1-60 arenas
   const js = read('bot', 'ui', 'app.js');
   assert.match(html, /Simple/);
   assert.match(html, /Advanced/);
-  assert.match(html, /max="60"/);
+  assert.match(html, /<select id="arena-select"[^>]*>(?:<option value="\d+"[^>]*>\d+<\/option>){60}<\/select>/, 'Arenas dropdown 1-60');
   assert.match(js, /Train \(Editable\)/);
   assert.match(js, /Freeze \(Keep & Use\)/);
   assert.match(js, /Saved Skill Ready/);

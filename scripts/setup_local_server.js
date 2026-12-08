@@ -3,11 +3,12 @@
 // Sets up the self-contained local training server in local_server/:
 //   - downloads the latest PaperMC build for the configured Minecraft version -> paper.jar
 //   - writes eula.txt, server.properties, bukkit.yml and ops.json (Referee pre-opped at level 4)
-//   - headless arena tuning (tuneServerFiles, also applied by scripts/supervisor.js before every start): view / simulation
-//     distance 2, no world autosave, no mob / animal / ambient spawn limits, small entity activation ranges and few entity
-//     collisions. Only those keys are patched; every other line of the Paper / Spigot / Bukkit files stays as it is.
+//   - headless arena tuning for a < 2.5 ms MSPT at 400 TPS (tuneServerFiles, also applied by scripts/supervisor.js before
+//     every start): server.properties, bukkit.yml, spigot.yml, config/paper-world-defaults.yml and config/paper-global.yml.
+//     Every key below was checked against the files Paper 1.21.11 generates itself (no unknown-key warnings); only those keys
+//     are patched, every other line stays as it is, and a second run changes nothing.
 //   - the JVM command line (javaArgs): -Xms<min_ram> -Xmx<max_ram> (local_server.max_ram 4G / 6G / 8G / 12G, default 8G)
-//     plus low-pause G1GC flags.
+//     plus the ultra-low-pause G1GC / pre-touch / no-hsperfdata / Netty flags (PAPER_JVM_FLAGS).
 // Used by scripts/setup.ps1 and scripts/setup.sh.  Usage: node scripts/setup_local_server.js [--no-download] [--force]
 
 const crypto = require('crypto');
@@ -50,6 +51,9 @@ function serverProperties(settings) {
     'allow-nether=false',
     'sync-chunk-writes=false',
     'network-compression-threshold=-1', // loopback: no zlib on either side of 127.0.0.1
+    'rate-limit=0',
+    'pause-when-empty-seconds=-1',
+    'entity-broadcast-range-percentage=100', // see PROPERTIES_TUNING: the tight ranges live in spigot.yml
     'motd=Local RL PvP training',
     '',
   ].join('\n');
@@ -59,17 +63,29 @@ function serverProperties(settings) {
 const RAM_CHOICES = ['4G', '6G', '8G', '12G'];
 const DEFAULT_RAM = '8G';
 const MIN_RAM = '2G';
-// Low-pause G1GC (Aikar-style, tuned for a 20-400 TPS arena server): short young-gen pauses keep every tick on time.
-const GC_FLAGS = [
+// Ultra-low-pause JVM for a 20-400 TPS arena server (2.5 ms ticks at 400 TPS):
+//   G1 with 15 ms pause goals, a 30-40 % young generation and early concurrent marking (IHOP 20 %, 15 % reserve);
+//   -XX:+AlwaysPreTouch     touches every page of the initial heap at start-up: no page faults mid-tick later;
+//   -XX:+PerfDisableSharedMem  no hsperfdata memory-mapped file (Windows / AV shared-memory stalls on every GC);
+//   -Dio.netty.eventLoopThreads=4  a fixed Netty pool for the loopback connections of up to 120 fighter bots.
+const PAPER_JVM_FLAGS = [
   '-XX:+UseG1GC',
+  '-XX:+AlwaysPreTouch',
+  '-XX:+PerfDisableSharedMem',
   '-XX:+ParallelRefProcEnabled',
-  '-XX:MaxGCPauseMillis=35',
+  '-XX:MaxGCPauseMillis=15',
   '-XX:+UnlockExperimentalVMOptions',
   '-XX:+DisableExplicitGC',
   '-XX:G1NewSizePercent=30',
   '-XX:G1MaxNewSizePercent=40',
   '-XX:G1HeapRegionSize=8M',
+  '-XX:G1ReservePercent=15',
+  '-XX:InitiatingHeapOccupancyPercent=20',
+  '-Dio.netty.eventLoopThreads=4',
 ];
+const GC_FLAGS = PAPER_JVM_FLAGS; // the name older code and tests use
+/** Flags that only make sense with G1: dropped when local_server.java_args picks another collector (the rest stay). */
+const G1_ONLY = /^-XX:(\+UseG1GC|MaxGCPauseMillis=|G1|InitiatingHeapOccupancyPercent=|\+ParallelRefProcEnabled|\+UnlockExperimentalVMOptions)/;
 const HEAP_FLAG = /^-Xm[sx]\d+[kKmMgG]?$/;
 
 /** '8g' / '8 GB' / 8 -> '8G' when it is one of RAM_CHOICES, else null. */
@@ -82,7 +98,7 @@ function normalizeRam(value) {
 /**
  * The JVM arguments for paper.jar: -Xms<min_ram> -Xmx<max_ram>, then local_server.java_args without any heap flag (an old
  * config/settings.json still lists -Xms2G -Xmx3G: local_server.max_ram decides the heap now), then every G1 flag that is
- * missing (none when java_args picks another collector). `override` = --server-ram / MCRL_SERVER_RAM.
+ * missing (only the collector-neutral ones when java_args picks another collector). `override` = --server-ram / MCRL_SERVER_RAM.
  */
 function javaArgs(ls = {}, override = null) {
   const max = normalizeRam(override) || normalizeRam(ls.max_ram) || DEFAULT_RAM;
@@ -90,7 +106,7 @@ function javaArgs(ls = {}, override = null) {
   const minG = Math.min(parseInt(min, 10), parseInt(max, 10));
   const extra = (Array.isArray(ls.java_args) ? ls.java_args : []).map(String).filter((a) => a && !HEAP_FLAG.test(a));
   const otherGc = extra.some((a) => /^-XX:\+Use\w*GC$/.test(a) && a !== '-XX:+UseG1GC');
-  const gc = otherGc ? [] : GC_FLAGS.filter((f) => !extra.some((a) => a.split('=')[0] === f.split('=')[0]));
+  const gc = PAPER_JVM_FLAGS.filter((f) => !(otherGc && G1_ONLY.test(f)) && !extra.some((a) => a.split('=')[0] === f.split('=')[0]));
   return { max, args: [`-Xms${minG}G`, `-Xmx${max}`, ...extra, ...gc] };
 }
 
@@ -153,23 +169,79 @@ function setYaml(text, keyPath, value) {
 const setYamlAll = (text, entries) => entries.reduce((t, [p, v]) => setYaml(t, p, v), text);
 
 /** Training-arena server settings (key path -> value) per file. */
-const PROPERTIES_TUNING = { 'view-distance': 2, 'simulation-distance': 2, 'spawn-monsters': false, 'spawn-animals': false, 'spawn-npcs': false, 'sync-chunk-writes': false, 'max-tick-time': -1, 'network-compression-threshold': -1 };
-// network-compression-threshold -1: PaperMC and every Mineflayer bot skip zlib for each packet over 127.0.0.1 (pure CPU cost
-// at 200-400 TPS); Mineflayer follows the server's Set Compression packet, so nothing else changes.
+const PROPERTIES_TUNING = {
+  'view-distance': 2,
+  'simulation-distance': 2,
+  'spawn-monsters': false,
+  'spawn-animals': false,
+  'spawn-npcs': false,
+  'spawn-protection': 0,
+  'allow-nether': false,
+  'generate-structures': false,
+  'sync-chunk-writes': false,
+  'max-tick-time': -1,
+  // -1: PaperMC and every Mineflayer bot skip zlib for each packet over 127.0.0.1 (pure CPU cost at 200-400 TPS); Mineflayer
+  // follows the server's Set Compression packet, so nothing else changes.
+  'network-compression-threshold': -1,
+  'rate-limit': 0, // no packets-per-second kick for bots that send every tick at 20x
+  'pause-when-empty-seconds': -1, // never pause the tick loop between trainer restarts
+  // 100, not 25: Paper multiplies EVERY spigot.yml entity-tracking-range by this percentage (MinecraftServer
+  // .getScaledTrackingDistance), so 25 % would shrink the 48-block players range to 12 blocks and fighters further apart than
+  // that would vanish from each other's observation. The tight ranges are set in spigot.yml instead (SPIGOT_TUNING).
+  'entity-broadcast-range-percentage': 100,
+};
+const SPAWN_LIMIT_KEYS = ['monsters', 'animals', 'water-animals', 'water-ambient', 'water-underground-creature', 'axolotls', 'ambient'];
+// bukkit.yml ticks-per.*-spawns: 0 = never spawn. A NEGATIVE value is replaced by the Minecraft default (every tick / 400
+// ticks) when CraftServer loads the worlds (checked in the Paper 1.21.11 jar), so -1 would switch spawning back on.
+const SPAWN_TICK_KEYS = ['animal-spawns', 'monster-spawns', 'water-spawns', 'water-ambient-spawns', 'water-underground-creature-spawns', 'axolotl-spawns', 'ambient-spawns'];
 const BUKKIT_TUNING = [
   [['settings', 'connection-throttle'], -1],
+  [['settings', 'warn-on-overload'], false], // no "Can't keep up!" console spam during 20x bursts and arena resets
   [['ticks-per', 'autosave'], 0], // no world autosave while arenas run (nothing in the arenas needs saving)
-  ...['monsters', 'animals', 'water-animals', 'water-ambient', 'water-underground-creature', 'axolotls', 'ambient'].map((k) => [['spawn-limits', k], 0]),
+  ...SPAWN_TICK_KEYS.map((k) => [['ticks-per', k], 0]),
+  ...SPAWN_LIMIT_KEYS.map((k) => [['spawn-limits', k], 0]),
 ];
-const SPIGOT_TUNING = [
-  // entities outside the fighters' few blocks tick less (there are no mobs; items / XP orbs only)
-  ...['animals', 'monsters', 'raiders', 'misc', 'water', 'villagers', 'flying-monsters'].map((k) => [['world-settings', 'default', 'entity-activation-range', k], 8]),
-  // no per-player statistics / advancement files written on every arena reset (the max_entity_cramming 0 game rule is set by
-  // bot/referee.js WORLD_RULES)
-  [['stats', 'disable-saving'], true],
-  [['advancements', 'disable-saving'], true],
+/** Entity tracking ranges (blocks). players covers the arena diagonal (a 33-wide arena = 48; wider layouts get more). */
+function trackingRanges(arenas = {}) {
+  const width = Number(arenas.width) || 33;
+  return { players: Math.max(48, Math.ceil((width - 1) * Math.SQRT2) + 2), animals: 16, monsters: 16, misc: 16, display: 16, other: 16 };
+}
+function spigotTuning(arenas = {}) {
+  return [
+    // 20x speed, knockback and Wind Charge launches are far faster than vanilla movement checks expect: no rubber-banding and
+    // no "moved too quickly / wrongly" log spam
+    [['settings', 'moved-wrongly-threshold'], '100.0'],
+    [['settings', 'moved-too-quickly-multiplier'], '100.0'],
+    [['settings', 'save-user-cache-on-stop-only'], true],
+    [['commands', 'log'], false], // the Referee's /tp /effect /mspt ... are not written to the console and logs/latest.log
+    // entities other than the fighters (players are always active) tick only within 1 block: items / XP orbs only, no mobs
+    ...['animals', 'monsters', 'raiders', 'misc', 'water', 'villagers', 'flying-monsters'].map((k) => [['world-settings', 'default', 'entity-activation-range', k], 1]),
+    [['world-settings', 'default', 'entity-activation-range', 'tick-inactive-villagers'], false],
+    [['world-settings', 'default', 'nerf-spawner-mobs'], true],
+    // a fighter is sent only the entities of its own arena (arenas are >= 64 blocks apart, see bot/arena_layout.js)
+    ...Object.entries(trackingRanges(arenas)).map(([k, v]) => [['world-settings', 'default', 'entity-tracking-range', k], v]),
+    // no per-player statistics / advancement files written on every arena reset (the max_entity_cramming 0 game rule is set by
+    // bot/referee.js WORLD_RULES)
+    [['stats', 'disable-saving'], true],
+    [['advancements', 'disable-saving'], true],
+  ];
+}
+const SPIGOT_TUNING = spigotTuning();
+const PAPER_WORLD_TUNING = [
+  [['chunks', 'auto-save-interval'], -1], // <= 0: Paper never saves chunks incrementally (also bukkit autosave 0 + /save-off)
+  [['chunks', 'delay-chunk-unloads-by'], '0s'],
+  [['chunks', 'max-auto-save-chunks-per-tick'], 0],
+  [['collisions', 'max-entity-collisions'], 1],
+  [['environment', 'optimize-explosions'], true],
+  [['misc', 'update-pathfinding-on-block-update'], false],
+  [['misc', 'redstone-implementation'], 'ALTERNATE_CURRENT'],
 ];
-const PAPER_WORLD_TUNING = [[['collisions', 'max-entity-collisions'], 2]]; // autosave: bukkit.yml ticks-per.autosave 0 + /save-off
+// Paper's watchdog prints a full thread dump when a tick takes 10 s (a 60-arena /fill rebuild or a 20x burst reset can):
+// warn only after 30 s, every 30 s. Paper 1.21.11 has no spike detector setting.
+const PAPER_GLOBAL_TUNING = [
+  [['watchdog', 'early-warning-delay'], 30000],
+  [['watchdog', 'early-warning-every'], 30000],
+];
 
 function bukkitYml(existing) {
   return setYamlAll(existing || '', BUKKIT_TUNING);
@@ -178,9 +250,9 @@ function bukkitYml(existing) {
 /**
  * Applies the headless training tuning to an existing local_server/ (before every start, and by setup): patches only the
  * keys above, writes each file atomically, and leaves files Paper has not generated yet (first start) to Paper.
- * Returns the names of the files that changed.
+ * `arenas` = the arenas settings (width decides the players tracking range). Returns the names of the files that changed.
  */
-function tuneServerFiles(dir) {
+function tuneServerFiles(dir, arenas = {}) {
   const changed = [];
   const patch = (name, fn, create = false) => {
     const file = path.join(dir, name);
@@ -195,8 +267,9 @@ function tuneServerFiles(dir) {
   };
   patch('server.properties', (t) => patchProperties(t, PROPERTIES_TUNING));
   patch('bukkit.yml', (t) => setYamlAll(t, BUKKIT_TUNING), true);
-  patch('spigot.yml', (t) => setYamlAll(t, SPIGOT_TUNING));
+  patch('spigot.yml', (t) => setYamlAll(t, spigotTuning(arenas)));
   patch(path.join('config', 'paper-world-defaults.yml'), (t) => setYamlAll(t, PAPER_WORLD_TUNING));
+  patch(path.join('config', 'paper-global.yml'), (t) => setYamlAll(t, PAPER_GLOBAL_TUNING));
   return changed;
 }
 
@@ -228,7 +301,7 @@ function writeServerFiles(dir, settings) {
   fs.writeFileSync(path.join(dir, 'server.properties'), serverProperties(settings));
   const ops = path.join(dir, 'ops.json');
   fs.writeFileSync(ops, opsJson(settings.server.referee_name, readIf(ops)));
-  tuneServerFiles(dir);
+  tuneServerFiles(dir, settings.arenas || {});
 }
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -288,7 +361,15 @@ module.exports = {
   patchProperties,
   setYaml,
   tuneServerFiles,
+  trackingRanges,
+  spigotTuning,
   RAM_CHOICES,
   DEFAULT_RAM,
   GC_FLAGS,
+  PAPER_JVM_FLAGS,
+  PROPERTIES_TUNING,
+  BUKKIT_TUNING,
+  SPIGOT_TUNING,
+  PAPER_WORLD_TUNING,
+  PAPER_GLOBAL_TUNING,
 };

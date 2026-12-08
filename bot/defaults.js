@@ -41,13 +41,18 @@ const CANONICAL_SETTINGS = deepFreeze({
     "min_ram": "2G",
     "java_args": [
       "-XX:+UseG1GC",
+      "-XX:+AlwaysPreTouch",
+      "-XX:+PerfDisableSharedMem",
       "-XX:+ParallelRefProcEnabled",
-      "-XX:MaxGCPauseMillis=35",
+      "-XX:MaxGCPauseMillis=15",
       "-XX:+UnlockExperimentalVMOptions",
       "-XX:+DisableExplicitGC",
       "-XX:G1NewSizePercent=30",
       "-XX:G1MaxNewSizePercent=40",
-      "-XX:G1HeapRegionSize=8M"
+      "-XX:G1HeapRegionSize=8M",
+      "-XX:G1ReservePercent=15",
+      "-XX:InitiatingHeapOccupancyPercent=20",
+      "-Dio.netty.eventLoopThreads=4"
     ],
     "ready_timeout_s": 240
   },
@@ -67,7 +72,7 @@ const CANONICAL_SETTINGS = deepFreeze({
     "open_browser": true
   },
   "arenas": {
-    "spacing": 500,
+    "spacing": 0,
     "origin": {
       "x": 0,
       "y": 100,
@@ -265,12 +270,15 @@ const CANONICAL_SETTINGS = deepFreeze({
     "max_lag_ms": 60,
     "arena_stall_s": 3,
     "window_ms": 2000,
-    "gap_ms": 250
+    "gap_ms": 250,
+    "mspt_ramp_ms": 2.2,
+    "mspt_throttle_ms": 3.5,
+    "mspt_poll_ms": 2000
   },
   "auto_optimize": {
     "enabled": false,
     "min_arenas": 2,
-    "max_arenas": 16,
+    "max_arenas": 60,
     "window_s": 15
   },
   "gauntlet": {
@@ -425,6 +433,30 @@ function migrateLegacyRewards(local) {
   return n;
 }
 
+// Changed setting defaults: [section, key, the old shipped default]. A user's settings.json that still holds exactly the old
+// shipped default gets the new one; a value tuned by hand is kept. Auto Arena Optimizer ceiling 16 -> 60; arenas 500 blocks
+// apart in a line -> 0 = the compact 8-column grid (bot/arena_layout.js); the old PaperMC JVM flags -> PAPER_JVM_FLAGS.
+const LEGACY_SETTING_DEFAULTS = [
+  ['auto_optimize', 'max_arenas', 16],
+  ['arenas', 'spacing', 500],
+  ['local_server', 'java_args', ['-XX:+UseG1GC', '-XX:+ParallelRefProcEnabled', '-XX:MaxGCPauseMillis=35', '-XX:+UnlockExperimentalVMOptions',
+    '-XX:+DisableExplicitGC', '-XX:G1NewSizePercent=30', '-XX:G1MaxNewSizePercent=40', '-XX:G1HeapRegionSize=8M']],
+];
+const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Moves old shipped defaults in a user's settings.json to the current defaults in place. Returns the number of keys changed. */
+function migrateLegacySettings(local, defaults = CANONICAL_SETTINGS) {
+  let n = 0;
+  for (const [section, key, oldDefault] of LEGACY_SETTING_DEFAULTS) {
+    const s = local[section];
+    if (!isObj(s) || !sameValue(s[key], oldDefault) || !isObj(defaults[section]) || defaults[section][key] === undefined) continue;
+    if (sameValue(defaults[section][key], oldDefault)) continue;
+    s[key] = clone(defaults[section][key]);
+    n += 1;
+  }
+  return n;
+}
+
 /** 2-space JSON, written to a temp file, flushed to disk (fsync) and renamed so a crash never leaves a half-written file. */
 function writeJsonAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -490,7 +522,7 @@ function ensureConfig(dir = CONFIG_DIR) {
         writeJsonAtomic(file, def);
         report[`${name}.json`] = had ? 'restored' : 'created';
       } else {
-        const moved = name === 'rewards' ? migrateLegacyRewards(local) : 0;
+        const moved = name === 'rewards' ? migrateLegacyRewards(local) : migrateLegacySettings(local, def);
         const added = mergeMissing(local, def) + moved;
         if (added) {
           writeJsonAtomic(file, local);
@@ -538,7 +570,7 @@ function updateSettings(file, mutate) {
 
 module.exports = {
   CANONICAL_SETTINGS, CANONICAL_REWARDS, ensureConfig, loadDefaults, describe, readSettings, updateSettings,
-  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
+  mergeMissing, migrateLegacyRewards, LEGACY_REWARD_KEYS, migrateLegacySettings, LEGACY_SETTING_DEFAULTS, writeJsonAtomic, readObject, backupBroken, CONFIG_DIR, ROOT,
 };
 
 // `node bot/defaults.js [config dir]` (used by Python, the setup scripts, the updater and the tests): repairs the folder and

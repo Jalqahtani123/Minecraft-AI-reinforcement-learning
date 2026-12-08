@@ -11,6 +11,12 @@
 //
 // Structures are boxes relative to the arena centre (dx, dz inclusive, h blocks tall on the floor). Spawns are on the Z axis
 // at +-spawn_distance (teams spread along X), so every structure stays off the z = +-(spawn_distance +- 2) lines.
+//
+// Placement (arenaCenter): a compact grid of GRID_COLS (8) columns, so 60 arenas fill 8 rows (8 x 8 cells). The pitch is
+// arenas.spacing when it is set (>= width + ARENA_GAP), else 0 = compact: COMPACT_SPACING = the widest floor (63) + a
+// 64-block gap, rounded up to whole chunks = 128 blocks. 64 empty blocks between floors is more than the 48-block players
+// tracking range and view distance 2 (+1 chunk), so no fighter is ever sent the entities or chunks of another arena; the
+// pitch does not depend on the current width, so resizing a floor never moves an arena.
 
 const LAYOUTS = {
   flat: { label: 'Flat Standard', about: 'Wide, high-ceiling tournament duel floor.' },
@@ -53,6 +59,32 @@ function structures(layout, radius) {
   return [];
 }
 
+const GRID_COLS = 8; // 8 x 8 cells hold the 60-arena maximum
+const ARENA_GAP = 64; // empty blocks between two floors: > players tracking range 48 and (view distance 2 + 1) chunks
+const alignChunk = (v) => Math.ceil(v / 16) * 16;
+const COMPACT_SPACING = alignChunk(WIDTH.max + ARENA_GAP); // 128: the widest floor (WIDTH.max) + the gap, in whole chunks
+
+/** Centre of arena `index` (1-based) on the compact grid: column = (index - 1) % 8 along +X, row = floor((index - 1) / 8) along +Z. */
+function arenaCenter(index, geo, origin = { x: 0, y: 100, z: 0 }) {
+  const i = Math.max(0, Math.floor(Number(index) || 1) - 1);
+  const o = { x: Number(origin.x) || 0, y: Number(origin.y) || 0, z: Number(origin.z) || 0 };
+  return { x: o.x + (i % GRID_COLS) * geo.spacing, y: o.y, z: o.z + Math.floor(i / GRID_COLS) * geo.spacing };
+}
+
+/** Bounding box of the cleared areas of `n` arenas and the number of distinct chunks they touch (the loaded footprint). */
+function gridFootprint(n, geo, origin) {
+  const clearR = Math.max(geo.radius + 2, CLEAR_MIN_RADIUS);
+  const chunks = new Set();
+  let box = null;
+  for (let k = 1; k <= n; k++) {
+    const c = arenaCenter(k, geo, origin);
+    const [x1, z1, x2, z2] = [c.x - clearR, c.z - clearR, c.x + clearR, c.z + clearR];
+    box = box ? { x1: Math.min(box.x1, x1), z1: Math.min(box.z1, z1), x2: Math.max(box.x2, x2), z2: Math.max(box.z2, z2) } : { x1, z1, x2, z2 };
+    for (let cx = Math.floor(x1 / 16); cx <= Math.floor(x2 / 16); cx++) for (let cz = Math.floor(z1 / 16); cz <= Math.floor(z2 / 16); cz++) chunks.add(`${cx},${cz}`);
+  }
+  return { ...(box || { x1: 0, z1: 0, x2: 0, z2: 0 }), chunks: chunks.size };
+}
+
 /** The arena geometry from the `arenas` settings: {width, radius, height, layout, label, structures, spacing}. */
 function arenaGeometry(a = {}) {
   let width = a.width !== undefined ? clampInt(a.width, WIDTH.min, WIDTH.max, WIDTH.default) : clampInt(2 * (Number(a.radius) || 16) + 1, WIDTH.min, WIDTH.max, WIDTH.default);
@@ -62,7 +94,8 @@ function arenaGeometry(a = {}) {
   const layout = LAYOUT_IDS.includes(a.layout) ? a.layout : 'flat';
   let height = clampInt(a.height ?? HEIGHT.default, HEIGHT.min, HEIGHT.max, HEIGHT.default);
   if (LAYOUTS[layout].min_height) height = Math.max(height, LAYOUTS[layout].min_height);
-  const spacing = Math.max(Number(a.spacing) || 500, width + 64); // neighbouring arenas never touch
+  const want = Math.round(Number(a.spacing) || 0);
+  const spacing = want >= width + ARENA_GAP ? want : Math.max(COMPACT_SPACING, alignChunk(width + ARENA_GAP)); // never touch
   const sd = Number(a.spawn_distance) || 5;
   // nothing is ever built where a team spawns (z = +-spawn_distance, +-2 blocks for the random offset)
   const hits = (s, lo, hi) => !(s.z2 < lo || s.z1 > hi);
@@ -104,4 +137,7 @@ function forceloadArea(center, geo) {
   return [center.x - clearR, center.z - clearR, center.x + clearR, center.z + clearR];
 }
 
-module.exports = { LAYOUTS, LAYOUT_IDS, ARENA_WIDTH: WIDTH, ARENA_HEIGHT: HEIGHT, arenaGeometry, structures, buildCommands, fillBox, forceloadArea, FILL_LIMIT };
+module.exports = {
+  LAYOUTS, LAYOUT_IDS, ARENA_WIDTH: WIDTH, ARENA_HEIGHT: HEIGHT, arenaGeometry, structures, buildCommands, fillBox, forceloadArea, FILL_LIMIT,
+  arenaCenter, gridFootprint, GRID_COLS, ARENA_GAP, COMPACT_SPACING,
+};

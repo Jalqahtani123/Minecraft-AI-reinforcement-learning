@@ -13,7 +13,7 @@
 //   viewer.open_browser=false)  --server-ram 4G|6G|8G|12G (PaperMC max heap, saved as local_server.max_ram; default 8G)
 //   --skip-check  --dry-run (print the command instead of running it)
 //   Only an explicit `--choice 1` / `--mode train` typed in a terminal (no --arenas) asks one question: the parallel-arena
-//   count (Enter = 20, 1-60). START.bat / start.sh never ask anything; the dashboard's Arenas slider sets the count.
+//   count (Enter = 20, 1-60). START.bat / start.sh never ask anything; the dashboard's Arenas dropdown (1-60, - / +) sets the count.
 //
 //   Update & Repair (--choice 3), in one run: (a) copies models/, your custom skills/ and config/settings.json into the external
 //   backup vault (~/.mc-rl-bot-backups/, bot/vault.js) BEFORE any git or setup command, (b) scripts/updater.js (git pull
@@ -214,7 +214,7 @@ function buildPlan(choice, opts, settings) {
   const port = settings.server.port;
   if (choice === 1) {
     const arenas = parseArenas(opts.arenas);
-    return { request: { mode: 'train', ...(arenas ? { arenas } : {}) }, text: `Training starts as soon as the local server is up${arenas ? ` with ${arenas} parallel arena(s)` : ` (arena count: ${settings.parallel_arenas}, change it with the Arenas slider; up to ${MAX_ARENAS})`}.` };
+    return { request: { mode: 'train', ...(arenas ? { arenas } : {}) }, text: `Training starts as soon as the local server is up${arenas ? ` with ${arenas} parallel arena(s)` : ` (arena count: ${settings.parallel_arenas}, change it with the Arenas dropdown or - / +; 1 to ${MAX_ARENAS})`}.` };
   }
   if (choice === 5) return { request: { mode: 'play', bots: 1, kit: 'sword', host: '127.0.0.1', port }, text: `Join 127.0.0.1:${port} in Minecraft 1.21.11 (Multiplayer > Direct Connection) to duel the bot.` };
   if (choice === 2) {

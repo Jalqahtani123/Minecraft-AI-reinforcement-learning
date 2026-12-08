@@ -3,6 +3,7 @@
 const mineflayer = require('mineflayer');
 const log = require('./log');
 const { arenaGeometry, buildCommands, forceloadArea } = require('./arena_layout');
+const { MsptTracker } = require('./pacer');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,6 +19,15 @@ class Referee {
     this.pumping = false;
     this.waiters = [];
     this.chatHandler = null;
+    this.mspt = new MsptTracker(); // live PaperMC ms/tick from /mspt replies (bot/pacer.js parses them)
+  }
+
+  /** Ask PaperMC for its tick times; the reply comes back as system chat (Paper's /mspt ignores send_command_feedback). */
+  pollMspt(now = Date.now()) {
+    if (!this.isUp()) return false;
+    this.mspt.asked(now);
+    this.run('mspt');
+    return true;
   }
 
   async connect() {
@@ -45,6 +55,9 @@ class Referee {
         reject(e);
       });
       bot.on('kicked', (r) => log.warn('Referee kicked:', String(r).slice(0, 160)));
+      bot.on('messagestr', (text, position) => {
+        if (position !== 'chat') this.mspt.onMessage(String(text), Date.now()); // /mspt reply (system chat)
+      });
       bot.on('chat', (username, message) => {
         if (username === name || !this.chatHandler) return;
         this.chatHandler(username, message);
@@ -99,6 +112,9 @@ class Referee {
 
   /** Game rules (1.21.11 snake_case names, verified against the Paper 1.21.11 GameRules class) + Team A / Team B. */
   async setupWorld() {
+    // arena chunks are only forceloaded while building (buildArena adds them again; fighters keep their own chunks loaded):
+    // chunks an older layout forceloaded (500-block line, other sizes) would otherwise tick forever and cost MSPT
+    this.run('forceload remove all');
     for (const rule of WORLD_RULES) this.run(`gamerule ${rule}`);
     this.run('time set day');
     this.run('weather clear');
@@ -139,6 +155,12 @@ class NullReferee {
     this.bot = null;
     this.chatHandler = null;
     this.sink = null;
+    this.mspt = new MsptTracker(); // stays empty: the pacer falls back to 1000 / measured TPS
+  }
+
+  /** No /mspt on servers we do not control. */
+  pollMspt() {
+    return false;
   }
 
   async connect() {}

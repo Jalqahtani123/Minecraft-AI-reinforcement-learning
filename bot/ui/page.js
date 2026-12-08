@@ -62,8 +62,11 @@ module.exports = String.raw`<!doctype html>
       <div class="seg" id="speed" role="group" aria-label="Speed preset" title="Local server tick rate. 1x = 20 TPS, 5x = 100 TPS, Max = adaptive Step-Ack pacing (20-200 TPS: climbs while 99 %+ of the arenas keep up, backs off on lag). Bot physics stays at 20 Hz, so more arenas, not more TPS, is what adds steps per second.">
         <span>Speed</span><button type="button" data-speed="1">1x</button><button type="button" data-speed="5">5x</button><button type="button" data-speed="20" title="Lockstep turbo: the local server toward 400 TPS (2.5 ms ticks), the bots' physics and every combat timer in step with it; throttles itself when the PC cannot keep up">20x</button><button type="button" data-speed="max">Max</button>
       </div>
-      <label class="slider" title="Parallel arenas (applies by restarting the arenas; the brain is saved first)">Arenas <input type="range" id="arena-range" min="1" max="60" step="1" value="20"><output id="arena-out">--</output>
-        <button type="button" id="btn-auto-arenas" class="mini" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-16) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart.">Auto</button></label>
+      <div class="slider arena-ctl" id="arena-ctl" role="group" aria-label="Parallel arenas" title="Parallel arenas, 1-60 (saved to config/settings.json; while training the arenas are resized, the brain is saved first). Picking a number switches Auto off.">Arenas
+        <button type="button" id="arena-dec" class="step" aria-label="One arena fewer" title="One arena fewer (min 1)">-</button>
+        <select id="arena-select" aria-label="Number of parallel arenas (1-60)">${Array.from({ length: 60 }, (_, i) => `<option value="${i + 1}"${i + 1 === 20 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
+        <button type="button" id="arena-inc" class="step" aria-label="One arena more" title="One arena more (max 60)">+</button>
+        <button type="button" id="btn-auto-arenas" class="step auto" aria-pressed="false" title="Auto Arena Optimizer: every 15 s it tries more or fewer ACTIVE arenas (2-60, never more than are running) and keeps what gives the most valid training (steps/s x share of swings at 0.90+ charge). Extra arenas stay connected but parked: no restart. Picking a number turns it off.">Auto</button></div>
       <label class="slider" title="Which brain trains / fights (switches live; the current one is saved first). Create, rename or delete brains in Control Hub > Brains &amp; Skills.">Brain <select id="brain-select" aria-label="Active brain"></select></label>
       <label class="slider" title="One-click reward style. Best Optimization (Recommended) restores the tuned combat + reward values; every value stays editable in Advanced > Tuning.">Behavior <select id="preset-select" aria-label="Behavior preset"><option value="best">Best Optimization (Recommended)</option></select></label>
       <label class="slider">Kit
@@ -373,7 +376,7 @@ module.exports = String.raw`<!doctype html>
             <dt>System RAM</dt><dd id="t-ram">--</dd>
             <dt>Bot server (Node)</dt><dd id="t-node">--</dd>
             <dt>PaperMC TPS</dt><dd id="t-tps">--</dd>
-            <dt>Tick pacer</dt><dd id="t-pacer" title="Speed preset, server tick rate (current / target), arenas that answered every step (Step-Ack), mean step time, measured multiple of real time and server ticks per decision (1.0 = perfect lockstep)">--</dd>
+            <dt>Tick pacer</dt><dd id="t-pacer" title="Speed preset, server tick rate (current / target), arenas that answered every step (Step-Ack), mean step time, measured multiple of real time, server ticks per decision (1.0 = perfect lockstep) and live PaperMC MSPT (ms per tick from /mspt; ~ = estimated from the measured TPS). 20x climbs only under 2.2 ms and eases off above 3.5 ms.">--</dd>
             <dt>Arena optimizer</dt><dd id="t-optimizer" title="Auto Arena Optimizer: active arenas, EQT = learner steps/s x valid-swing share, best so far">--</dd>
           </dl>
           <h3>Reward breakdown <small>per round, reward paid by each term (rolling <span id="rb-n">0</span> rounds)</small></h3>

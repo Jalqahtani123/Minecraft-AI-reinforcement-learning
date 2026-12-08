@@ -692,13 +692,16 @@ setUiMode(uiMode);
 
 // ---- hero KPIs, quick controls -----------------------------------------------------------------------------------
 let run = { mode: 'idle', paused: false };
-/** "18.4x real time · 20x 368/400 TPS": measured multiple of real time (Python's steps/s per learner bot, else the step
- *  loop's own measurement) and the local server's current / target tick rate. */
+/** Live PaperMC tick time: "1.9 ms MSPT" ("~4.1 ms MSPT" when estimated from the measured TPS), '' when unknown. */
+const msptText = (pace) => (Number.isFinite(pace.mspt) ? `${pace.mspt_source === 'estimate' ? '~' : ''}${pace.mspt.toFixed(1)} ms MSPT` : '');
+/** "18.8x real time · 20x 376/400 TPS · 1.9 ms MSPT": measured multiple of real time (Python's steps/s per learner bot, else
+ *  the step loop's own measurement), the local server's current / target tick rate and its live ms per tick. */
 function speedText(sps, bots, speed, pace) {
   const real = sps ? sps / (20 * bots) : pace.speed_x || null;
   const tps = pace.tps || 20;
   const preset = speed === 'max' ? `Max ${tps} TPS` : Number(speed) === 20 ? `20x ${tps}/${pace.target_tps || 400} TPS` : `${speed || 1}x ${tps} TPS`;
-  return real ? `${real.toFixed(1)}x real time · ${preset}` : `preset ${preset}`;
+  const ms = msptText(pace);
+  return `${real ? `${real.toFixed(1)}x real time · ${preset}` : `preset ${preset}`}${ms ? ` · ${ms}` : ''}`;
 }
 function updateHero(fr) {
   const i = fr.info || {};
@@ -715,15 +718,8 @@ function updateHero(fr) {
   run = { mode: fr.mode, paused: !!fr.paused };
   $('btn-run').textContent = fr.mode === 'idle' ? 'Start' : fr.paused ? 'Resume' : 'Pause';
   document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('on', b.dataset.speed === String(fr.speed || 1)));
-  const opt = i.optimizer || {};
-  const auto = $('btn-auto-arenas');
-  auto.classList.toggle('on', !!opt.enabled);
-  auto.setAttribute('aria-pressed', opt.enabled ? 'true' : 'false');
-  auto.textContent = opt.enabled && opt.active ? `Auto ${opt.active}` : 'Auto';
-  const range = $('arena-range');
-  range.max = String(Math.min(fr.max_arenas || 60, 60));
-  if (document.activeElement !== range) range.value = String(fr.arenas || range.value);
-  if (document.activeElement !== range) $('arena-out').textContent = String(fr.arenas || '--');
+  showAuto(i.optimizer || {});
+  syncArenaCount(fr.arenas_setting ?? fr.arenas);
   sample(fr);
 }
 $('btn-run').addEventListener('click', async () => {
@@ -744,23 +740,65 @@ document.querySelectorAll('[data-speed]').forEach((b) =>
     }
   }),
 );
-$('btn-auto-arenas').addEventListener('click', async (e) => {
-  e.preventDefault(); // inside the Arenas label: never moves the slider
+// ---- Arenas: a 1-60 dropdown, - / + steppers and the Auto Arena Optimizer toggle ------------------------------------------
+// Picking a number (or - / +) saves it and switches Auto off in one request (POST /api/arenas); Auto switches it back on.
+const ARENA_MIN = 1;
+const ARENA_MAX = 60;
+const clampArenas = (n) => Math.min(ARENA_MAX, Math.max(ARENA_MIN, Math.round(Number(n)) || ARENA_MIN));
+let arenaPending = null; // {n, until}: a count just picked; frames still carrying the old count never snap the dropdown back
+let arenaTimer = null;
+function showAuto(opt) {
+  const auto = $('btn-auto-arenas');
+  auto.classList.toggle('on', !!opt.enabled);
+  auto.setAttribute('aria-pressed', opt.enabled ? 'true' : 'false');
+  auto.textContent = opt.enabled && opt.active ? `Auto ${opt.active}` : 'Auto';
+}
+function showArenaCount(n) {
+  const v = clampArenas(n);
+  $('arena-select').value = String(v);
+  $('arena-dec').disabled = v <= ARENA_MIN;
+  $('arena-inc').disabled = v >= ARENA_MAX;
+}
+function syncArenaCount(n) {
+  if (!n) return;
+  if (arenaPending && (Date.now() < arenaPending.until || arenaTimer) && Number(n) !== arenaPending.n) return;
+  arenaPending = null;
+  if (document.activeElement !== $('arena-select')) showArenaCount(n);
+}
+async function sendArenas(n) {
+  try {
+    const r = await post('/api/arenas', { n });
+    showAuto(r.optimizer || { enabled: false });
+    status('quick-status', r.message, 'ok');
+  } catch (e) {
+    arenaPending = null;
+    status('quick-status', e.message, 'err');
+  }
+}
+/** Show `n` at once; send it right away (dropdown) or after 400 ms without another click (- / +, so 5 clicks = 1 resize). */
+function pickArenas(n, delay = 0) {
+  const v = clampArenas(n);
+  showArenaCount(v);
+  showAuto({ enabled: false });
+  arenaPending = { n: v, until: Date.now() + 5000 };
+  clearTimeout(arenaTimer);
+  arenaTimer = setTimeout(() => {
+    arenaTimer = null;
+    if (arenaPending) arenaPending.until = Date.now() + 5000;
+    sendArenas(v);
+  }, delay);
+}
+$('arena-select').addEventListener('change', () => pickArenas($('arena-select').value));
+$('arena-dec').addEventListener('click', () => pickArenas(Number($('arena-select').value) - 1, 400));
+$('arena-inc').addEventListener('click', () => pickArenas(Number($('arena-select').value) + 1, 400));
+$('btn-auto-arenas').addEventListener('click', async () => {
   try {
     const on = $('btn-auto-arenas').getAttribute('aria-pressed') !== 'true';
-    status('quick-status', (await post('/api/arenas/auto', { enabled: on })).message, 'ok');
+    const r = await post('/api/arenas/auto', { enabled: on });
+    if (r.optimizer) showAuto(r.optimizer);
+    status('quick-status', r.message, 'ok');
   } catch (err) {
     status('quick-status', err.message, 'err');
-  }
-});
-$('arena-range').addEventListener('input', () => {
-  $('arena-out').textContent = $('arena-range').value;
-});
-$('arena-range').addEventListener('change', async () => {
-  try {
-    status('quick-status', (await post('/api/arenas', { n: Number($('arena-range').value) })).message, 'ok');
-  } catch (e) {
-    status('quick-status', e.message, 'err');
   }
 });
 $('kit-select').addEventListener('change', async () => {
@@ -984,7 +1022,7 @@ function updateTelemetry(fr) {
   const want = pace.tps || 20; // the rate the pacer asked for
   tps.className = sys.tps === null || sys.tps === undefined ? '' : sys.tps < 0.6 * want ? 'bad' : sys.tps < 0.9 * want ? 'warn' : '';
   $('t-pacer').textContent = pace.tps
-    ? `${pace.mode === 'adaptive' ? 'Max (adaptive)' : pace.mode === 'turbo' ? '20x lockstep' : 'fixed'} ${pace.tps}${pace.target_tps && pace.target_tps !== pace.tps ? `/${pace.target_tps}` : ''} TPS | ack ${pace.ack_pct ?? '--'}% | step ${pace.ack_ms ?? '--'} ms${pace.speed_x ? ` | ${pace.speed_x}x real time` : ''}${pace.ticks_per_step ? ` | ${pace.ticks_per_step} ticks/step` : ''}`
+    ? `${pace.mode === 'adaptive' ? 'Max (adaptive)' : pace.mode === 'turbo' ? '20x lockstep' : 'fixed'} ${pace.tps}${pace.target_tps && pace.target_tps !== pace.tps ? `/${pace.target_tps}` : ''} TPS | ack ${pace.ack_pct ?? '--'}% | step ${pace.ack_ms ?? '--'} ms${pace.speed_x ? ` | ${pace.speed_x}x real time` : ''}${pace.ticks_per_step ? ` | ${pace.ticks_per_step} ticks/step` : ''}${msptText(pace) ? ` | ${msptText(pace)}` : ''}`
     : '--';
   const opt = i.optimizer || {};
   $('t-optimizer').textContent = opt.enabled

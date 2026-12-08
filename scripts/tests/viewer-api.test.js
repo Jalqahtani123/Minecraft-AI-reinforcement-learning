@@ -111,7 +111,7 @@ test('the brain being trained cannot be deleted or renamed under the trainer; in
   await assert.rejects(post('/api/rewards', { spacing_min: 5, spacing_max: 3 }), /spacing_min/);
 });
 
-test('moving the Arenas slider saves parallel_arenas to config/settings.json (also before a trainer is connected)', async () => {
+test('picking a number in the Arenas dropdown saves parallel_arenas to config/settings.json (also before a trainer is connected)', async () => {
   const { viewer, pushed, settingsFile } = setup();
   const post = (p, b) => viewer._post(p, b, {});
   let r = await post('/api/arenas', { n: 33 });

@@ -32,7 +32,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Access } = require('./access');
 const { ROOT, persistRequireNameplate, updateSettings } = require('./config');
-const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = require('./counts');
+const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
 const { proPresetList, resolvePro } = require('./pro_presets');
 const { runPython } = require('./python');
@@ -467,6 +467,7 @@ class Viewer {
       paused: m.paused,
       arena: m.watchIndex,
       arenas: m.arenaCount(),
+      arenas_setting: m.arenaSetting || m.arenaCount() || null, // the Arenas dropdown value (parallel_arenas)
       max_arenas: MAX_ARENAS,
       active_arenas: (m.arenas || []).filter((a) => a.isReady()).length,
       speed: m.speed,
@@ -758,10 +759,31 @@ class Viewer {
         return { ...list, message: `Reset ${body.id}: its saved snapshot was removed (the skill trains from the current policy again)` };
       }
       case '/api/arenas': {
+        // Arenas dropdown (1-60) and - / + steppers. One flow, never refused for a valid count: the Auto Arena Optimizer is
+        // switched off (auto_optimize.enabled false), the count is saved as parallel_arenas (one atomic write, every other
+        // setting kept), and a running trainer resizes its arenas (more arenas join the PaperMC grid, fewer are closed).
         const n = validateCount(body.n);
-        persistArenaCount(n, this.settingsFile); // remembered in config/settings.json even when no trainer is running yet
-        if (!m.push({ type: 'resize', n, source: 'dashboard' })) return { arenas: n, message: `${n} parallel arenas saved - used when training starts` };
-        return { arenas: n, message: `resizing to ${n} parallel arenas (saved to config/settings.json)` };
+        const liveAuto = !!(m.optimizer && m.optimizer.enabled);
+        let savedAuto = false;
+        updateSettings(this.settingsFile, (s) => {
+          s.parallel_arenas = n; // remembered in config/settings.json even when no trainer is running yet
+          savedAuto = !!(s.auto_optimize && s.auto_optimize.enabled);
+          if (savedAuto || liveAuto) s.auto_optimize = { ...(s.auto_optimize || {}), enabled: false };
+        });
+        this.cfg.parallel_arenas = n;
+        const set = typeof m.setArenaCount === 'function' ? m.setArenaCount(n) : { optimizer: null };
+        const autoNote = savedAuto || liveAuto ? ' - Auto Arena Optimizer off (click Auto to turn it back on)' : '';
+        const out = { arenas: n, auto: false, optimizer: set.optimizer || { enabled: false } };
+        const live = (m.arenas || []).filter((a) => a.started).length;
+        const trainer = typeof m.hasTrainer === 'function' ? m.hasTrainer() : true;
+        if (trainer && live === n && !['idle', 'screen', 'play'].includes(m.mode)) {
+          // already n arenas running (e.g. Auto had parked some): every one is active again, no restart needed
+          return { ...out, message: `Arenas set to ${n}: all ${n} arenas active (saved to config/settings.json)${autoNote}` };
+        }
+        if (!trainer || !m.push({ type: 'resize', n, source: 'dashboard' })) {
+          return { ...out, message: `Arenas set to ${n} (saved to config/settings.json; used when training starts)${autoNote}` };
+        }
+        return { ...out, message: `Arenas set to ${n}: resizing to ${n} parallel arenas (saved to config/settings.json)${autoNote}` };
       }
       case '/api/speed': {
         const r = m.setSpeed(body.preset);

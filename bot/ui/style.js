@@ -205,10 +205,17 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
 .kpi small { display: block; font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; flex: 1 1 420px; min-width: 0; }
 .seg { display: flex; align-items: center; gap: 4px; }
-.seg span, label.slider { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
-label.slider { display: flex; align-items: center; gap: 6px; }
-label.slider input[type="range"] { width: 110px; accent-color: var(--cyan); }
-label.slider output { font: 700 12px var(--mono); color: #fff; min-width: 2ch; }
+.seg span, .slider { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+.slider { display: flex; align-items: center; gap: 6px; }
+/* Arenas: 1-60 dropdown + - / + steppers + Auto (touch-friendly, 34 px targets) */
+.arena-ctl { gap: 4px; }
+.arena-ctl select, .arena-ctl .step { min-height: 34px; box-sizing: border-box; border: 1px solid var(--line2); border-radius: var(--radius-sm); background: var(--panel3); color: #fff; font: 700 13px var(--mono); letter-spacing: 0; text-transform: none; }
+.arena-ctl select { min-width: 4.2em; padding: 0 6px; text-align: center; cursor: pointer; }
+.arena-ctl .step { min-width: 34px; padding: 0 8px; cursor: pointer; touch-action: manipulation; }
+.arena-ctl .step:hover:not(:disabled), .arena-ctl select:hover { border-color: var(--cyan); }
+.arena-ctl .step:disabled { opacity: .4; cursor: default; }
+.arena-ctl .step.auto { font: 700 11px var(--mono); }
+.arena-ctl .step.auto.on { background: rgba(56, 214, 240, .18); border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 0 1px rgba(56, 214, 240, .35) inset; }
 #quick-status { flex-basis: 100%; min-height: 0; margin: 0; }
 #quick-status:empty { display: none; }
 
@@ -310,7 +317,7 @@ body.match-mode .team.a h4 { color: #f87171; }
 body.match-mode .team.b h4 { color: #60a5fa; }
 body.match-mode .slider:has(#brain-select) { display: none; }
 /* a match learns and saves nothing: hide the training-only controls (Save Brain, arena count, reward preset, skill train / freeze) */
-body.match-mode #btn-save, body.match-mode .slider:has(#arena-range), body.match-mode .slider:has(#preset-select), body.match-mode #core-skills { display: none; }
+body.match-mode #btn-save, body.match-mode #arena-ctl, body.match-mode .slider:has(#preset-select), body.match-mode #core-skills { display: none; }
 /* Stage panels (Screen Control, the 1v1 Match setup): take the place of the 3D view (the arena canvas and its HUD are hidden,
    never covered) */
 body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left,
@@ -350,7 +357,7 @@ body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.
 .kpi b { font-size: 26px; font-weight: 700; letter-spacing: -.01em; color: #fff; }
 .kpi small { color: var(--dim); }
 .quick { gap: 8px 10px; }
-label.slider, .seg { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px 9px; }
+.slider, .seg { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px 9px; }
 .coreline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
 .coreskills { display: flex; flex-wrap: wrap; gap: 8px; }
 .coreskill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; background: var(--panel); border: 1px solid var(--line2); border-left: 3px solid var(--cyan); border-radius: var(--radius-sm); font-weight: 650; }
@@ -476,8 +483,7 @@ html, body, #app, #stage-area { overflow: hidden; overflow: clip; }
   .quick { gap: 6px; align-items: center; }
   .quick > * { flex: none; }
   .quick button { padding: 4px 10px; font-size: 12px; }
-  #hero label.slider, #hero .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
-  label.slider input[type="range"] { width: 90px; }
+  #hero .slider, #hero .seg { padding: 2px 8px; gap: 6px; font-size: 10px; min-height: 30px; box-sizing: border-box; }
   .quick select, .coreskill select { field-sizing: content; min-width: 6em; max-width: 38ch; padding: 3px 6px; font-size: 12px; }
   .coreskill { padding: 2px 4px 2px 10px; }
   .savechip { padding: 3px 10px; font-size: 11px; }

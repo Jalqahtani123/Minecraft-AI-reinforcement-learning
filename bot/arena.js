@@ -6,7 +6,7 @@ const { createArchetype, isArchetype } = require('./archetypes');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const { gameClockFor } = require('./clock');
-const { arenaGeometry } = require('./arena_layout');
+const { arenaGeometry, arenaCenter } = require('./arena_layout');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,7 +58,7 @@ function teamNames(prefix, index, size) {
   return Array.from({ length: size }, (_, k) => `${prefix}${pad2(index)}_${k + 1}`);
 }
 
-/** One isolated Team A (Red) vs Team B (Blue) arena, 500 blocks away from its neighbours. */
+/** One isolated Team A (Red) vs Team B (Blue) arena on the compact arena grid (>= 64 empty blocks to its neighbours). */
 class Arena {
   constructor(index, cfg, referee, teamSize = 1, hooks = {}) {
     this.index = index; // 1-based
@@ -69,7 +69,7 @@ class Arena {
     this.name = `Arena${pad2(index)}`;
     const a = cfg.arenas;
     this.geo = arenaGeometry(a); // width / height / layout (bot/arena_layout.js)
-    this.center = { x: a.origin.x + (index - 1) * this.geo.spacing, y: a.origin.y, z: a.origin.z };
+    this.center = arenaCenter(index, this.geo, a.origin); // compact 8-column grid (bot/arena_layout.js)
     this.radius = this.geo.radius;
     this.red = teamNames('Red', index, teamSize).map((n) => new Agent(n, cfg, 'TeamA'));
     this.blue = teamNames('Blue', index, teamSize).map((n) => new Agent(n, cfg, 'TeamB'));

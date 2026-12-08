@@ -36,6 +36,7 @@ class Manager {
     this.viewer = new Viewer(cfg, this);
     this.arenas = [];
     this.count = validateCount(opts.arenas || cfg.parallel_arenas);
+    this.arenaSetting = this.count; // the count chosen in the dashboard Arenas dropdown (parallel_arenas), shown while idle
     this.teamSize = validateTeamSize(opts.teamSize || cfg.team_size);
     this.playBots = validateTeamSize(opts.bots || 1);
     this.kit = presetName(cfg.kit.preset);
@@ -82,7 +83,24 @@ class Manager {
   }
 
   arenaCount() {
-    return this._solo() ? 0 : this.arenas.length || this.count;
+    if (this._solo()) return 0;
+    if (this.mode === 'idle') return this.arenaSetting; // idle: the saved choice (ACTIVE ARENAS reads 0/<N>)
+    return this.arenas.length || this.count;
+  }
+
+  /**
+   * Dashboard Arenas dropdown / - / + (POST /api/arenas): any count from 1 to 60. Picking a number switches the Auto Arena
+   * Optimizer off (every arena of the new count is active, nothing is parked). With no trainer connected the count is simply
+   * remembered for the next start; a running trainer gets a `resize` from the viewer and restarts its arenas at `n`, so
+   * `count` itself follows its next hello (it must always equal the arenas Python steps). Returns {arenas, auto_was_on, optimizer}.
+   */
+  setArenaCount(n) {
+    const v = validateCount(n);
+    this.arenaSetting = v;
+    if (!this.hasTrainer()) this.count = v;
+    const autoWasOn = !!this.optimizer.enabled;
+    const optimizer = autoWasOn ? this.setAutoOptimize(false) : this.optimizer.state(this.arenas.length || this.count);
+    return { arenas: v, auto_was_on: autoWasOn, optimizer };
   }
 
   currentArena() {
@@ -467,14 +485,21 @@ class Manager {
     }
     if (!this.paused && this.gapGuard.check(now)) this.arenas.forEach((a) => a.release()); // trainer busy (PPO update)
     const tps = this.viewer.serverTps();
-    const rate = this.pacer.update(now, tps);
+    // live PaperMC ms/tick: the referee asks /mspt every pacer.mspt_poll_ms (2 s); the reply is parsed by its MsptTracker
+    const pollMs = (this.cfg.pacer && this.cfg.pacer.mspt_poll_ms) || 2000;
+    if (!this.external && this.referee.pollMspt && (!this._msptPolledAt || now - this._msptPolledAt >= pollMs)) {
+      if (this.referee.pollMspt(now)) this._msptPolledAt = now;
+    }
+    const mspt = this.referee.mspt ? this.referee.mspt.value(now) : null;
+    if (mspt !== null) this.pacer.setMspt(mspt);
+    const rate = this.pacer.update(now, tps, mspt);
     if (rate !== null) log.info(`pacer: server tick rate -> ${rate} TPS (${JSON.stringify(this.pacer.state())})`);
     if (!this.evaluating && this.optimizer.update(now, this.arenas.length, this.paused) !== null) this.applyParking();
     this.watchdog(now);
     this.viewer.setInfo({ pacer: this.pacer.state(), optimizer: this.optimizer.state(this.arenas.length) });
   }
 
-  /** Auto Arena Optimizer on / off (dashboard toggle next to the Arenas slider). */
+  /** Auto Arena Optimizer on / off (the Auto toggle next to the Arenas dropdown). */
   setAutoOptimize(on, start = null) {
     this.optimizer.setEnabled(on, this.arenas.length || this.count, start);
     this.applyParking();
@@ -748,6 +773,7 @@ class Manager {
         } catch (_) {
           /* the resize itself still works */
         }
+        this.setArenaCount(n); // like the dashboard dropdown: a chosen count switches the Auto Arena Optimizer off
         if (this.push({ type: 'resize', n })) this.say(`resizing to ${n} parallel arenas`);
         else this.say('no trainer connected');
         return;

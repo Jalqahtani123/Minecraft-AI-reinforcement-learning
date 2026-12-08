@@ -23,13 +23,18 @@
     "min_ram": "2G",
     "java_args": [
       "-XX:+UseG1GC",
+      "-XX:+AlwaysPreTouch",
+      "-XX:+PerfDisableSharedMem",
       "-XX:+ParallelRefProcEnabled",
-      "-XX:MaxGCPauseMillis=35",
+      "-XX:MaxGCPauseMillis=15",
       "-XX:+UnlockExperimentalVMOptions",
       "-XX:+DisableExplicitGC",
       "-XX:G1NewSizePercent=30",
       "-XX:G1MaxNewSizePercent=40",
-      "-XX:G1HeapRegionSize=8M"
+      "-XX:G1HeapRegionSize=8M",
+      "-XX:G1ReservePercent=15",
+      "-XX:InitiatingHeapOccupancyPercent=20",
+      "-Dio.netty.eventLoopThreads=4"
     ],
     "ready_timeout_s": 240
   },
@@ -49,7 +54,7 @@
     "open_browser": true
   },
   "arenas": {
-    "spacing": 500,
+    "spacing": 0,
     "origin": {
       "x": 0,
       "y": 100,
@@ -247,12 +252,15 @@
     "max_lag_ms": 60,
     "arena_stall_s": 3,
     "window_ms": 2000,
-    "gap_ms": 250
+    "gap_ms": 250,
+    "mspt_ramp_ms": 2.2,
+    "mspt_throttle_ms": 3.5,
+    "mspt_poll_ms": 2000
   },
   "auto_optimize": {
     "enabled": false,
     "min_arenas": 2,
-    "max_arenas": 16,
+    "max_arenas": 60,
     "window_s": 15
   },
   "gauntlet": {

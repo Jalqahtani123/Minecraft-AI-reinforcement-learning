@@ -56,7 +56,7 @@ async function trainingPage(browser, width, height, scale) {
     $('kpi-sps').textContent = '71';
     $('kpi-speed').textContent = 'x0.7 real time (preset 1x)';
     $('kpi-arenas').textContent = '5/5';
-    $('arena-out').textContent = '5';
+    $('arena-select').value = '5';
     $('brain-select').append(new Option('default_brain (Elo 971)', 'default_brain'));
     $('preset-select').append(new Option('Aggressive Combo', 'aggressive', true, true));
     $('core-skills').innerHTML = ['Sword', 'Axe', 'Shield'].map((n) => `<div class="coreskill"><span>${n}</span><select><option>Train (Editable)</option></select></div>`).join('');
@@ -84,7 +84,7 @@ test('live layout: KPI cards 8-10 px under the top bar, arena strip 8-10 px unde
         for (let i = 1; i < sorted.length; i++) innerGap = Math.max(innerGap, sorted[i].top - Math.max(...sorted.slice(0, i).map((k) => k.bottom)));
         const ctx = document.createElement('canvas').getContext('2d');
         const clipped = [];
-        for (const el of document.querySelectorAll('#topbar button, #topbar .pill, #topbar .conn, #hero button, #hero select, #hero label.slider, #hero .kpi, #hero .seg, #arenas button')) {
+        for (const el of document.querySelectorAll('#topbar button, #topbar .pill, #topbar .conn, #hero button, #hero select, #hero .slider, #hero .kpi, #hero .seg, #arenas button')) {
           if (!el.offsetParent) continue;
           const b = rect(el);
           const label = el.id || el.textContent.trim().slice(0, 24);

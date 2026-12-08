@@ -17,13 +17,16 @@ const { SkillStore } = require('../../bot/skills');
 const { Models } = require('../../bot/models');
 const py = process.platform === 'win32' ? 'python' : 'python3';
 
-test('arena defaults agree everywhere: 20 on Enter, 1-60, default config, slider, Python', () => {
+test('arena defaults agree everywhere: 20 on Enter, 1-60, default config, dropdown, Python', () => {
   const settings = json('config', 'settings.default.json');
   assert.strictEqual(DEFAULT_ARENAS, 20);
   assert.strictEqual(MAX_ARENAS, 60);
   assert.strictEqual(settings.parallel_arenas, DEFAULT_ARENAS);
   const html = require('../../bot/ui/page');
-  assert.match(html, /id="arena-range" min="1" max="60" step="1" value="20"/);
+  const select = html.match(/<select id="arena-select"[^>]*>([\s\S]*?)<\/select>/);
+  assert.ok(select, 'the Arenas dropdown exists');
+  assert.deepStrictEqual([...select[1].matchAll(/<option value="(\d+)"/g)].map((x) => Number(x[1])), Array.from({ length: 60 }, (_, i) => i + 1));
+  assert.match(select[1], /<option value="20" selected>20<\/option>/);
   assert.match(read('rl', 'scaling.py'), /MAX_ARENAS = 60/);
   assert.match(read('scripts', 'launcher.js'), /press Enter|Enter = \$\{DEFAULT_ARENAS\}/);
   const r = spawnSync(py, ['-B', '-c', 'import json; from rl.scaling import MAX_ARENAS, validate_arenas; print(MAX_ARENAS, json.load(open("config/settings.default.json"))["parallel_arenas"])'], { cwd: ROOT, encoding: 'utf8' });
