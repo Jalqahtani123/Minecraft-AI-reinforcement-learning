@@ -13,7 +13,7 @@ config/settings.json:
 Nothing here ever crashes: an unavailable choice falls back to the CPU with a plain-English warning. Everything runs
 in torch.float32. The dashboard can switch the device while training runs (move_model, between rollouts).
 
-Run `python -m rl.device` to see what this PC would use.
+Run `python -m rl.device` to see what this PC would use (`--json`: one line for `npm run doctor`).
 """
 from __future__ import annotations
 
@@ -221,6 +221,29 @@ def resolve_device(preference: str, custom_str: str = "", torch_mod=None, direct
 CURRENT: ResolvedDevice | None = None
 
 
+def probe(torch_mod=None, directml=_MISSING) -> dict:
+    """What this PC's PyTorch build can run on (npm run doctor): never raises; torch missing -> {"torch": None, ...}."""
+    out = {"torch": None, "cuda": False, "cuda_name": "", "rocm": False, "xpu": False, "xpu_name": "", "mps": False,
+           "directml": False, "best": "cpu", "cpu_threads": 0}
+    try:
+        torch = torch_mod if torch_mod is not None else _load_torch()
+    except Exception as exc:
+        out["error"] = f"PyTorch is not installed: {exc}"[:200]
+        return out
+    dml = _load_directml() if directml is _MISSING else directml
+    out["torch"] = str(getattr(torch, "__version__", "?"))
+    out["cpu_threads"] = int(_safe(lambda: torch.get_num_threads(), 0) or 0)
+    if _cuda_ok(torch):
+        out.update(cuda=True, cuda_name=_name(torch, dml, "cuda:0"), rocm=_is_rocm(torch))
+    if _xpu_ok(torch):
+        out.update(xpu=True, xpu_name=_name(torch, dml, "xpu:0"))
+    out["mps"] = _mps_ok(torch)
+    out["directml"] = _dml_ok(dml) if dml is not None else False
+    out["best"] = "cuda" if out["cuda"] else "xpu" if out["xpu"] else "mps" if out["mps"] else \
+        "privateuseone" if out["directml"] else "cpu"
+    return out
+
+
 def announce(r: ResolvedDevice) -> None:
     print(f"Active Compute Device: {r.label}  [Compute Hardware: {PREFERENCE_LABELS[r.preference]}]")
     if r.warning:
@@ -303,6 +326,11 @@ def move_model(model, device: str) -> None:
 
 
 if __name__ == "__main__":
+    if "--json" in sys.argv[1:]:  # npm run doctor: one JSON line, nothing else
+        import json
+
+        print(json.dumps(probe()))
+        raise SystemExit(0)
     from rl.config import load_settings
 
     s = load_settings()

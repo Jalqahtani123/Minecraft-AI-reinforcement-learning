@@ -89,7 +89,7 @@ test('headless arena tuning patches single keys of the Paper files, keeps everyt
   const changed = server.tuneServerFiles(dir);
   assert.deepStrictEqual(changed.sort(), ['bukkit.yml', path.join('config', 'paper-world-defaults.yml'), 'server.properties', 'spigot.yml'].sort(), 'paper-global.yml is left to Paper until it exists');
   const props = fs.readFileSync(path.join(dir, 'server.properties'), 'utf8');
-  assert.match(props, /^view-distance=2$/m);
+  assert.match(props, /^view-distance=3$/m, 'default width 33 -> ceil(33 * 1.45 / 16)');
   assert.match(props, /^simulation-distance=2$/m);
   assert.match(props, /^spawn-animals=false$/m);
   assert.match(props, /^spawn-monsters=false$/m, 'missing keys are appended');

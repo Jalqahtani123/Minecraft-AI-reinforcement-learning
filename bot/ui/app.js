@@ -685,6 +685,7 @@ function setUiMode(mode) {
   if (uiMode === 'simple') {
     if (document.querySelector('[data-tab].on.adv')) showDrawerTab('brains'); // Advanced-only tabs are not available in Simple mode
   }
+  refreshGuide();
   requestAnimationFrame(resize); // the hero row height can change
 }
 document.querySelectorAll('[data-ui]').forEach((b) => b.addEventListener('click', () => setUiMode(b.dataset.ui)));
@@ -1225,6 +1226,7 @@ function setTakeoverView(on) {
   if (document.body.classList.contains('takeover-view') === on) return;
   document.body.classList.toggle('takeover-view', on);
   $('takeover-panel').hidden = !on;
+  refreshGuide();
   requestAnimationFrame(resize);
 }
 /** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
@@ -1236,6 +1238,7 @@ function setScreenView(on) {
   document.body.classList.toggle('screen-view', on);
   $('screen-panel').hidden = !on;
   if (on) loadScreenBinds();
+  refreshGuide();
   requestAnimationFrame(resize);
 }
 /** 1v1 Match setup panel on / off: like Screen Control it takes the place of the 3D view until a match starts. */
@@ -1247,8 +1250,63 @@ function setMatchView(on) {
   if (document.body.classList.contains('match-view') === on) return;
   document.body.classList.toggle('match-view', on);
   $('match-panel').hidden = !on;
+  refreshGuide();
   requestAnimationFrame(resize);
 }
+// ---- Mode Guide (Simple mode, while idle) -------------------------------------------------------------------------------
+// Four read-only cards explaining the modes of the top-bar switch and the KPI numbers. It never starts anything (the top-bar
+// switch stays the only mode switcher): pointing at a card lights up that mode's button. It takes the place of the empty 3D
+// view while idle in Simple mode; Hide guide keeps it closed until Simple is clicked again. Reads only the DOM and
+// localStorage, so it is safe to call from anywhere (also before the first frame).
+function refreshGuide() {
+  const b = document.body;
+  const on = b.dataset.ui === 'simple' && b.classList.contains('idle') && !b.classList.contains('takeover-view') && localStorage.getItem('pvprl.guide') !== 'off';
+  if (b.classList.contains('guide-view') === on) return;
+  b.classList.toggle('guide-view', on);
+  $('guide-panel').hidden = !on;
+  if (!on) glowGo(null);
+  requestAnimationFrame(resize);
+}
+function glowGo(which) {
+  document.querySelectorAll('#mode-go [data-go]').forEach((btn) => btn.classList.toggle('glow', btn.dataset.go === which));
+}
+document.querySelectorAll('.mg-card[data-guide]').forEach((c) => {
+  for (const ev of ['mouseenter', 'focus']) c.addEventListener(ev, () => glowGo(c.dataset.guide));
+  for (const ev of ['mouseleave', 'blur']) c.addEventListener(ev, () => glowGo(null));
+});
+$('guide-close').addEventListener('click', () => {
+  localStorage.setItem('pvprl.guide', 'off');
+  refreshGuide();
+});
+document.querySelectorAll('button[data-ui="simple"]').forEach((btn) => btn.addEventListener('click', () => {
+  localStorage.removeItem('pvprl.guide'); // clicking Simple shows the Mode Guide again
+  refreshGuide();
+}));
+// ---- Initialize Starter Brain (models/ has no brain) ---------------------------------------------------------------------
+function showStarter(d) {
+  const none = !!d && Array.isArray(d.models) && d.models.length === 0;
+  $('starter-box').hidden = !none;
+  $('brains-starter-box').hidden = !none;
+}
+document.querySelectorAll('.btn-starter').forEach((btn) => btn.addEventListener('click', async () => {
+  const boxes = [...document.querySelectorAll('.starter-status')];
+  const say = (text, cls) => boxes.forEach((el) => {
+    el.textContent = text;
+    el.className = `status starter-status ${cls || ''}`;
+  });
+  document.querySelectorAll('.btn-starter').forEach((x) => (x.disabled = true));
+  say('Creating the starter brain (about 10 s)...');
+  try {
+    const r = await post('/api/models/starter', {});
+    await loadBrains();
+    say(r.message, 'ok');
+    status('quick-status', r.message, 'ok');
+  } catch (err) {
+    say(err.message, 'err');
+  } finally {
+    document.querySelectorAll('.btn-starter').forEach((x) => (x.disabled = false));
+  }
+}));
 function openFight() {
   $('fight-dialog').hidden = false;
   loadDemos().catch(() => {});
@@ -1327,6 +1385,7 @@ function updateView(fr) {
   if (fr.mode === 'screen') screenWanted = true;
   setScreenView(!!screenWanted);
   document.body.classList.toggle('idle', idle && !screenWanted && !matchWanted);
+  refreshGuide();
   if (idle && wasIdle === false) status('quick-status', 'Stopped. Pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar.', 'ok');
   else if (idle && !everStarted && fr.launch === 'train') status('quick-status', 'Starting the learning cycle...', 'ok');
   wasIdle = idle;
@@ -2333,6 +2392,7 @@ async function fetchBrains() {
   const r = await fetch('/api/models', { cache: 'no-store' });
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  showStarter(d);
   return d;
 }
 async function loadBrains() {

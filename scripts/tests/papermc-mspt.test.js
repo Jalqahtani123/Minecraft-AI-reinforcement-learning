@@ -70,7 +70,7 @@ test('PaperMC files: every MSPT key patched in place (no new keys in Paper-gener
     assert.strictEqual(lines(read(dir, n)), before[n], `${n}: only existing keys changed (zero unknown keys)`);
   }
   const props = read(dir, 'server.properties');
-  for (const kv of ['network-compression-threshold=-1', 'sync-chunk-writes=false', 'entity-broadcast-range-percentage=100', 'rate-limit=0', 'pause-when-empty-seconds=-1', 'spawn-protection=0', 'allow-nether=false', 'generate-structures=false', 'view-distance=2', 'simulation-distance=2']) {
+  for (const kv of ['network-compression-threshold=-1', 'sync-chunk-writes=false', 'entity-broadcast-range-percentage=100', 'rate-limit=0', 'pause-when-empty-seconds=-1', 'spawn-protection=0', 'allow-nether=false', 'generate-structures=false', 'view-distance=3', 'simulation-distance=2']) {
     assert.strictEqual(props.split('\n').filter((l) => l === kv).length, 1, kv);
   }
   assert.match(props, /^motd=keep me$/m);
@@ -103,6 +103,13 @@ test('players tracking range covers the arena diagonal; generated server.propert
   assert.strictEqual(server.trackingRanges({ width: 33 }).players, 48);
   assert.strictEqual(server.trackingRanges({ width: 63 }).players, 90);
   assert.strictEqual(server.trackingRanges({ width: 15 }).players, 48);
+  // view distance covers the whole arena: max(2, ceil(width * 1.45 / 16))
+  for (const [w, v] of [[15, 2], [33, 3], [63, 6], [64, 6], [undefined, 3], [9999, 32]]) assert.strictEqual(server.viewDistanceFor(w), v, `width ${w}`);
+  assert.match(server.serverProperties({ server: { port: 1 }, arenas: { width: 63 } }), /^view-distance=6$/m);
+  const wide = tmp();
+  fs.writeFileSync(path.join(wide, 'server.properties'), 'view-distance=3\n');
+  server.tuneServerFiles(wide, { width: 63 });
+  assert.match(fs.readFileSync(path.join(wide, 'server.properties'), 'utf8'), /^view-distance=6$/m, 'a wider arena raises the view distance at the next start');
   const props = server.serverProperties({ server: { port: 25565 } });
   for (const kv of ['rate-limit=0', 'pause-when-empty-seconds=-1', 'network-compression-threshold=-1', 'sync-chunk-writes=false', 'entity-broadcast-range-percentage=100']) assert.match(props, new RegExp(`^${kv}$`, 'm'));
   const dir = tmp();

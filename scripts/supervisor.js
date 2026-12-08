@@ -110,7 +110,7 @@ async function startLocalServer(quiet = false, onSpawn = () => {}) {
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
   const out = fs.createWriteStream(path.join(ROOT, 'logs', 'local_server.log'));
   try {
-    const tuned = tuneServerFiles(dir, settings.arenas || {}); // headless MSPT tuning (view / simulation distance 2, no autosave, no spawns, ...)
+    const tuned = tuneServerFiles(dir, settings.arenas || {}); // headless MSPT tuning (view distance per arena width, simulation distance 2, no autosave, no spawns, ...)
     if (tuned.length) log(`tuned ${tuned.join(', ')} for headless training arenas`);
   } catch (e) {
     log(`could not tune the server files (${e.message}); starting with them as they are`);

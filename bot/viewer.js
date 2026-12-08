@@ -50,6 +50,7 @@ const log = require('./log');
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
 const SCREEN_FPS = [30, 60, 120, 144, 240]; // rl/screen_vision.py FPS_CHOICES (screen.fps)
 const DEBUG_WANTED_MS = 1000;
+const STARTER_BRAIN = 'starter_brain'; // Initialize Starter Brain (POST /api/models/starter) while models/ has no brain
 const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v)) < Math.abs(best - Number(v)) ? c : best), 120); // the preview poll tells Python at most once a second that someone is watching (it encodes for 2 s)
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
@@ -1037,6 +1038,33 @@ class Viewer {
         this.skills.syncFromBrain(name);
         const live = m.push({ type: 'brain', source: 'dashboard' });
         return { ...list, message: `Created a fresh, untrained brain "${name}" and made it active${live ? '' : ' - used when the AI brain starts'}` };
+      }
+      case '/api/models/starter': {
+        // Initialize Starter Brain (shown while models/ has no brain): the external backup's brains come back first when it has
+        // any; otherwise a fresh, untrained "starter_brain" is created and made active (never named default_brain, so a
+        // backed-up default_brain of yours can never be refreshed with a blank one). Refused while any brain exists.
+        const had = this.models.names();
+        if (had.length) throw fail(409, `models/ already has ${had.length === 1 ? `a brain (${had[0]})` : `${had.length} brains`}: pick one in Brains & Skills.`);
+        if (m.hasTrainer && m.hasTrainer()) throw fail(409, 'Training is running: stop it first.');
+        const st = vault.status(this.vaultScope());
+        if (st.enabled && st.brains.length) {
+          const r = vault.restore(this.vaultScope());
+          const back = this.models.names();
+          if (back.length) {
+            const keep = back.includes(this.models.selection().active) ? this.models.selection().active : back[0];
+            const list = this.models.select({ active: keep });
+            this.skills.syncFromBrain(keep);
+            m.push({ type: 'brain', source: 'dashboard' });
+            return { ...list, restored: r, starter: keep, message: `Restored ${back.length} brain(s) from your external backup ${st.path} - ${keep} is active` };
+          }
+        }
+        const name = [STARTER_BRAIN, ...[2, 3, 4, 5].map((n) => `${STARTER_BRAIN}_${n}`)].find((n) => !fs.existsSync(path.join(this.models.dir, n)));
+        if (!name) throw fail(409, `models/ has leftover ${STARTER_BRAIN} folders without weights: remove them or use Brains & Skills > New Brain.`);
+        await this.models.create(name);
+        const list = this.models.select({ active: name });
+        this.skills.syncFromBrain(name);
+        m.push({ type: 'brain', source: 'dashboard' });
+        return { ...list, starter: name, message: `Starter brain "${name}" is ready and active (untrained: pick Training at the top to teach it)` };
       }
       case '/api/models/rename': {
         if (m.hasTrainer && m.hasTrainer() && this.models.selection().active === String(body.name || '')) {

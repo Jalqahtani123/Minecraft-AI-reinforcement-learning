@@ -51,10 +51,10 @@ module.exports = String.raw`<!doctype html>
   <!-- row 2: hero KPIs + quick controls -->
   <section id="hero" aria-label="Key numbers and quick controls">
     <div class="kpis">
-      <div class="kpi"><label>Elo</label><b id="kpi-elo">--</b><small id="kpi-elo-sub">&nbsp;</small></div>
-      <div class="kpi"><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub" title="Landed / swung melee hits in the last 60 s; HITS/MIN = the learner's landed hits per minute of game time per arena (target 50-75 % and 18+ hits/min)">last 60 s</small></div>
-      <div class="kpi"><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 env steps/s per learner bot = 1x) and the local server's target / current tick rate">--</small></div>
-      <div class="kpi"><label>Active Arenas</label><b id="kpi-arenas">--</b><small>running / total</small></div>
+      <div class="kpi" data-help="elo" title="Elo: the active brain's skill rating against its own past versions. A new brain starts at 1000; +100 Elo means it wins about 64 % of rounds against the version 100 points lower."><label>Elo</label><b id="kpi-elo">--</b><small id="kpi-elo-sub">&nbsp;</small></div>
+      <div class="kpi" data-help="hit" title="Hit %: landed / swung melee hits in the last 60 s. 50-75 % = well-timed, well-aimed swings; HITS/MIN below shows how often it lands one."><label>Hit %</label><b id="kpi-hit">--</b><small id="kpi-hit-sub" title="Landed / swung melee hits in the last 60 s; HITS/MIN = the learner's landed hits per minute of game time per arena (target 50-75 % and 18+ hits/min)">last 60 s</small></div>
+      <div class="kpi" data-help="sps" title="Steps/s: decisions per second over every arena. 20 per learner bot = real time (1x); the line below compares it with the server tick rate."><label>Steps/s</label><b id="kpi-sps">--</b><small id="kpi-speed" title="Measured speed vs. real time (20 env steps/s per learner bot = 1x) and the local server's target / current tick rate">--</small></div>
+      <div class="kpi" data-help="arenas" title="Active Arenas: arenas fighting right now / the Arenas setting (1-60). Idle shows 0/N; parked arenas (Auto) stay connected but do not count."><label>Active Arenas</label><b id="kpi-arenas">--</b><small>running / total</small></div>
     </div>
     <div class="quick" data-control>
       <button id="btn-run" class="primary" disabled>Start</button>
@@ -101,6 +101,52 @@ module.exports = String.raw`<!doctype html>
       <div id="spectator-note" class="banner info" hidden>You're watching as a <b>spectator</b>. Ask the host for the 4-digit PIN to take control.</div>
       <div id="boot" class="banner info" hidden>Starting your local Minecraft server... (the first start builds the world, about a minute)</div>
     </div>
+
+    <!-- Mode Guide (Simple mode, while idle): what each mode of the top-bar switch does and what its numbers mean. Read-only:
+         nothing here starts a mode (the top-bar switch is the only mode switcher); it takes the place of the empty 3D view. -->
+    <section id="guide-panel" class="stage-panel" aria-labelledby="guide-title" hidden>
+      <div class="screen-head">
+        <h2 id="guide-title">Mode Guide</h2>
+        <p class="hint mg-lead">Every mode starts from the switch at the top of the page. Point at a card to light up its button.</p>
+        <button type="button" class="ghost" id="guide-close" title="Hide the Mode Guide (click Simple in the top bar to show it again)">Hide guide</button>
+      </div>
+      <div id="starter-box" class="starter" hidden>
+        <div><b>No brain in models/ yet.</b> <span>One click makes a starter brain (fresh, untrained weights in the 172-input format every mode uses), or brings your brains back from the external backup when it has any.</span></div>
+        <button type="button" class="primary btn-starter" id="btn-starter" data-control>Initialize Starter Brain</button>
+        <span class="status starter-status" role="status"></span>
+      </div>
+      <div class="mg-grid">
+        <article class="mg-card" data-guide="train" tabindex="0">
+          <h3>Training</h3>
+          <p>The brain fights copies of itself in 1-60 parallel arenas on a local PaperMC server and learns from every round. It saves by itself; Stop or Ctrl+C saves too.</p>
+          <dl><dt>Needs</dt><dd>Java 21 (the local server starts on demand)</dd><dt>Watch</dt><dd>Elo climbing, Hit % 50-75 %, Steps/s</dd></dl>
+        </article>
+        <article class="mg-card" data-guide="match" tabindex="0">
+          <h3>1v1 Match</h3>
+          <p>Red Team Brain vs Blue Team Brain: any saved brain or a baseline, best move every tick. Nothing is learned or saved.</p>
+          <dl><dt>Needs</dt><dd>One trained brain (or a baseline)</dd><dt>Watch</dt><dd>Score and both Elo ratings</dd></dl>
+        </article>
+        <article class="mg-card" data-guide="fight" tabindex="0">
+          <h3>Fight Bot</h3>
+          <p>Send the bot to a Minecraft server or your Open-to-LAN world and fight it yourself, or pick Bot Takeover to drive it (F7 hands it to the brain).</p>
+          <dl><dt>Needs</dt><dd>A server address, or the local server</dd><dt>Watch</dt><dd>HP, hits and combos in the arena view</dd></dl>
+        </article>
+        <article class="mg-card" data-guide="screen" tabindex="0">
+          <h3>Screen Control</h3>
+          <p>The brain plays through your own Minecraft window: screen capture up to 240 FPS, then mouse and keyboard. F8 / F9 start and stop; Esc lets go of everything.</p>
+          <dl><dt>Needs</dt><dd>Minecraft open on this PC</dd><dt>Watch</dt><dd>FPS and LOCKED / SEARCHING</dd></dl>
+        </article>
+      </div>
+      <div class="mg-metrics">
+        <h3>The four numbers at the top</h3>
+        <dl>
+          <dt>Elo</dt><dd>Skill rating against its own past versions. A new brain starts at 1000; +100 = wins about 64 % against the older self.</dd>
+          <dt>Hit %</dt><dd>Landed / swung melee hits in the last 60 s. 50-75 % = clean, well-timed swings.</dd>
+          <dt>Steps/s</dt><dd>Decisions per second over all arenas. 20 per learner bot = real time (1x).</dd>
+          <dt>Active Arenas</dt><dd>Arenas fighting right now / the Arenas setting (1-60).</dd>
+        </dl>
+      </div>
+    </section>
 
     <!-- Screen Control panel: the top-bar switch / --mode screen open it; it takes the place of the 3D view (never on top of it) -->
     <section id="screen-panel" class="stage-panel" aria-label="Screen Control" hidden>
@@ -324,6 +370,7 @@ module.exports = String.raw`<!doctype html>
             <input id="brain-new-name" placeholder="name for a new brain" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" required aria-label="New brain name">
             <button type="submit" title="Creates a genuinely fresh, untrained brain (random weights, 0 steps). Use Duplicate to copy an existing one.">Create New Brain</button>
           </form>
+          <div class="starter" id="brains-starter-box" hidden><span>models/ has no brain yet.</span><button type="button" class="primary btn-starter" id="brains-starter" title="Creates starter_brain (fresh, untrained weights) and makes it active, or restores your brains from the external backup when it has any">Initialize Starter Brain</button><span class="status starter-status" role="status"></span></div>
           <div class="buttons brain-tools"><button type="button" id="btn-compare" title="Side by side: Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo and the latest Pro Gauntlet tier of two brains, with a radar chart">Compare Brains</button></div>
           <ul id="brain-list" class="rows"></ul>
           <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>

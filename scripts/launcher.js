@@ -38,6 +38,7 @@ const { ROOT, load } = require('../bot/config');
 const { writeJsonAtomic } = require('../bot/defaults');
 const { Models, validName } = require('../bot/models');
 const { MAX_ARENAS, DEFAULT_ARENAS, persistArenaCount } = require('../bot/counts');
+const { quickDoctor } = require('./doctor');
 const { SkillStore } = require('../bot/skills');
 const { findPython, venvPython } = require('../bot/python');
 const { checkAll, report } = require('./setup');
@@ -347,6 +348,7 @@ async function main() {
   }
 
   restoreFromVault(opts.dryRun); // a moved / re-cloned folder gets its brains, custom skills and settings back first
+  quickDoctor(ROOT, console.log, { check: !!opts.dryRun }); // folders, stray .tmp / .zip in models/, config self-heal, PaperMC view distance
   const settings = load(); // bot/config self-heals config/ (settings.json, settings.default.json, rewards*.json) on require
   const models = new Models(settings);
   fs.mkdirSync(models.dir, { recursive: true });
