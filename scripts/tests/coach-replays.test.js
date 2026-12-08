@@ -1,5 +1,5 @@
 'use strict';
-// Section 6: the Live AI Combat Coach (last 100 engagements, 1-click fixes), the Replay Studio recorder (last 15 1v1 Match /
+// Section 6: the Live AI Combat Coach (last 100 engagements, 1-click fixes), the Replay Studio recorder (last 25 1v1 Match /
 // Fight Bot duels, in memory), Clone Brain, Compare Brains, the training-history charts and the bottom safe area.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -162,13 +162,13 @@ test('a duel records positions, HP, keys and damage / reward tags, and closes on
   assert.strictEqual(rec.get('nope'), null);
 });
 
-test('only the last 15 duels are kept; short scraps are dropped; long duels split at max_frames', () => {
+test('only the last 25 duels are kept; short scraps are dropped; long duels split at max_frames', () => {
   const rec = new ReplayRecorder({ min_frames: 2, max_frames: 5 });
-  for (let k = 0; k < 20; k++) {
+  for (let k = 0; k < 30; k++) {
     for (let n = 0; n < 3; n++) rec.step('match', [fighter('A', 'TeamA', n, 20), fighter('B', 'TeamB', 3, 20)]);
     rec.finish('win', 'red');
   }
-  assert.strictEqual(rec.list().length, 15);
+  assert.strictEqual(rec.list().length, 25);
   rec.step('match', [fighter('A', 'TeamA', 0, 20), fighter('B', 'TeamB', 3, 20)]);
   assert.strictEqual(rec.finish('stopped'), null, 'one frame is not a duel');
   for (let n = 0; n < 7; n++) rec.step('fight', [fighter('Bot', 'TeamA', n, 20), fighter('Steve', 'TeamB', 3, null)]);
@@ -233,7 +233,7 @@ test('GET /api/replays lists duels and /api/replays/<id> serves one (HTTP)', asy
     const list = await get('/api/replays');
     assert.strictEqual(list.status, 200);
     assert.strictEqual(list.body.replays[0].id, rep.id);
-    assert.strictEqual(list.body.keep, 15);
+    assert.strictEqual(list.body.keep, 25);
     const one = await get(`/api/replays/${rep.id}`);
     assert.strictEqual(one.body.frames.length, 45);
     assert.strictEqual((await get('/api/replays/gone')).status, 404);

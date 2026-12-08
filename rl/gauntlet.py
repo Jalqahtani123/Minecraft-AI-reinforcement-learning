@@ -167,16 +167,24 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     request = dict(request or {})
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     cfg = settings.get("gauntlet") or {}
-    archetypes = [a for a in (cfg.get("archetypes") or DEFAULT_ARCHETYPES) if isinstance(a, str)] or list(DEFAULT_ARCHETYPES)
+    pick = request.get("archetypes") or cfg.get("archetypes") or DEFAULT_ARCHETYPES
+    archetypes = [a for a in pick if isinstance(a, str)] or list(DEFAULT_ARCHETYPES)
+    auto = bool(request.get("auto"))  # the scheduled 15-Match gauntlet of LEARN 6/6: training resumes afterwards
+    resume = request.get("resume") if auto and isinstance(request.get("resume"), dict) else None
+    after = resume or {"mode": "idle"}
+
+    def bail(text: str) -> dict:
+        _fail(bridge, text)
+        return after  # a scheduled gauntlet that cannot run never stops training
     per = max(1, int(request.get("matches_per_archetype") or cfg.get("matches_per_archetype") or 10))
     store = (store_factory or ensure_brains)(settings)
     brain = str(request.get("brain") or "").strip() or store.selection().get("active") or ""
     if not store.exists(brain):
-        return _fail(bridge, f"Pro Gauntlet: brain '{brain or '(none)'}' has no saved weights in models/ - train it first.")
+        return bail(f"Pro Gauntlet: brain '{brain or '(none)'}' has no saved weights in models/ - train it first.")
     try:
         policy = TeamPolicy(brain, store, device, {**settings, "inference": {"temperature": 0}})  # pure argmax: a fair, repeatable exam
     except ValueError as exc:
-        return _fail(bridge, f"Pro Gauntlet: could not load '{brain}': {exc}")
+        return bail(f"Pro Gauntlet: could not load '{brain}': {exc}")
     kit = request.get("kit") or cfg.get("kit") or (settings.get("kit") or {}).get("preset")
     n = len(archetypes)
     hello = {"type": "hello", "mode": "selfplay", "variant": "stand", "n_arenas": n, "team_size": 1, "eval": True}
@@ -187,13 +195,14 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
     except BridgeError as exc:
         if bridge.is_closed:
             raise
-        return _fail(bridge, f"Pro Gauntlet could not start the arenas: {exc}")
+        return bail(f"Pro Gauntlet could not start the arenas: {exc}")
     delay = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
     teams = [Team(policy, 1, delay) for _ in range(n)]
     tallies = [ArenaTally(a, per) for a in archetypes]
     started = time.time()
     meta = store.read_meta(brain)
-    print(f"\n50-MATCH PRO GAUNTLET: {brain} (Elo {meta.get('elo', '--')}) vs {', '.join(archetypes)} - {per} rounds each, "
+    title = f"{per * n}-MATCH PRO GAUNTLET{' (scheduled)' if auto else ''}"
+    print(f"\n{title}: {brain} (Elo {meta.get('elo', '--')}) vs {', '.join(archetypes)} - {per} rounds each, "
           "deterministic, inference only.")
     bridge.notify({"type": "hud", "stage": "gauntlet", "deterministic": True, "gauntlet": _progress(tallies, brain, started)})
     last_hud = 0.0
@@ -240,6 +249,8 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
         except Exception:
             pass
     card = scorecard(brain, tallies, meta, kit, time.time() - started)
+    if auto:
+        card["auto"] = True
     try:
         store.record_gauntlet(brain, card)
         saved = f"saved to models/{brain}/metadata.json gauntlet_history"
@@ -249,5 +260,5 @@ def run_gauntlet(bridge, settings, device, request=None, terminal=None, store_fa
             f"cooldown accuracy {card['cooldown_accuracy_pct'] if card['cooldown_accuracy_pct'] is not None else '--'}% ({saved})")
     print(f"\n{text}")
     bridge.notify({"type": "hud", "stage": "gauntlet", "gauntlet": _progress(tallies, brain, started, card, "done")})
-    bridge.notify({"type": "notice", "level": "info", "text": text})
-    return {"mode": "idle"}
+    bridge.notify({"type": "notice", "level": "info", "text": text + (" - training resumes" if resume else "")})
+    return after

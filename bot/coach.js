@@ -9,7 +9,7 @@
 
 const WINDOW = 100;
 const MIN_ENGAGEMENTS = 20;
-const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60 }; // %, %, %, %, ms
+const LIMITS = { early: 12, retreat: 45, crit: 10, ack: 97, lag: 60, overfit_elo: 150, overfit_drop: 10 }; // %, %, %, %, ms, Elo, win % points
 
 const blankRound = () => ({ swings: 0, early: 0, hits: 0, falling: 0, forward: 0, retreat: 0, empty: 0, chains: [], chain: 0, dealt: 0, taken: 0 });
 const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
@@ -154,6 +154,8 @@ class Coach {
         applied: null,
       });
     }
+    const anti = antiOverfit(ctx.gauntlet, ctx.league);
+    if (anti) out.push(anti);
     return out;
   }
 
@@ -163,4 +165,29 @@ class Coach {
   }
 }
 
-module.exports = { Coach, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW };
+/**
+ * Anti-Overfit Warning: self-play Elo rose by more than 150 between the two latest Pro Gauntlet runs while their win % fell by
+ * more than 10 points: the brain is learning to beat itself, not real fighters. The 1-click fix raises the Pro League
+ * archetype sampling share (league.archetype_share, config/settings.json) so more rounds are played against the scripted pros.
+ * history: metadata.json gauntlet_history of the active brain (newest last); league: the league settings.
+ */
+function antiOverfit(history, league = {}) {
+  const cards = (Array.isArray(history) ? history : []).filter((c) => c && Number.isFinite(Number(c.elo)) && Number.isFinite(Number(c.win_pct)));
+  if (cards.length < 2) return null;
+  const [a, b] = cards.slice(-2);
+  const elo = round2(Number(b.elo) - Number(a.elo));
+  const drop = round2(Number(a.win_pct) - Number(b.win_pct));
+  if (!(elo > LIMITS.overfit_elo && drop > LIMITS.overfit_drop)) return null;
+  const cur = Number((league || {}).archetype_share ?? 0.35);
+  const next = round2(Math.min(0.6, Math.max(cur + 0.15, cur * 1.4)));
+  return {
+    id: 'anti_overfit',
+    severity: 'high',
+    title: 'Anti-Overfit Warning',
+    detail: `Self-play Elo rose ${elo} (${Math.round(a.elo)} -> ${Math.round(b.elo)}) but the Pro Gauntlet win % fell ${drop} points (${a.win_pct}% -> ${b.win_pct}%): the brain is overfitting to its own self-play.`,
+    fix: next > cur ? { label: `Boost Pro League archetype sampling ${cur} -> ${next}`, settings: { league: { archetype_share: next } } } : null,
+    applied: next > cur ? null : 'league.archetype_share is already at its maximum (0.6)',
+  };
+}
+
+module.exports = { Coach, antiOverfit, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW };

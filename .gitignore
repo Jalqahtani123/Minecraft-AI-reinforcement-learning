@@ -27,6 +27,8 @@ config/*.broken
 *.zip
 logs/
 *.log
+# Replay Studio vault (the last 25 duels) and Fight Bot demonstrations (Learn From My Duels): local data, never in models/
+replays/
 
 # OS / editor
 .DS_Store

@@ -324,11 +324,12 @@ class BrainStore:
 
     # ---- save / load -----------------------------------------------------------------------------
     def save(self, model, name=None, elo=None, stage=None, kit=None, rewards=None, episodes=None, device=None, skills=None, skill_modes=None,
-             history=None) -> Path:
+             history=None, peak_check=True) -> Path:
         """Write models/<name>/ (weights + metadata + reward snapshot). Name defaults to the active brain.
 
         Every metadata key this method does not own (gauntlet_history, training_history, notes...) is kept as it was.
-        `history`: one training_history point ({steps, elo, win_pct, hit_pct, early_pct, avg_combo}) appended (at most 500 kept)."""
+        `history`: one training_history point ({steps, elo, win_pct, hit_pct, early_pct, avg_combo}) appended (at most 500 kept).
+        `peak_check=False` (Fine-Tune on My Duels): the save never counts as a new Elo peak for best_peak/."""
         name = name or self.selection()["active"]
         folder = self.path(name)
         _require_finite(model)  # never overwrite good saved weights with NaN / inf ones
@@ -360,7 +361,8 @@ class BrainStore:
         if rewards is not None:
             write_json_atomic(folder / REWARDS, rewards)
         write_json_atomic(folder / META, meta)
-        self._check_elo_peak(folder, meta)
+        if peak_check:
+            self._check_elo_peak(folder, meta)
         raw = read_json(self.dir / ACTIVE_FILE, {}) or {}  # (selection() hides `new` once the folder exists, so read the file itself)
         if raw.get("new") and raw.get("active") == name:  # the pending brain now exists: drop the flag, or deleting it later would re-create it
             write_json_atomic(self.dir / ACTIVE_FILE, {"active": name, "opponent": self.selection()["opponent"]})

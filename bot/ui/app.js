@@ -85,12 +85,20 @@ function emptyLayer(g, keepGeometry = new Set()) {
   }
 }
 
-function buildArena(radius) {
+function buildArena(radius, geo = null) {
   for (const g of [layers.cage, layers.grid]) emptyLayer(g);
   const size = radius * 2 + 1;
-  const cage = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size, 7, size)), lineMat(C.cage, 0.5));
-  cage.position.y = 3.5;
+  const height = geo && geo.height ? geo.height : 7; // the arena's real headroom (arenas.height; 24 for High-Ceiling Wind-Charge)
+  const cage = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size, height, size)), lineMat(C.cage, 0.5));
+  cage.position.y = height / 2;
   layers.cage.add(cage);
+  for (const s of (geo && geo.structures) || []) { // pillars / cover blocks of the layout
+    const w = s.x2 - s.x1 + 1;
+    const d = s.z2 - s.z1 + 1;
+    const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, s.h, d)), lineMat(C.cage, 0.8));
+    box.position.set(s.x1 + w / 2 - 0.5, s.h / 2, s.z1 + d / 2 - 0.5);
+    layers.cage.add(box);
+  }
   const grid = new THREE.GridHelper(size, size, C.grid, C.grid);
   grid.material.transparent = true;
   grid.material.opacity = 0.35;
@@ -318,9 +326,11 @@ function applyFrame(fr) {
   updateView(fr);
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
-  if (builtRadius !== fr.radius) {
-    buildArena(fr.radius);
-    builtRadius = fr.radius;
+  const geoKey = `${fr.radius}|${fr.arena_geo ? `${fr.arena_geo.height}|${fr.arena_geo.layout}` : ''}`;
+  if (builtRadius !== geoKey) {
+    buildArena(fr.radius, fr.arena_geo || null);
+    builtRadius = geoKey;
+    syncArenaForm(fr.arena_geo);
   }
   const now = performance.now();
   for (const f of fr.fighters) {
@@ -617,6 +627,7 @@ function updateHud(fr) {
   screenPreview(fr.mode === 'screen'); // the detector also runs on standby, so the preview shows before F8 / F9
   showMatchHud(fr.mode === 'match' ? i.match : null);
   updateGauntlet(i);
+  updateTournament(i);
   const badge = gpuText(i);
   $('gpu').textContent = badge;
   $('pill-hw').classList.toggle('cpu', badge.startsWith('CPU'));
@@ -885,6 +896,75 @@ document.querySelectorAll('.btn-gauntlet').forEach((b) => b.addEventListener('cl
   }
 }));
 
+// ---------------- 8-Brain Round-Robin Tournament Bracket (Brains & Skills; rl/tournament.py) ----------------
+const TOURNEY_KIND = { brain: 'brain', peak: 'best_peak', archetype: 'pro', baseline: 'baseline' };
+let tourneyMax = 8;
+let tourneySig = '';
+const tourneyPicked = new Set();
+function tourneyBoardHtml(t) {
+  if (!t || !t.board) return '<p class="hint">No tournament yet.</p>';
+  const state = t.state === 'running' ? `Running: ${t.done} / ${t.pairings} pairings` : t.state === 'stopped' ? 'Stopped' : 'Final standings';
+  return `<div class="g-run"><b>${esc(state)}</b> - ${t.rounds_per_pair} round(s) per pairing on ${t.arenas} arena(s), ${Math.round(t.seconds || 0)} s</div>` +
+    '<table class="rbreak"><thead><tr><th>#</th><th>Participant</th><th>W</th><th>L</th><th>D</th><th title="Average hits per combo chain">Avg Combo</th><th title="Damage dealt / damage taken">Damage Trade</th></tr></thead><tbody>' +
+    t.board.map((r) => `<tr><td>${r.rank}</td><td class="${r.champion ? 'champ' : ''}"><b>${esc(r.label)}</b> <small>${esc(TOURNEY_KIND[r.kind] || r.kind)}</small>` +
+      `${r.champion && t.state !== 'running' ? '<span class="champ-badge" title="Tournament champion">CHAMPION</span>' : ''}</td>` +
+      `<td>${r.wins}</td><td>${r.losses}</td><td>${r.draws}</td><td>${Number(r.avg_combo || 0).toFixed(2)}</td>` +
+      `<td>${r.damage_ratio === null || r.damage_ratio === undefined ? (r.damage_dealt > 0 ? '&infin;' : '--') : Number(r.damage_ratio).toFixed(2)}</td></tr>`).join('') +
+    '</tbody></table>';
+}
+function updateTournament(i) {
+  const t = i.tournament || null;
+  const sig = JSON.stringify(t);
+  if (sig === tourneySig) return;
+  tourneySig = sig;
+  $('tourney-board').innerHTML = tourneyBoardHtml(t);
+  const running = !!(t && t.state === 'running');
+  $('tourney-start').disabled = running;
+  $('tourney-start').textContent = running ? 'Tournament running...' : 'Start Tournament';
+}
+function tourneyCount() {
+  $('tourney-meta').textContent = `${tourneyPicked.size} / ${tourneyMax} picked - round-robin, deterministic`;
+}
+async function loadTournament() {
+  const r = await fetch('/api/tournament', { cache: 'no-store' });
+  if (!r.ok) return;
+  const d = await r.json();
+  tourneyMax = d.max || 8;
+  if (d.rounds_per_pair) $('tourney-rounds').value = d.rounds_per_pair;
+  const ids = new Set(d.options.map((o) => o.id));
+  [...tourneyPicked].forEach((id) => ids.has(id) || tourneyPicked.delete(id));
+  const box = $('tourney-pick');
+  box.innerHTML = d.options.map((o) => `<label class="${tourneyPicked.has(o.id) ? 'on' : ''}"><input type="checkbox" value="${esc(o.id)}"${tourneyPicked.has(o.id) ? ' checked' : ''}> ${esc(o.label)} <small>${esc(TOURNEY_KIND[o.kind] || o.kind)}</small></label>`).join('');
+  tourneyCount();
+  if (d.live) updateTournament({ tournament: d.live });
+}
+$('tourney-pick').addEventListener('change', (e) => {
+  const cb = e.target.closest('input[type=checkbox]');
+  if (!cb) return;
+  if (cb.checked && tourneyPicked.size >= tourneyMax) {
+    cb.checked = false;
+    $('tourney-status').textContent = `At most ${tourneyMax} participants.`;
+    return;
+  }
+  if (cb.checked) tourneyPicked.add(cb.value);
+  else tourneyPicked.delete(cb.value);
+  cb.parentElement.classList.toggle('on', cb.checked);
+  tourneyCount();
+});
+$('tourney-start').addEventListener('click', async () => {
+  const st = $('tourney-status');
+  st.className = 'status';
+  st.textContent = 'starting the tournament...';
+  try {
+    const r = await post('/api/tournament/start', { participants: [...tourneyPicked], rounds_per_pair: Number($('tourney-rounds').value) || 2 });
+    st.textContent = r.message;
+    st.className = 'status ok';
+  } catch (err) {
+    st.textContent = err.message;
+    st.className = 'status err';
+  }
+});
+
 function updateTelemetry(fr) {
   if (uiMode !== 'advanced') return;
   const i = fr.info || {};
@@ -1081,7 +1161,59 @@ function setMatchView(on) {
 }
 function openFight() {
   $('fight-dialog').hidden = false;
+  loadDemos().catch(() => {});
 }
+// Learn From My Duels (Fight Bot dialog) and the recorded-duel count shown in Brains & Skills
+let demosState = { enabled: false, files: 0 };
+async function loadDemos() {
+  const r = await fetch('/api/demos', { cache: 'no-store' });
+  if (!r.ok) return;
+  demosState = await r.json();
+  $('fight-learn').checked = !!demosState.enabled;
+  $('demos-info').textContent = `Fine-Tune on My Duels: ${demosState.files} recorded duel${demosState.files === 1 ? '' : 's'} in ${demosState.dir || 'replays/human_demos'}/ ` +
+    `(Learn From My Duels is ${demosState.enabled ? 'on' : 'off'} - toggle it in Fight Bot). Clone default_brain first, then use the clone's Fine-Tune on My Duels button.`;
+}
+// Arena width / height / layout (Control Hub > Tuning > Arena)
+const ARENA_ABOUT = {
+  flat: 'Flat Standard: wide, high-ceiling tournament duel floor.',
+  pillars: 'Pillar / Void Ring-Out: central cover pillars with open ring-out edges, for knockback positioning and pearl recoveries.',
+  cover: 'Obstacle Cover: low stone / wood cover that rewards strafe angles and bow / crossbow / wind-charge repositioning.',
+  sky: 'High-Ceiling Wind-Charge: a 24-block sky box for vertical wind-charge launches and falling crits.',
+};
+let arenaFormDirty = false;
+function syncArenaForm(geo) {
+  if (!geo || arenaFormDirty) return;
+  $('arena-layout').value = geo.layout;
+  $('arena-width').value = String(geo.width);
+  $('arena-height').value = String(geo.height);
+  $('arena-about').textContent = `${ARENA_ABOUT[geo.layout] || ''} Now: ${geo.width}x${geo.width} floor, ${geo.height} blocks of headroom.`;
+}
+for (const id of ['arena-layout', 'arena-width', 'arena-height']) {
+  $(id).addEventListener('input', () => {
+    arenaFormDirty = true;
+    $('arena-about').textContent = ARENA_ABOUT[$('arena-layout').value] || '';
+  });
+}
+$('arena-apply').addEventListener('click', async () => {
+  try {
+    const d = await post('/api/arena/layout', { layout: $('arena-layout').value, width: Number($('arena-width').value), height: Number($('arena-height').value) });
+    arenaFormDirty = false;
+    syncArenaForm(d.arena);
+    status('arena-status', d.message, 'ok');
+  } catch (e) {
+    status('arena-status', e.message, 'err');
+  }
+});
+$('fight-learn').addEventListener('change', async () => {
+  try {
+    const d = await post('/api/demos/learn', { enabled: $('fight-learn').checked });
+    status('fight-status', d.message, 'ok');
+    demosState = d.demos || demosState;
+  } catch (e) {
+    $('fight-learn').checked = !$('fight-learn').checked;
+    status('fight-status', e.message, 'err');
+  }
+});
 /** No terminal menu and no second mode bar: START.bat / start.sh open the dashboard idle and the top-bar switch (Training /
  *  1v1 Match / Fight Bot / Screen Control) is the one place to pick a mode. --mode train starts Training by itself, --mode
  *  screen opens the Screen Control panel, --mode match the 1v1 Match panel. */
@@ -1768,6 +1900,7 @@ async function fetchBrains() {
   return d;
 }
 async function loadBrains() {
+  loadDemos().catch(() => {});
   const d = await fetchBrains();
   fillBrainSelect(d);
   fillMatchForm(d);
@@ -1798,6 +1931,15 @@ async function loadBrains() {
       return post('/api/models/rename', { name: m.name, to: to.trim() });
     }));
     btns.push(brainButton('Clone Brain', `Copies ${m.name} to ${m.name}_pro in one click: an independent copy to experiment on (${m.name} is never changed)`, () => post('/api/models/clone', { name: m.name })));
+    btns.push(brainButton('Fine-Tune on My Duels', `Behaviour cloning on your recorded Fight Bot duels (replays/human_demos/), then an optional self-play polish. Elo, steps and best_peak/ stay as they are.${m.name === 'default_brain' ? ' Clone this brain first: fine-tuning default_brain itself asks for confirmation.' : ''}`, async () => {
+      const confirmMain = m.name === 'default_brain';
+      if (confirmMain && !(await confirmDialog('Fine-tune default_brain itself? Cloning it first (Clone Brain) is safer. Its current weights are kept in default_brain/best_peak/ either way.', 'Fine-tune default_brain', 'Fine-tune your main brain?'))) {
+        throw cancelled('fine-tune cancelled');
+      }
+      const polish = await confirmDialog(`Fine-tune ${m.name} on your recorded duels now. Also start a self-play polish (Training on ${m.name}) afterwards? Cancel = fine-tune only.`, 'Fine-tune + polish', 'Self-play polish too?');
+      status('brains-status', `Fine-tuning ${m.name} on your duels... (this can take a minute)`, '');
+      return post('/api/models/finetune', { name: m.name, confirm: confirmMain, polish });
+    }));
     btns.push(brainButton('Duplicate', 'Copies the brain into a new, independent folder', () => {
       const to = prompt(`Name for the copy of "${m.name}"`, `${m.name}-copy`);
       if (!to) return Promise.reject(cancelled('duplicate cancelled'));
@@ -1821,6 +1963,7 @@ async function loadBrains() {
   }
   showVault(d.vault);
   await loadGauntlet().catch(() => {});
+  await loadTournament().catch(() => {});
   await loadSkills();
 }
 /** Brains & Skills > external backup vault (~/.mc-rl-bot-backups/): what it holds and what this folder is missing. */
@@ -2137,11 +2280,12 @@ async function loadReplays() {
   sel.replaceChildren(...rp.list.map((x) => {
     const who = x.meta && (x.meta.red || x.meta.blue) ? `${x.meta.red || 'active'} vs ${x.meta.blue || 'active'}` : x.names.join(' vs ');
     const win = x.winner ? ` - ${x.winner === 'red' ? 'Red' : 'Blue'} won` : '';
-    return new Option(`${x.label} ${new Date(x.started_at).toLocaleTimeString()} - ${who} - ${x.duration_s} s${win}`, x.id);
+    const hl = x.highlights && x.highlights.length ? ` - ${x.highlights.length} highlight${x.highlights.length > 1 ? 's' : ''}` : '';
+    return new Option(`${x.label} ${new Date(x.started_at).toLocaleString()} - ${who} - ${x.duration_s} s${win}${hl}`, x.id);
   }));
   const empty = !rp.list.length;
   $('replay-empty').hidden = !empty;
-  for (const id of ['replay-canvas', 'rp-scrub']) $(id).hidden = empty;
+  for (const id of ['replay-canvas', 'rp-scrub', 'rp-marks', 'rp-hl']) $(id).hidden = empty;
   document.querySelector('#replay-studio .rp-controls').hidden = empty;
   if (empty) {
     rp.rep = null;
@@ -2166,12 +2310,54 @@ async function openReplay(id) {
   const span = rep.frames.length > 1 ? rep.frames[rep.frames.length - 1].t : 0;
   if (rep.frames.length > 1 && !(span >= (rep.frames.length - 1) * 10)) rep.frames.forEach((fr, n) => (fr.t = n * 50)); // no usable clock: 20 steps/s
   const pad = REPLAY_REACH + 1;
+  const ar = rep.meta && rep.meta.arena && rep.meta.arena.center ? rep.meta.arena : null; // the local arena's real floor
+  if (ar) {
+    const r = (ar.width - 1) / 2 + 0.5;
+    x0 = Math.min(x0, ar.center.x - r); x1 = Math.max(x1, ar.center.x + r + 1);
+    z0 = Math.min(z0, ar.center.z - r); z1 = Math.max(z1, ar.center.z + r + 1);
+  }
   rep.bounds = { x0: x0 - pad, x1: x1 + pad, z0: z0 - pad, z1: z1 + pad };
   rp.rep = rep;
   rp.playing = false;
   $('rp-play').textContent = 'Play';
   $('rp-scrub').max = String(rep.frames.length - 1);
+  drawHighlights(rep);
   seekFrame(0);
+}
+// Highlight markers (Combo Streak, Falling-Crit Finish, Shield-Break Stun; tagged by bot/replays.js): a dot on the scrub bar
+// and a chip each; a click jumps to 1 s before the moment and plays it in 0.25x slow motion.
+const HL_TEXT = { combo: 'Combo', crit_finish: 'Falling-crit finish', shield_break: 'Shield-break stun' };
+function drawHighlights(rep) {
+  const marks = $('rp-marks');
+  const chips = $('rp-hl');
+  const n = Math.max(1, rep.frames.length - 1);
+  const list = Array.isArray(rep.highlights) ? rep.highlights : [];
+  const jump = (h) => () => {
+    seekFrame(Math.max(0, h.k - 20));
+    rp.speed = 0.25;
+    document.querySelectorAll('#rp-speed [data-speed]').forEach((x) => x.classList.toggle('on', x.dataset.speed === '0.25'));
+    rp.playing = true;
+    $('rp-play').textContent = 'Pause';
+  };
+  marks.replaceChildren(...list.map((h) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `rp-mark ${h.kind}`;
+    b.style.left = `${(clamp(h.k, 0, n) / n) * 100}%`;
+    b.title = `${h.label || HL_TEXT[h.kind] || h.kind}${h.who ? ` - ${h.who}` : ''} at ${(rep.frames[clamp(h.k, 0, n)].t / 1000).toFixed(1)} s`;
+    b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', jump(h));
+    return b;
+  }));
+  chips.replaceChildren(...list.map((h) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `ghost rp-chip ${h.kind}`;
+    const dot = document.createElement('i');
+    b.append(dot, `${h.label || HL_TEXT[h.kind] || h.kind}${h.who ? ` (${h.who})` : ''} ${(rep.frames[clamp(h.k, 0, n)].t / 1000).toFixed(1)} s`);
+    b.addEventListener('click', jump(h));
+    return b;
+  }));
 }
 function seekFrame(i) {
   const rep = rp.rep;
@@ -2207,6 +2393,15 @@ function drawReplay() {
   }
   for (let z = Math.ceil(b.z0); z <= b.z1; z += 1) {
     g.beginPath(); g.moveTo(0, pz(z)); g.lineTo(w, pz(z)); g.stroke();
+  }
+  const ar = rep.meta && rep.meta.arena && rep.meta.arena.center ? rep.meta.arena : null;
+  if (ar) { // arena floor edge (ring-out line) and the layout's pillars / cover
+    const r = (ar.width - 1) / 2;
+    g.strokeStyle = '#3b4a6b';
+    g.lineWidth = 2 * dpr;
+    g.strokeRect(px(ar.center.x - r), pz(ar.center.z - r), (2 * r + 1) * scale, (2 * r + 1) * scale);
+    g.fillStyle = 'rgba(148, 163, 184, 0.35)';
+    for (const s of ar.structures || []) g.fillRect(px(ar.center.x + s.x1), pz(ar.center.z + s.z1), (s.x2 - s.x1 + 1) * scale, (s.z2 - s.z1 + 1) * scale);
   }
   const fr = rep.frames[rp.idx];
   g.font = `${11 * dpr}px ui-monospace, monospace`;

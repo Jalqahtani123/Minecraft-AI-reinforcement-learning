@@ -50,6 +50,9 @@ class TeamPolicy:
         self.n_stack = 1
         if name in BASELINES:
             return
+        from rl.inference import configure
+
+        configure(settings)  # inference.compile: optional torch.compile fast path (silent eager fallback)
         model = build_inference_model(store, name, device, settings["training"]["net_arch"])  # ValueError on a bad brain
         model.rollout_buffer = None  # no experience can ever be stored
         self.policy = model.policy
@@ -176,6 +179,10 @@ def run_match(bridge, settings, device, request=None, terminal=None, store_facto
         from rl.gauntlet import run_gauntlet
 
         return run_gauntlet(bridge, settings, device, request, terminal, store_factory)
+    if request.get("mode") == "tournament":
+        from rl.tournament import run_tournament
+
+        return run_tournament(bridge, settings, device, request, terminal, store_factory)
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     saved = settings.get("match", {})
     target = request.get("target") or saved.get("target") or "local"

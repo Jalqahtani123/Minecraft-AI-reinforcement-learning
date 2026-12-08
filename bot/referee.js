@@ -2,6 +2,7 @@
 
 const mineflayer = require('mineflayer');
 const log = require('./log');
+const { arenaGeometry, buildCommands, forceloadArea } = require('./arena_layout');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -111,17 +112,21 @@ class Referee {
     await this.idle();
   }
 
-  /** Open stone-brick platform (no walls: getting knocked off is a ring-out). Clears any old cage. */
+  /**
+   * Open stone-brick platform (no walls: getting knocked off is a ring-out) of the arena's layout (bot/arena_layout.js:
+   * Flat Standard, Pillar / Void Ring-Out, Obstacle Cover, High-Ceiling Wind-Charge) under an invisible barrier ceiling.
+   * Clears whatever an older / bigger arena left there first, so switching layout or size rebuilds cleanly.
+   */
   async buildArena(arena) {
-    const { x, y, z } = arena.center;
-    const r = arena.radius;
-    this.run(`forceload add ${x - r - 2} ${z - r - 2} ${x + r + 2} ${z + r + 2}`);
+    const geo = arena.geo || arenaGeometry(this.cfg.arenas);
+    const [x1, z1, x2, z2] = forceloadArea(arena.center, geo);
+    this.run(`forceload add ${x1} ${z1} ${x2} ${z2}`);
     await this.idle();
     await sleep(500); // let the forced chunks load before /fill
-    this.run(`fill ${x - r - 1} ${y} ${z - r - 1} ${x + r + 1} ${y + 7} ${z + r + 1} minecraft:air`);
-    this.run(`fill ${x - r} ${y - 1} ${z - r} ${x + r} ${y - 1} ${z + r} minecraft:stone_bricks`);
+    for (const cmd of buildCommands(arena.center, geo)) this.run(cmd);
     await this.idle();
-    log.info(`${arena.name} built at ${x},${y},${z} (${2 * r + 1}x${2 * r + 1} platform)`);
+    const { x, y, z } = arena.center;
+    log.info(`${arena.name} built at ${x},${y},${z}: ${geo.label}, ${geo.width}x${geo.width} floor, ${geo.height} blocks of headroom`);
   }
 }
 

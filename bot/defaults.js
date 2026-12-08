@@ -60,7 +60,9 @@ const CANONICAL_SETTINGS = deepFreeze({
     "host": "0.0.0.0",
     "port": 3001,
     "ws_port": 3002,
-    "interval_ms": 100,
+    "interval_ms": 50,
+    "duel_interval_ms": 33,
+    "turbo_interval_ms": 200,
     "default_arena": 1,
     "open_browser": true
   },
@@ -71,7 +73,10 @@ const CANONICAL_SETTINGS = deepFreeze({
       "y": 100,
       "z": 0
     },
-    "radius": 12,
+    "width": 33,
+    "height": 20,
+    "layout": "flat",
+    "radius": 16,
     "spawn_distance": 5,
     "ring_out_drop": 2.5,
     "build_on_start": true
@@ -187,7 +192,12 @@ const CANONICAL_SETTINGS = deepFreeze({
     "countdown_s": 0,
     "require_nameplate": false,
     "window_title": "Minecraft",
-    "profile": "tournament"
+    "profile": "tournament",
+    "overlay": {
+      "enabled": true,
+      "corner": "top-right",
+      "opacity": 0.88
+    }
   },
   "curriculum": {
     "enabled": true,
@@ -220,7 +230,8 @@ const CANONICAL_SETTINGS = deepFreeze({
     "update_steps": 51200
   },
   "inference": {
-    "temperature": 0
+    "temperature": 0,
+    "compile": false
   },
   "league": {
     "enabled": true,
@@ -266,11 +277,29 @@ const CANONICAL_SETTINGS = deepFreeze({
       "Pro_Crit_JumpReset",
       "Pro_Strafe_Mixup",
       "Pro_Shield_Axe_Breaker"
-    ]
+    ],
+    "auto_interval_steps": 250000,
+    "auto_matches_per_archetype": 3
+  },
+  "tournament": {
+    "rounds_per_pair": 2,
+    "arenas": 4,
+    "max_participants": 8
   },
   "replay": {
-    "keep": 15,
-    "max_frames": 2400
+    "keep": 25,
+    "max_frames": 2400,
+    "persist": true,
+    "dir": "replays"
+  },
+  "demos": {
+    "learn_from_duels": false,
+    "dir": "replays/human_demos",
+    "max_frames": 2400,
+    "min_frames": 40,
+    "finetune_epochs": 4,
+    "finetune_lr": 0.0001,
+    "finetune_kl_coef": 0.5
   },
   "controllers": [],
   "training": {

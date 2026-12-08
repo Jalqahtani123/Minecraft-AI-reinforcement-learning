@@ -18,8 +18,10 @@
 //   POST /api/start {mode: train | fight | screen, ...}, /api/stop       (the top-bar mode switch)
 //   POST /api/share/start, /api/share/stop                               (this PC only)
 //   POST /api/gauntlet/start {brain?}    GET /api/gauntlet?brain=          (50-Match Pro Gauntlet, rl/gauntlet.py)
+//   POST /api/tournament/start {participants, rounds_per_pair?}   GET /api/tournament   (8-Brain Round-Robin, rl/tournament.py)
+//   GET  /api/arena                      POST /api/arena/layout {layout?, width?, height?}   (arena size + layout, bot/arena_layout.js)
 //   GET  /api/coach                      POST /api/coach/fix {id}          (Live AI Combat Coach, bot/coach.js)
-//   GET  /api/replays, /api/replays/<id>                                   (Replay Studio: last 15 1v1 Match / Fight Bot duels, bot/replays.js)
+//   GET  /api/replays, /api/replays/<id>                                   (Replay Studio: last 25 1v1 Match / Fight Bot duels, replays/, bot/replays.js)
 //   GET  /api/history?brain=             POST /api/models/clone {name}     (training_history charts, Clone Brain -> <name>_pro)
 //   POST /api/auth {pin}                                                  (remote visitors)
 
@@ -34,6 +36,8 @@ const { validateCount, validateTeamSize, persistArenaCount, MAX_ARENAS } = requi
 const { presetName } = require('./kit');
 const { proPresetList, resolvePro } = require('./pro_presets');
 const { runPython } = require('./python');
+const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = require('./arena_layout');
+const { tournamentOptions, validateParticipants, TOURNAMENT_MAX } = require('./tournament');
 const { Share } = require('./share');
 const { Models } = require('./models');
 const { SkillStore } = require('./skills');
@@ -208,6 +212,22 @@ class Viewer {
     this.server = null;
     this.wss = null;
     this.timer = null;
+    this.runPython = opts.runPython || runPython; // Fine-Tune on My Duels (tests pass a stub)
+    this._finetuning = false;
+  }
+
+  /** Learn From My Duels: the toggle, the duel being recorded and the files in replays/human_demos/. */
+  demosState() {
+    const m = this.manager || {};
+    const st = m.demos ? m.demos.state() : { enabled: false, recording: [], saved: 0 };
+    const dir = path.resolve(ROOT, String(((this.cfg.demos || {}).dir) || 'replays/human_demos'));
+    let files = 0;
+    try {
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length;
+    } catch (_) {
+      files = 0;
+    }
+    return { ...st, files, dir: path.relative(ROOT, dir).split(path.sep).join('/') };
   }
 
   /** Called after every batched tick with every arena's result: rolling hit % and per-arena (worker) health. */
@@ -292,6 +312,7 @@ class Viewer {
   /** Resolves once both listeners are up (ports: viewer.port / viewer.ws_port; 0 = any free port). */
   start() {
     if (!this.v.enabled || this.server) return Promise.resolve();
+    this._stopped = false;
     this.server = http.createServer((req, res) => this._handle(req, res).catch((e) => send(res, 500, { error: e.message })));
     this.server.on('error', (e) => log.warn(`dashboard http: ${e.message}`));
     const httpUp = new Promise((resolve) => {
@@ -323,7 +344,7 @@ class Viewer {
       if (new URL(req.url, 'http://localhost').pathname !== '/ws') return socket.destroy();
       this.wsSame.handleUpgrade(req, socket, head, (ws) => this.wsSame.emit('connection', ws, req));
     });
-    this.timer = setInterval(() => this.broadcast(), this.v.interval_ms);
+    this._scheduleBroadcast();
     return Promise.all([httpUp, wsUp]);
   }
 
@@ -336,8 +357,9 @@ class Viewer {
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this._stopped = true;
     this.share.stop();
     try {
       if (this.wsSame) {
@@ -386,7 +408,15 @@ class Viewer {
   coachState() {
     const m = this.manager;
     const n = (m.arenas || []).length;
-    const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null };
+    let gauntlet = [];
+    try {
+      const active = this.models && this.models.selection ? this.models.selection().active : null;
+      gauntlet = active && this.models.gauntlet ? this.models.gauntlet(active) : [];
+    } catch (_) {
+      gauntlet = [];
+    }
+    const ctx = { rewards: this.rewards(), arenas: n, pacer: this.info.pacer || null, optimizer: m.optimizer ? m.optimizer.state(n) : null,
+      gauntlet, league: this.cfg.league || {} };
     return m.coach ? m.coach.summary(ctx) : { window: 100, metrics: { engagements: 0 }, findings: [] };
   }
 
@@ -432,11 +462,13 @@ class Viewer {
       max_arenas: MAX_ARENAS,
       active_arenas: (m.arenas || []).filter((a) => a.isReady()).length,
       speed: m.speed,
+      view_hz: Math.round(1000 / this.broadcastInterval()),
       hit: this.hitStats(),
       sys: this.sys(),
       team_size: m.teamSize,
       kit: m.kit,
-      radius: this.cfg.arenas.radius,
+      radius: arena ? arena.radius : arenaGeometry(this.cfg.arenas).radius,
+      arena_geo: arena && arena.geo ? arena.geo : arenaGeometry(this.cfg.arenas),
       reach: this.cfg.combat.reach,
       center,
       info: this.info,
@@ -448,6 +480,36 @@ class Viewer {
       fighters,
       flashes,
     };
+  }
+
+  /**
+   * How often the 3D view is serialised and sent (ms). Training at Speed 20x / Max: viewer.turbo_interval_ms (200 ms = 5 Hz),
+   * so Node's single event loop spends its time on the lockstep physics ticks and the step loop, not on JSON. 1v1 Match and
+   * Fight Bot: viewer.duel_interval_ms (33 ms = 30 Hz). Everything else (Training at 1x / 5x, idle): viewer.interval_ms
+   * (50 ms = 20 Hz). Replay Studio plays recorded frames in the browser and needs no broadcast.
+   */
+  broadcastInterval() {
+    const m = this.manager || {};
+    const v = this.v || {};
+    const pick = (x, d) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : d);
+    const base = pick(v.interval_ms, 50);
+    if (m.mode === 'play' || m.mode === 'match' || m.mode === 'gauntlet' || m.mode === 'tournament') return pick(v.duel_interval_ms, 33);
+    const training = m.mode && !['idle', 'screen'].includes(m.mode);
+    if (training && (m.speed === 'max' || Number(m.speed) >= 20)) return Math.max(base, pick(v.turbo_interval_ms, 200));
+    return base;
+  }
+
+  _scheduleBroadcast() {
+    if (this._stopped) return;
+    this.timer = setTimeout(() => {
+      try {
+        this.broadcast();
+      } catch (e) {
+        log.warn(`dashboard telemetry: ${e.message}`);
+      }
+      this._scheduleBroadcast();
+    }, this.broadcastInterval());
+    if (this.timer.unref) this.timer.unref();
   }
 
   broadcast() {
@@ -574,9 +636,11 @@ class Viewer {
       if (p === '/api/coach') return send(res, 200, this.coachState());
       const rec = () => m0().replays || NO_REPLAYS; // a bare manager (tests, older builds) has no recorder
       if (p === '/api/replays') return send(res, 200, { replays: rec().list(), recording: rec().recording(), keep: rec().cfg.keep });
+      if (p === '/api/demos') return send(res, 200, this.demosState());
+      if (p === '/api/arena') return send(res, 200, { arena: arenaGeometry(this.cfg.arenas), layouts: LAYOUT_IDS.map((id) => ({ id, ...LAYOUTS[id] })), width: ARENA_WIDTH, height: ARENA_HEIGHT });
       if (p.startsWith('/api/replays/')) {
         const rep = rec().get(decodeURIComponent(p.slice('/api/replays/'.length)));
-        return rep ? send(res, 200, rep) : send(res, 404, { error: 'That replay is no longer kept (only the last 15 duels are).' });
+        return rep ? send(res, 200, rep) : send(res, 404, { error: `That replay is no longer kept (only the last ${rec().cfg.keep} duels are).` });
       }
       if (p === '/api/history') {
         // training_history of one brain (one point per autosave): the Charts tab's Elo / Win % / Hit % / Early-Swing % / Avg Combo
@@ -588,6 +652,16 @@ class Viewer {
           /* a brain that is not saved yet has no history */
         }
         return send(res, 200, { brain: name, points });
+      }
+      if (p === '/api/tournament') {
+        // 8-Brain Round-Robin Tournament Bracket: who can enter and the live / last leaderboard (info.tournament)
+        let options = [];
+        try {
+          options = tournamentOptions(this.models);
+        } catch (_) {
+          /* no models/ yet */
+        }
+        return send(res, 200, { live: this.info.tournament || null, options, max: TOURNAMENT_MAX, rounds_per_pair: (this.cfg.tournament && this.cfg.tournament.rounds_per_pair) || 2 });
       }
       if (p === '/api/gauntlet') {
         // 50-Match Pro Gauntlet: the live run (info.gauntlet) and one brain's saved scorecards (metadata.json gauntlet_history)
@@ -690,6 +764,89 @@ class Viewer {
             : `speed ${r.preset}x (local server tick rate ${r.tps} TPS)`;
         return { speed: r.preset, tps: r.tps, target_tps: r.target, lockstep: !!r.lockstep, message };
       }
+      case '/api/demos/learn': {
+        // Learn From My Duels (Fight Bot): record the human's moves into replays/human_demos/ (off by default)
+        const on = body.enabled === true || body.enabled === 'true';
+        updateSettings(this.settingsFile, (s) => {
+          s.demos = { ...(s.demos || {}), learn_from_duels: on };
+        });
+        if (m.demos) m.demos.setEnabled(on);
+        return {
+          demos: this.demosState(),
+          message: on
+            ? 'Learn From My Duels on: your Fight Bot duels are recorded to replays/human_demos/ (saved). Use Brains & Skills > Fine-Tune on My Duels afterwards.'
+            : 'Learn From My Duels off: Fight Bot is a pure test again (saved)',
+        };
+      }
+      case '/api/models/finetune': {
+        // Fine-Tune on My Duels: behaviour cloning on replays/human_demos/ (python -m rl.demos finetune), then optional self-play polish
+        const name = String(body.name || '').trim() || this.models.selection().active;
+        if (!this.models.names().includes(name)) throw fail(404, `Brain "${name}" is not in models/.`);
+        const confirm = body.confirm === true || body.confirm === 'true';
+        if (name === 'default_brain' && !confirm) {
+          throw fail(409, 'default_brain is your main brain: use Clone Brain first and fine-tune the clone (or confirm to fine-tune default_brain itself; its current weights are kept in best_peak/).');
+        }
+        if (['selfplay', 'scripted', 'mannequin', 'gauntlet', 'tournament'].includes(m.mode)) {
+          throw fail(409, 'Stop Training (or the running gauntlet / tournament) first: the trainer would save over the fine-tuned weights.');
+        }
+        if (this._finetuning) throw fail(409, 'A fine-tune is already running.');
+        this._finetuning = true;
+        let r;
+        try {
+          r = await this.runPython(['-m', 'rl.demos', 'finetune', name, '--json', ...(confirm ? ['--confirm'] : [])], { timeoutMs: 30 * 60000 });
+        } finally {
+          this._finetuning = false;
+        }
+        const line = String(r.stdout || '').trim().split(/\r?\n/).reverse().find((l) => l.startsWith('{'));
+        let out = null;
+        try {
+          out = line ? JSON.parse(line) : null;
+        } catch (_) {
+          out = null;
+        }
+        if (!out || !out.ok) throw fail(409, (out && out.error) || `Fine-tune failed: ${String(r.stderr || r.stdout || 'no output').trim().split(/\r?\n/).slice(-1)[0]}`);
+        m.push({ type: 'brain', source: 'finetune' }); // a running trainer reloads the brain from disk
+        let polish = '';
+        if (body.polish === true || body.polish === 'true') {
+          this.models.select({ active: name });
+          this.skills.syncFromBrain(name);
+          polish = m.push(buildStartRequest({ mode: 'train' }, this.models.names()))
+            ? ` ${name} is now the active brain and Training starts for the self-play polish.`
+            : ` Select ${name} and start Training for the self-play polish.`;
+        }
+        const pct = (v) => `${Math.round(Number(v) * 1000) / 10}%`;
+        return {
+          ...this.models.list(),
+          finetune: out,
+          message: `Fine-tuned ${name} on ${out.samples} steps from ${out.files} recorded duel(s): it now matches your moves ${pct(out.agreement_after)} of the time (was ${pct(out.agreement_before)}). Elo, steps and best_peak/ are unchanged.${polish}`,
+        };
+      }
+      case '/api/arena/layout': {
+        // Wider & higher arenas and the 4 terrain layouts (bot/arena_layout.js); saved, then running arenas are rebuilt
+        const patch = {};
+        if (body.layout !== undefined) {
+          if (!LAYOUT_IDS.includes(String(body.layout))) throw fail(400, `layout must be one of ${LAYOUT_IDS.join(', ')}`);
+          patch.layout = String(body.layout);
+        }
+        for (const k of ['width', 'height']) {
+          if (body[k] === undefined || body[k] === '') continue;
+          const n = Number(body[k]);
+          const lim = k === 'width' ? ARENA_WIDTH : ARENA_HEIGHT;
+          if (!Number.isFinite(n) || n < lim.min || n > lim.max) throw fail(400, `arena ${k} must be ${lim.min}-${lim.max} blocks`);
+          patch[k] = Math.round(n);
+        }
+        const geo = arenaGeometry({ ...this.cfg.arenas, ...patch });
+        updateSettings(this.settingsFile, (s) => {
+          s.arenas = { ...(s.arenas || {}), width: geo.width, height: geo.height, layout: geo.layout, radius: geo.radius };
+        });
+        const r = m.setArenaGeometry ? await m.setArenaGeometry(patch) : geo;
+        this.cfg.arenas = { ...this.cfg.arenas, width: geo.width, height: geo.height, layout: geo.layout, radius: geo.radius };
+        return {
+          arena: geo,
+          message: `Arena: ${geo.label}, ${geo.width}x${geo.width} floor, ${geo.height} blocks of headroom (saved)` +
+            (r.rebuilt ? ` - ${r.rebuilt} running arena(s) rebuilt, a fresh round starts` : ' - used from the next start'),
+        };
+      }
       case '/api/arenas/auto': {
         const on = body.enabled === true || body.enabled === 'true';
         const start = body.start === undefined ? null : validateCount(body.start);
@@ -770,6 +927,15 @@ class Viewer {
           const values = writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), f.fix.rewards));
           m.coach.reset(); // re-measure from scratch with the new rewards
           return { values, id: f.id, message: `${f.fix.label}: saved to config/rewards.json and used from the next rollout. The coach starts a fresh window.` };
+        }
+        if (f.fix.settings) {
+          // e.g. the Anti-Overfit fix: league.archetype_share (merged into config/settings.json; the trainer re-reads it)
+          updateSettings(this.settingsFile, (s) => {
+            for (const [k, v] of Object.entries(f.fix.settings)) s[k] = { ...(s[k] || {}), ...v };
+          });
+          for (const [k, v] of Object.entries(f.fix.settings)) this.cfg[k] = { ...(this.cfg[k] || {}), ...v };
+          m.push({ type: 'settings', source: 'coach' });
+          return { id: f.id, message: `${f.fix.label}: saved to config/settings.json and used from the next rollout.` };
         }
         if (f.fix.auto_optimize) {
           updateSettings(this.settingsFile, (s) => {
@@ -865,6 +1031,28 @@ class Viewer {
         const g = this.cfg.gauntlet || {};
         const n = (g.archetypes || []).length || 5;
         return { message: `Starting the ${n * (g.matches_per_archetype || 10)}-Match Pro Gauntlet for ${name} (deterministic, inference only)...`, brain: name };
+      }
+      case '/api/tournament/start': {
+        // 8-Brain Round-Robin Tournament Bracket (rl/tournament.py): 2-8 saved brains, best_peak snapshots, pro archetypes or
+        // baselines play every pairing on local arenas, argmax only; nothing is written (no weights, Elo or metadata).
+        let participants;
+        try {
+          participants = validateParticipants(body.participants, this.models);
+        } catch (e) {
+          throw fail(e.status || 400, e.message);
+        }
+        const rounds = Math.min(10, Math.max(1, Math.round(Number(body.rounds_per_pair) || (this.cfg.tournament && this.cfg.tournament.rounds_per_pair) || 2)));
+        if (m.standalone && m.localServer === 'off') {
+          try {
+            m.ensureLocalServer().catch((e) => m.report(`could not start the local server: ${e.message}`));
+          } catch (e) {
+            throw fail(409, e.message);
+          }
+        }
+        if (!m.push({ type: 'mode', mode: 'tournament', participants, rounds_per_pair: rounds, source: 'dashboard' })) throw fail(409, NO_TRAINER);
+        m.notice = null;
+        const n = participants.length;
+        return { message: `Starting the ${n}-participant round-robin tournament (${(n * (n - 1)) / 2} pairings x ${rounds} rounds, deterministic)...`, participants, rounds_per_pair: rounds };
       }
       case '/api/screen/target': {
         // Require Nameplate toggle (default OFF): saved to config/settings.json and applied to a running session at once.

@@ -6,6 +6,7 @@ const { createArchetype, isArchetype } = require('./archetypes');
 const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, OBS_DIM } = require('./obs');
 const { gameClockFor } = require('./clock');
+const { arenaGeometry } = require('./arena_layout');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,8 +68,9 @@ class Arena {
     this.hooks = hooks;
     this.name = `Arena${pad2(index)}`;
     const a = cfg.arenas;
-    this.center = { x: a.origin.x + (index - 1) * a.spacing, y: a.origin.y, z: a.origin.z };
-    this.radius = a.radius;
+    this.geo = arenaGeometry(a); // width / height / layout (bot/arena_layout.js)
+    this.center = { x: a.origin.x + (index - 1) * this.geo.spacing, y: a.origin.y, z: a.origin.z };
+    this.radius = this.geo.radius;
     this.red = teamNames('Red', index, teamSize).map((n) => new Agent(n, cfg, 'TeamA'));
     this.blue = teamNames('Blue', index, teamSize).map((n) => new Agent(n, cfg, 'TeamB'));
     this.mannequins = this.blue.map(() => new Mannequin('stand'));
@@ -322,12 +324,23 @@ class Arena {
     this.archCtrls = want ? this.blue.map(() => createArchetype(want)) : [];
   }
 
+  /** Red's controller (Tournament Bracket: two scripted pro archetypes can meet): an archetype id or null for the network. */
+  setRedController(id) {
+    const want = id && isArchetype(id) ? id : null;
+    if (want === (this.redCtrl || null)) return;
+    this.redCtrl = want;
+    this.redArch = want ? this.red.map(() => createArchetype(want)) : [];
+  }
+
   applyActions(redActs, blueActs) {
     if (!this.isReady()) return;
     const now = this.now();
     const env = this.cfg.env;
     this.red.forEach((a, k) => {
-      if (!a.eliminated) a.act(decodeAction(redActs && redActs[k], env), this.nearestEnemy(a));
+      if (a.eliminated) return;
+      const target = this.nearestEnemy(a);
+      const controls = this.redCtrl && this.redArch && this.redArch[k] ? this.redArch[k].next(a, target, now) : decodeAction(redActs && redActs[k], env);
+      a.act(controls, target);
     });
     this.blue.forEach((a, k) => {
       if (a.eliminated) return;
@@ -350,6 +363,12 @@ class Arena {
       this.referee.run(`gamemode spectator ${agent.username}`);
       this.referee.run(`tp ${agent.username} ${x} ${y + 12} ${z}`);
     }, 300);
+  }
+
+  /** New width / height / layout (Control Hub > Tuning > Arena): the centre stays, the referee rebuilds the blocks. */
+  applyGeometry(geo) {
+    this.geo = geo;
+    this.radius = geo.radius;
   }
 
   _observe(agent) {

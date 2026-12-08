@@ -262,6 +262,7 @@ module.exports = String.raw`<!doctype html>
           <p class="hint" id="skills-info" hidden>Skills are folders in skills/. <b>Train</b>: rewards shape the skill. <b>Freeze</b>: the bot keeps using what it learned and new training cannot overwrite it (snapshot in models/&lt;brain&gt;/frozen_skills/). <b>Off</b>: disabled, a saved snapshot stays on disk. Saved per brain (metadata.json) and in config/settings.json.</p>
           <ul id="skill-list" class="rows" hidden></ul>
           <ul id="trash-list" class="rows" hidden></ul>
+          <p class="hint" id="demos-info">Fine-Tune on My Duels: turn on <b>Learn From My Duels</b> in Fight Bot, fight the bot, then use a brain's <b>Fine-Tune on My Duels</b> button (clone default_brain first).</p>
           <div id="vault-box" class="vault">
             <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
             <span id="vault-info" class="meta">External backup: checking...</span>
@@ -273,6 +274,19 @@ module.exports = String.raw`<!doctype html>
             <div class="g-body"><p class="hint">Grades the active brain F / D / C / B / A / S / S+ against the scripted pros. No gauntlet run yet.</p></div>
             <div class="status g-status"></div>
           </div>
+          <div class="tourney" id="tourney">
+            <div class="g-head"><b>Tournament Bracket</b>
+              <span class="meta" id="tourney-meta">round-robin, up to 8, deterministic</span>
+            </div>
+            <p class="hint">Pick 2-8 participants: saved brains, their best_peak snapshots, the pro archetypes or a baseline. Everyone plays everyone on local arenas, argmax only; no weights, Elo or files change.</p>
+            <div id="tourney-pick" class="tourney-pick" role="group" aria-label="Tournament participants"></div>
+            <div class="tourney-go">
+              <label>Rounds per pairing <input id="tourney-rounds" type="number" min="1" max="10" step="1" value="2"></label>
+              <button type="button" id="tourney-start" class="primary" data-control>Start Tournament</button>
+            </div>
+            <div id="tourney-board" class="tourney-board"></div>
+            <div id="tourney-status" class="status"></div>
+          </div>
           <div id="brains-status" class="status"></div>
         </section>
 
@@ -283,12 +297,13 @@ module.exports = String.raw`<!doctype html>
             <ul id="coach-findings" class="coach-findings"></ul>
             <div id="coach-status" class="status"></div>
           </div>
-          <h3>Replay Studio <small>the last 15 1v1 Match and Fight Bot duels, kept in memory until the dashboard restarts (nothing is written to disk)</small></h3>
+          <h3>Replay Studio <small>the last 25 1v1 Match and Fight Bot duels, saved in replays/ (outside models/) so they survive a restart; highlights are marked on the scrub bar</small></h3>
           <div id="replay-studio" class="replay">
             <div class="rp-pick"><select id="replay-pick" aria-label="Pick a recorded duel"></select><button type="button" id="replay-refresh" class="ghost">Refresh</button></div>
-            <p class="hint" id="replay-empty">No duels recorded yet. Play a 1v1 Match or use Fight Bot: every round is kept here (the last 15).</p>
+            <p class="hint" id="replay-empty">No duels recorded yet. Play a 1v1 Match or use Fight Bot: every round is kept here (the last 25, saved in replays/ so they survive a restart).</p>
             <canvas id="replay-canvas" height="300" aria-label="Replay: top-down view with 3-block reach rings, damage and reward tags"></canvas>
-            <input type="range" id="rp-scrub" min="0" max="0" value="0" step="1" aria-label="Scrub through the replay">
+            <div class="rp-track"><input type="range" id="rp-scrub" min="0" max="0" value="0" step="1" aria-label="Scrub through the replay"><div id="rp-marks" class="rp-marks" aria-label="Highlights"></div></div>
+            <div id="rp-hl" class="rp-hl" aria-label="Highlights: click to jump there in 0.25x slow motion"></div>
             <div class="rp-controls">
               <button type="button" id="rp-back" title="One frame back (pauses)" aria-label="Previous frame">&#9664;|</button>
               <button type="button" id="rp-play" class="primary">Play</button>
@@ -324,6 +339,18 @@ module.exports = String.raw`<!doctype html>
             <button type="button" id="tuning-revert" disabled>Revert</button>
           </div>
           <div id="rewards-status" class="status"></div>
+          <h3>Arena <small>width, headroom and terrain layout of the local training / match arenas (saved; running arenas are rebuilt)</small></h3>
+          <div id="arena-geo" class="arena-geo">
+            <label class="field">Layout <select id="arena-layout" aria-label="Arena layout">
+              <option value="flat">Flat Standard</option><option value="pillars">Pillar / Void Ring-Out</option>
+              <option value="cover">Obstacle Cover</option><option value="sky">High-Ceiling Wind-Charge</option>
+            </select></label>
+            <label class="field">Width (blocks) <input type="number" id="arena-width" min="15" max="63" step="2" value="33" aria-label="Arena floor width in blocks"></label>
+            <label class="field">Height (blocks) <input type="number" id="arena-height" min="8" max="40" step="1" value="20" aria-label="Clear headroom above the floor in blocks"></label>
+            <button type="button" id="arena-apply" data-control title="Saves arenas.width / height / layout to config/settings.json and rebuilds the running arenas">Apply Arena</button>
+          </div>
+          <p class="hint" id="arena-about">Flat Standard: wide, high-ceiling tournament duel floor.</p>
+          <div id="arena-status" class="status"></div>
           <h3>Team Size</h3>
           <label class="field">Team size
             <select id="team-select" aria-label="Team size">
@@ -470,6 +497,8 @@ module.exports = String.raw`<!doctype html>
       </label>
       <label class="check"><input type="checkbox" name="microsoft"> Microsoft login (needed for Open-to-LAN worlds and
         online-mode servers; 1 bot per Minecraft account)</label>
+      <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Brains &amp; Skills."><input type="checkbox" id="fight-learn"> Learn From My Duels
+        (record my moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
       <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). For a Singleplayer world:
         Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>

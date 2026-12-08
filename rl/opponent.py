@@ -15,6 +15,8 @@ from collections import deque
 import numpy as np
 import torch
 
+from rl.inference import engine_for
+
 
 def snapshot(policy) -> dict:
     """CPU copy of a policy's weights (RAM only)."""
@@ -107,7 +109,7 @@ class OpponentPool:
                 continue  # a scripted pro archetype plays these bots on the Node side
             rows = np.nonzero(groups == key)[0]
             net = self.nets.get(str(key)) or self.nets["latest"]
-            x = torch.as_tensor(np.ascontiguousarray(obs[rows], dtype=np.float32), device=self.device)
+            x = engine_for(net, compile=False).stage(obs[rows])  # reusable pre-allocated device buffer per opponent net
             acts = net.get_distribution(x).get_actions(deterministic=False)
             out[rows] = acts.cpu().numpy().reshape(len(rows), -1)
         return out

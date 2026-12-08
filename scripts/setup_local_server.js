@@ -49,6 +49,7 @@ function serverProperties(settings) {
     'spawn-npcs=false',
     'allow-nether=false',
     'sync-chunk-writes=false',
+    'network-compression-threshold=-1', // loopback: no zlib on either side of 127.0.0.1
     'motd=Local RL PvP training',
     '',
   ].join('\n');
@@ -152,7 +153,9 @@ function setYaml(text, keyPath, value) {
 const setYamlAll = (text, entries) => entries.reduce((t, [p, v]) => setYaml(t, p, v), text);
 
 /** Training-arena server settings (key path -> value) per file. */
-const PROPERTIES_TUNING = { 'view-distance': 2, 'simulation-distance': 2, 'spawn-monsters': false, 'spawn-animals': false, 'spawn-npcs': false, 'sync-chunk-writes': false, 'max-tick-time': -1 };
+const PROPERTIES_TUNING = { 'view-distance': 2, 'simulation-distance': 2, 'spawn-monsters': false, 'spawn-animals': false, 'spawn-npcs': false, 'sync-chunk-writes': false, 'max-tick-time': -1, 'network-compression-threshold': -1 };
+// network-compression-threshold -1: PaperMC and every Mineflayer bot skip zlib for each packet over 127.0.0.1 (pure CPU cost
+// at 200-400 TPS); Mineflayer follows the server's Set Compression packet, so nothing else changes.
 const BUKKIT_TUNING = [
   [['settings', 'connection-throttle'], -1],
   [['ticks-per', 'autosave'], 0], // no world autosave while arenas run (nothing in the arenas needs saving)
@@ -161,6 +164,10 @@ const BUKKIT_TUNING = [
 const SPIGOT_TUNING = [
   // entities outside the fighters' few blocks tick less (there are no mobs; items / XP orbs only)
   ...['animals', 'monsters', 'raiders', 'misc', 'water', 'villagers', 'flying-monsters'].map((k) => [['world-settings', 'default', 'entity-activation-range', k], 8]),
+  // no per-player statistics / advancement files written on every arena reset (the max_entity_cramming 0 game rule is set by
+  // bot/referee.js WORLD_RULES)
+  [['stats', 'disable-saving'], true],
+  [['advancements', 'disable-saving'], true],
 ];
 const PAPER_WORLD_TUNING = [[['collisions', 'max-entity-collisions'], 2]]; // autosave: bukkit.yml ticks-per.autosave 0 + /save-off
 

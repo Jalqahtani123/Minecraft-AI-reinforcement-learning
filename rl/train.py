@@ -66,6 +66,7 @@ class Session:
         self.pending_settings = False
         self.pending_device = None  # (compute_device, custom_device) from the dashboard, applied between rollouts
         self.hw = None  # ResolvedDevice of the last dashboard switch
+        self.auto_gauntlet_at = None  # next step count for the scheduled 15-Match Pro Gauntlet (gauntlet.auto_interval_steps)
 
     # ---- stage / opponents ---------------------------------------------------------------------
     def apply_stage(self, node_mode, variant, stage) -> None:
@@ -185,6 +186,13 @@ class Session:
     def refresh_opponent(self) -> None:
         self.pool.refresh(self.model.policy)
         self.stats.set_opponent_rating(self.stats.elo)
+
+    def auto_gauntlet_request(self, steps: int) -> dict | None:
+        """Scheduled background Pro Gauntlet: every gauntlet.auto_interval_steps (250k) steps of LEARN 6/6 (team_selfplay) the
+        brain is saved and a quick deterministic gauntlet (gauntlet.auto_matches_per_archetype = 3 rounds x the 5 core pro
+        archetypes = 15 matches) is played; the result goes to metadata.json and best_peak/ (a new win % record), then training
+        resumes where it was. 0 turns it off. The first threshold is the next multiple after the session's start."""
+        return auto_gauntlet_due(self, steps)
 
     def carry(self) -> dict:
         """State to resume with after a restart (team size / arena count change)."""
@@ -324,6 +332,8 @@ class Session:
         self.settings.clear()
         self.settings.update(fresh)
         self.venv.set_reaction_delay(int(fresh.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS)))
+        if getattr(self, "league", None) is not None and isinstance(fresh.get("league"), dict):
+            self.league.cfg.update(fresh["league"])  # e.g. the Coach's Anti-Overfit fix (league.archetype_share)
         print("\n[settings] config/settings.json reloaded - new combat settings apply from this rollout")
 
     def apply_pending_device(self) -> None:
@@ -495,6 +505,26 @@ def ent_coef_for(elo: float, schedule, default: float) -> float:
     return pts[-1][1]
 
 
+def auto_gauntlet_due(sess, steps: int) -> dict | None:
+    cfg = sess.settings.get("gauntlet") or {}
+    every = int(cfg.get("auto_interval_steps", 0) or 0)
+    if every <= 0 or sess.fixed or sess.cur.stage != "team_selfplay" or sess.deterministic:
+        return None
+    if sess.pool is not None and getattr(sess.pool, "pinned_sd", None) is not None:
+        return None  # sparring against a pinned brain: no unattended exams
+    steps = int(steps)
+    if sess.auto_gauntlet_at is None:
+        sess.auto_gauntlet_at = (steps // every + 1) * every
+        return None
+    if steps < sess.auto_gauntlet_at:
+        return None
+    sess.auto_gauntlet_at = (steps // every + 1) * every
+    per = max(1, int(cfg.get("auto_matches_per_archetype", 3) or 3))
+    core = [a for a in (cfg.get("archetypes") or []) if isinstance(a, str)][:5]
+    return {"mode": "gauntlet", "brain": sess.loaded_name, "matches_per_archetype": per, "archetypes": core or None,
+            "auto": True, "resume": sess.carry()}
+
+
 class TrainCallback(BaseCallback):
     """Commands, pause, dashboard/HUD, curriculum, opponent pool refresh, reward reload, autosave."""
 
@@ -526,6 +556,12 @@ class TrainCallback(BaseCallback):
         reason = s.process() or s.wait_while_paused()
         if reason:
             return self._stop(reason)
+        auto = s.auto_gauntlet_request(self.num_timesteps)
+        if auto is not None:
+            print(f"\n[gauntlet] {self.num_timesteps:,} steps: saving and running the scheduled "
+                  f"{auto['matches_per_archetype'] * len(auto['archetypes'] or [0] * 5)}-Match Pro Gauntlet, then training resumes")
+            s.next_request = auto
+            return self._stop("restart")
         if time.time() - self._last_hud >= 1.0:
             self._last_hud = time.time()
             if s.cur.should_promote(s.stats.win_rate, s.stats.episodes):

@@ -32,7 +32,8 @@ from rl.device import device_label, get_device, hud_info, select_device
 from rl.delay import FrameStacker, ObsDelay, SkillController
 from rl.screen_vision import VisionError
 from rl.netinfo import dashboard_banner
-from rl.inference import act as infer, temperature_of
+from rl.inference import act as infer, configure as configure_inference, temperature_of
+from rl.overlay import make_overlay, overlay_state
 from rl.screen_control import ScreenError, make_screen_controller, untrained_warning
 from rl.play_target import PlayTarget, TargetError, choose_target, choose_team_size, lan_target, parse_team_size, server_target
 from rl.terminal import HELP, Terminal
@@ -103,9 +104,15 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
         if problem:
             print(f"\n{problem}")
             _notice(bridge, problem)
+    overlay = None
+    if screen is not None:  # always-on-top mini HUD (rl/overlay.py): a no-op when headless or turned off
+        overlay = make_overlay(settings).start()
+        screen.overlay = overlay
     try:
         return _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, request, mode, screen)
     finally:
+        if overlay is not None:
+            overlay.stop()
         if screen is not None:
             screen.release()
             if screen.pipeline is not None:
@@ -126,6 +133,7 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
     model.rollout_buffer = None
     policy = model.policy
     policy.set_training_mode(False)
+    configure_inference(settings)  # inference.compile: optional torch.compile fast path
 
     obs_dim = env_cfg["obs_dim"]
     flat = int(model.observation_space.shape[0])
@@ -296,6 +304,9 @@ def _inference_loop(bridge, settings, device, terminal, ckpts, ckpt, ack, reques
                 time.sleep(extra)
             screen.apply(actions[0] if ready[0] and not paused else None,
                          "paused" if paused else None if ready[0] else screen.pipeline.status)
+            hud_pill = getattr(screen, "overlay", None)
+            if hud_pill is not None:
+                hud_pill.update(overlay_state(screen, ckpt, meta.get("elo"), paused))
             time.sleep(max(0.0, 0.05 - (time.monotonic() - tick_start)))  # the policy runs at the arenas' 20 ticks per second
             tick_no += 1
             if tick_no % 2 == 0:  # live W A S D SPRINT JUMP LMB RMB indicators on the dashboard

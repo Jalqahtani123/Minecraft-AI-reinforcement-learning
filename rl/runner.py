@@ -4,6 +4,7 @@ Mode requests are dicts, e.g. {"mode": "train", "arenas": 20, "team_size": 2, "s
 {"mode": "mannequin", "variant": "jump"}, {"mode": "play", "bots": 2, "host": ..., "port": ...},
 {"mode": "match", "target": "local"|"server", "red_brain": ..., "blue_brain": ...} (1v1 Match, no training),
 {"mode": "gauntlet", "brain": ...} (50-Match Pro Gauntlet, inference only),
+{"mode": "tournament", "participants": [...]} (8-Brain Round-Robin Tournament Bracket, inference only),
 {"mode": "screen"}, {"mode": "idle"}, {"mode": "quit"}.
 In-game `!bot ...` chat, dashboard buttons and the mode switch arrive from the Node server as pushed
 events; terminal commands come from rl.terminal.
@@ -19,7 +20,7 @@ from rl.terminal import Terminal
 
 TRAIN_MODES = ("train", "mannequin")
 PLAY_MODES = ("play", "screen")
-MATCH_MODES = ("match", "gauntlet")  # inference only: never reaches train_fn
+MATCH_MODES = ("match", "gauntlet", "tournament")  # inference only: never reaches train_fn
 
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:

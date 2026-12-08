@@ -13,6 +13,9 @@ const { performance } = require('perf_hooks');
 const { ArenaOptimizer } = require('./optimizer');
 const { Coach } = require('./coach');
 const { ReplayRecorder } = require('./replays');
+const { HumanDemoRecorder } = require('./demos');
+const { arenaGeometry } = require('./arena_layout');
+const { ROOT } = require('./config');
 const log = require('./log');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,7 +60,11 @@ class Manager {
     this.optimizer = new ArenaOptimizer(cfg.auto_optimize || {});
     this.evaluating = false; // set by a Pro Gauntlet hello (`eval: true`)
     this.coach = new Coach(); // Live AI Combat Coach: the last 100 training engagements (bot/coach.js)
-    this.replays = new ReplayRecorder(cfg.replay || {}); // Replay Studio: the last 15 1v1 Match / Fight Bot duels, in memory (bot/replays.js)
+    // Replay Studio: the last 25 1v1 Match / Fight Bot duels, kept in replays/ at the repository root (bot/replays.js); tests
+    // (node --test) keep them in memory unless they name a folder
+    this.replays = new ReplayRecorder(cfg.replay || {}, { root: process.env.NODE_TEST_CONTEXT ? null : ROOT });
+    // Learn From My Duels (off by default): the human's (observation, action) pairs of Fight Bot duels -> replays/human_demos/
+    this.demos = new HumanDemoRecorder(cfg.demos || {}, cfg.env || {}, { root: process.env.NODE_TEST_CONTEXT ? null : ROOT, reach: (cfg.combat || {}).reach });
     this.downSince = new Map(); // fighter -> when it was last seen going down (3 s arena watchdog)
     this._flowTimer = null;
     this._refereeRetryAt = 0;
@@ -236,7 +243,10 @@ class Manager {
 
   async _setMode(mode, variant, source, n, teamSize) {
     if (!MODES.includes(mode)) throw new Error(`unknown mode "${mode}"`);
-    if (mode !== this.mode) this.replays.finish('stopped'); // a duel in progress ends with the mode
+    if (mode !== this.mode) {
+      this.replays.finish('stopped'); // a duel in progress ends with the mode
+      if (this.demos) this.demos.finishAll('stopped');
+    }
     const remote = (mode === 'play' && this.target) || (mode === 'match' && this.matchTarget); // another server: no local referee
     if (mode !== 'idle' && mode !== 'screen' && !remote && !this.serverReady) { // Screen Control never needs PaperMC
       if (this.standalone) await this.ensureLocalServer(); // Training / Fight Bot (home server) need PaperMC
@@ -394,6 +404,31 @@ class Manager {
   /** Speed preset: 1x (20 TPS), 5x (100 TPS), 20x (lockstep turbo toward pacer.turbo_tps 400 with backpressure) or 'max'
    *  (adaptive Step-Ack pacing, 20-200 TPS). Needs the op'd referee; a no-op on external servers. In lockstep (pacer.lockstep)
    *  the bots' physics and the step loop follow the server clock, so the server's tick rate multiplies env steps per second. */
+  /**
+   * Arena width / height / layout (Control Hub > Tuning > Arena, POST /api/arena/layout). Running local arenas are rebuilt
+   * in place by the referee and start a fresh round; arenas created later use it too. Returns the new geometry.
+   */
+  async setArenaGeometry(patch = {}) {
+    const a = { ...this.cfg.arenas };
+    for (const k of ['width', 'height', 'layout']) if (patch[k] !== undefined && patch[k] !== null && patch[k] !== '') a[k] = patch[k];
+    const geo = arenaGeometry(a);
+    this.cfg.arenas = { ...a, width: geo.width, height: geo.height, layout: geo.layout, radius: geo.radius };
+    const live = (this.arenas || []).filter((x) => x.started);
+    for (const arena of this.arenas || []) arena.applyGeometry(geo);
+    if (live.length && this.referee && !this.external) {
+      for (const arena of live) {
+        try {
+          await this.referee.buildArena(arena);
+          arena.needsReset = true; // a fresh round on the new floor
+        } catch (e) {
+          log.warn(`${arena.name}: rebuild failed: ${e.message}`);
+        }
+      }
+    }
+    this.viewer.setInfo({ arena_geo: geo });
+    return { ...geo, rebuilt: live.length };
+  }
+
   setSpeed(preset) {
     const p = parsePreset(preset);
     if (p === null) throw new Error('speed must be 1, 5, 20 or max');
@@ -518,7 +553,7 @@ class Manager {
    * red[i][k] / blue[i][k]: action of bot k of arena i (blue is null unless Python drives it).
    * All arenas advance concurrently; finished arenas reset in the background.
    */
-  async stepAll(red, blue, ctrl) {
+  async stepAll(red, blue, ctrl, redCtrl = null) {
     const stepMs = this.cfg.episode.step_ms;
     if (this.mode === 'play' || (this.mode === 'match' && this.play)) {
       if (!this.play || this.paused) {
@@ -539,6 +574,7 @@ class Manager {
     const gap = this.gapGuard.onStep(t0); // keys were released while the trainer was away: the round clocks skip that time
     if (gap > 0) this.arenas.forEach((a) => a.shiftClock(gap));
     if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null));
+    if (Array.isArray(redCtrl) || redCtrl === null) this.arenas.forEach((a, i) => a.setRedController && a.setRedController(Array.isArray(redCtrl) ? redCtrl[i] || null : null)); // Tournament: archetype vs archetype
     const live = this.arenas.map((a) => !a.parked && a.isReady());
     this.arenas.forEach((a, i) => {
       if (live[i]) a.applyActions(red && red[i], blue && blue[i]);
@@ -615,12 +651,15 @@ class Manager {
       const meta = brains ? { red: brains.red && brains.red.brain, blue: brains.blue && brains.blue.brain } : {};
       if (this.play && (this.mode === 'play' || this.mode === 'match')) {
         if (results[0] && results[0].ready) this.replays.step(this.mode === 'match' ? 'match' : 'fight', this.play.telemetry(), null, { ...meta, server: true });
+        if (this.mode === 'play' && this.demos && this.demos.enabled) this.demos.step(this.play);
       } else if (this.mode === 'match' && this.arenas[0]) {
         const a = this.arenas[0];
         const r = results[0];
         if (!r || !r.ready) return;
         const f = frames || { fighters: a.telemetry(), tags: this.viewer.stepTags ? this.viewer.stepTags(a, r) : null };
-        this.replays.step('match', f.fighters, f.tags, meta);
+        const geo = a.geo || null; // Replay Studio draws the real arena box (width, layout) around the fighters
+        const arena = geo ? { center: a.center, width: geo.width, height: geo.height, layout: geo.layout, structures: geo.structures } : undefined;
+        this.replays.step('match', f.fighters, f.tags, arena ? { ...meta, arena } : meta);
         if (r.done) this.replays.finish(r.reason || 'end', r.winner || null);
       }
     } catch (e) {

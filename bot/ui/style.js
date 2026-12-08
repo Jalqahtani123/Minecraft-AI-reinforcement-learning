@@ -596,6 +596,18 @@ body.spectator #match-panel > .view-only { display: block; }
 #rewards legend small { padding: 0 6px; border-radius: 999px; border: 1px solid var(--line2); font-size: 10.5px; }
 .grp-about { margin: -2px 0 6px; color: var(--dim); font-size: 11.5px; line-height: 1.35; }
 .tune-row .buttons button.on { background: rgba(56, 214, 240, .12); }
+/* 8-Brain Round-Robin Tournament Bracket (Brains & Skills) */
+.tourney { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
+.tourney .hint { margin: 6px 0; }
+.tourney-pick { display: flex; flex-wrap: wrap; gap: 4px 6px; max-height: 150px; overflow-y: auto; }
+.tourney-pick label { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--line2); border-radius: 999px; font-size: 11.5px; cursor: pointer; }
+.tourney-pick label.on { border-color: var(--cyan); background: rgba(56, 214, 240, .1); }
+.tourney-pick label small { color: var(--dim); }
+.tourney-go { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 8px; font-size: 12px; }
+.tourney-go input { width: 54px; margin-left: 4px; }
+.tourney-board { margin-top: 8px; overflow-x: auto; }
+.tourney-board td.champ b { color: #fbbf24; }
+.champ-badge { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: linear-gradient(135deg, #fde68a, #fbbf24); color: #03121a; font: 700 10px var(--mono); }
 /* 50-Match Pro Gauntlet scorecard (Brains & Skills + Telemetry) */
 .gauntlet { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); }
 .g-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
@@ -660,6 +672,18 @@ button.pill.access b { font-size: 12px; }
 .replay .rp-pick select { flex: 1; min-width: 0; }
 #replay-canvas { display: block; width: 100%; height: 300px; background: #070b14; border: 1px solid var(--line); border-radius: 8px; touch-action: pan-y; }
 #rp-scrub { width: 100%; margin: 6px 0 2px; accent-color: var(--cyan); }
+.rp-track { position: relative; }
+.arena-geo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.arena-geo input[type=number] { width: 72px; }
+.rp-marks { position: absolute; left: 8px; right: 8px; top: 0; height: 6px; pointer-events: none; }
+.rp-mark { position: absolute; top: -2px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 1px solid #0b1020; border-radius: 50%; cursor: pointer; pointer-events: auto; }
+.rp-mark.combo, .rp-chip.combo i { background: #fbbf24; }
+.rp-mark.crit_finish, .rp-chip.crit_finish i { background: #f472b6; }
+.rp-mark.shield_break, .rp-chip.shield_break i { background: #a78bfa; }
+.rp-hl { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.rp-hl:empty { display: none; }
+.rp-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; font-size: 11px; border-radius: 999px; }
+.rp-chip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .rp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .rp-controls button { padding: 5px 10px; font-size: 12px; }
 .rp-speed { display: inline-flex; gap: 2px; }

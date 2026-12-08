@@ -86,7 +86,7 @@ class Bridge {
           this._send(ws, { type: 'reset_all_result', results: await m.resetAll() });
           break;
         case 'step_all':
-          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue, msg.blue_ctrl) });
+          this._send(ws, { type: 'step_all_result', results: await m.stepAll(msg.red, msg.blue, msg.blue_ctrl, msg.red_ctrl || null) });
           break;
         case 'release_all_inputs':
           m.releaseAll();
