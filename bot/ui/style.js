@@ -364,6 +364,8 @@ body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, bo
 body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.match-view #hud-left,
 body.takeover-view #scene, body.takeover-view #labels, body.takeover-view #flashes, body.takeover-view #hud-left,
 body.guide-view #scene, body.guide-view #labels, body.guide-view #flashes, body.guide-view #hud-left { display: none; }
+body.screen-view #pov-switch, body.match-view #pov-switch, body.takeover-view #pov-switch, body.guide-view #pov-switch,
+body.screen-view #pov-frame, body.match-view #pov-frame, body.takeover-view #pov-frame, body.guide-view #pov-frame { display: none; }
 .stage-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px;
   background: radial-gradient(1200px 500px at 50% -10%, rgba(56, 214, 240, .06), transparent 60%), var(--bg); }
 .stage-panel[hidden] { display: none; }
@@ -941,6 +943,85 @@ button.pill.access b { font-size: 12px; }
 .tk-cell small { position: absolute; right: 2px; bottom: 1px; font-size: 9px; color: #fff; }
 @media (max-width: 900px) { .tk-spec { grid-template-columns: minmax(0, 1fr); } }
 
+/* Bot Eye View: Camera Orbit | 1st-Person POV | Split PiP, the "What the AI sees" reticle and the live feature strip */
+.pov-switch { position: absolute; top: 8px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100% - 20px);
+  z-index: calc(var(--z-hud) + 2); padding: 3px 6px; background: rgba(13, 20, 34, .82); border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; }
+.pov-switch .pov-label { color: var(--dim); font-size: 11px; margin-right: 2px; }
+.pov-switch button { padding: 3px 9px; font-size: 11.5px; }
+.pov-switch button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.pov-eyes { display: inline-flex; gap: 0; margin-left: 4px; }
+.pov-eyes[hidden], #pov-frame[hidden] { display: none; }
+.pov-eyes button:first-child { border-radius: 6px 0 0 6px; }
+.pov-eyes button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.pov-eyes button[data-pov-eye="red"].on { border-color: var(--red); color: var(--red); background: rgba(255, 71, 87, .14); }
+.pov-eyes button[data-pov-eye="blue"].on { border-color: var(--blue); color: var(--blue); background: rgba(56, 189, 248, .14); }
+.team[data-eye] { cursor: pointer; pointer-events: auto; }
+.team[data-eye]:hover, .team[data-eye]:focus-visible { border-color: var(--cyan); outline: none; }
+.team.eye { border-color: var(--cyan); box-shadow: 0 0 0 1px rgba(34, 211, 238, .45) inset; }
+.hp.eye .name::before { content: "\25C9 "; color: var(--cyan); }
+#pov-frame { position: absolute; z-index: calc(var(--z-hud) + 1); display: flex; flex-direction: column; pointer-events: none; box-sizing: border-box; }
+#pov-frame.pov { inset: 0; }
+#pov-frame.pov #pov-view { position: absolute; inset: 0; }
+#pov-frame.pip { top: var(--pov-top, 48px); right: 10px; width: clamp(170px, 46%, 420px); background: rgba(9, 13, 22, .55);
+  border: 1px solid var(--cyan); border-radius: 8px; overflow: hidden; }
+#stage-area:has(#drawer:not(.closed)) #pov-frame.pip { right: 392px; }
+#pov-frame.pip #pov-view { position: relative; width: 100%; aspect-ratio: 16 / 10; }
+#pov-hud { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+#pov-hud .povh { stroke: #ff4757; transition: stroke .08s linear; }
+#pov-hud .povh.dim { opacity: .55; }
+#pov-frame[data-reticle="green"] #pov-hud .povh { stroke: #2ed573; }
+#pov-frame[data-reticle="amber"] #pov-hud .povh { stroke: #ffb020; }
+#pov-frame[data-reticle="red"] #pov-hud .povh { stroke: #ff4757; }
+#pov-vignette { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(255, 0, 20, 0) 45%, rgba(255, 20, 40, .55) 85%, rgba(200, 0, 20, .85) 100%); }
+.pov-eyename { position: absolute; left: 8px; bottom: 6px; font: 700 11px var(--mono); color: var(--cyan); text-shadow: 0 0 4px #000; }
+.pov-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 6px; box-sizing: border-box; font: 11px var(--mono); }
+#pov-frame.pov .pov-strip { position: absolute; top: var(--pov-top, 48px); left: 10px; max-width: calc(100% - 20px); width: fit-content;
+  background: rgba(13, 20, 34, .82); border: 1px solid var(--line); border-radius: 8px; }
+#pov-frame.pip .pov-strip { background: rgba(13, 20, 34, .9); border-top: 1px solid var(--line); }
+.pov-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.pov-chip { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--text); white-space: nowrap; }
+.pov-chip i { color: var(--dim); font-style: normal; margin-right: 4px; }
+.pov-gate { padding: 1px 8px; border-radius: 5px; border: 1px solid var(--line); letter-spacing: .04em; white-space: nowrap; }
+.pov-gate[data-tone="ok"] { color: #04140b; background: #2ed573; border-color: #2ed573; }
+.pov-gate[data-tone="warn"] { color: #1b1200; background: #ffb020; border-color: #ffb020; }
+.pov-gate[data-tone="bad"] { color: #fff; background: #c0283a; border-color: #ff4757; }
+.pov-gate[data-tone="idle"] { color: var(--dim); }
+body.pov-mode #labels, body.pov-mode #flashes { display: none; }
+@media (max-width: 768px) {
+  .pov-switch { top: 6px; left: 6px; max-width: calc(100% - 12px); }
+  .pov-switch button { padding: 3px 6px; font-size: 11px; }
+  #pov-frame.pip { right: 6px; width: clamp(150px, 46%, 200px); }
+  #pov-frame.pip .pov-strip { font-size: 9.5px; gap: 2px 3px; padding: 3px 4px; }
+  #pov-frame.pip .pov-chip[data-key="yaw"], #pov-frame.pip .pov-chip[data-key="pitch"], #pov-frame.pip .pov-chip[data-key="vel"] { display: none; }
+  #pov-frame.pov .pov-strip { left: 6px; max-width: calc(100% - 12px); }
+  .pov-chip { padding: 1px 4px; }
+}
+/* Standalone Server Bot: Radar | 1st-Person Bot Eye View | Both */
+.tk-specbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.tk-specbar button { padding: 3px 10px; font-size: 11.5px; }
+.tk-specbar button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.tk-spec .tk-eye-card { grid-column: span 2; }
+.tk-spec .tk-eye-card[hidden], .tk-spec .tk-spec-card[hidden] { display: none; }
+.tk-eye { position: relative; width: 100%; aspect-ratio: 16 / 10; background: #090d16; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tk-eye canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#tk-eye-hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#tk-eye-hud .povh { stroke: #ff4757; transition: stroke .08s linear; }
+#tk-eye-hud .povh.dim { opacity: .55; }
+#tk-eye-card[data-reticle="green"] #tk-eye-hud .povh { stroke: #2ed573; }
+#tk-eye-card[data-reticle="amber"] #tk-eye-hud .povh { stroke: #ffb020; }
+#tk-eye-card[data-reticle="red"] #tk-eye-hud .povh { stroke: #ff4757; }
+.tk-eye-tag { position: absolute; transform: translate(-50%, -100%); pointer-events: none; text-align: center; font: 700 11px var(--mono); color: #fff; text-shadow: 0 0 4px #000; white-space: nowrap; }
+.tk-eye-tag[hidden] { display: none; }
+.tk-eye-tag i { display: block; width: 64px; height: 6px; margin: 2px auto 0; background: #1e293b; border: 1px solid #000; border-radius: 3px; overflow: hidden; }
+.tk-eye-tag u { display: block; height: 100%; background: #2ed573; text-decoration: none; }
+.tk-eye-state { margin: 4px 0; min-height: 1.2em; }
+.tk-eye-card .pov-strip { padding: 4px 0; }
+.eye-hotbar { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; margin-top: 4px; }
+.eye-slot { min-width: 0; padding: 3px 2px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); text-align: center; font: 10px var(--mono); color: var(--dim); overflow: hidden; }
+.eye-slot b { display: block; color: #cbd5e1; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.1em; }
+.eye-slot.on { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan) inset; }
+@media (max-width: 900px) { .tk-spec { grid-template-columns: minmax(0, 1fr); } .tk-spec .tk-eye-card { grid-column: auto; } }
 @media (max-width: 768px) {
   html, body { max-width: 100vw; overflow-x: hidden; }
   #app { max-width: 100vw; }

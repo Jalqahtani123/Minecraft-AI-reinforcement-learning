@@ -94,6 +94,34 @@ module.exports = String.raw`<!doctype html>
     <div id="labels"></div>
     <div id="flashes"></div>
 
+    <!-- Bot Eye View: Camera Orbit | 1st-Person POV | Split PiP (clicking a fighter box also locks the camera into that bot's eyes) -->
+    <div id="pov-switch" class="pov-switch" role="group" aria-label="Camera">
+      <span class="pov-label">Camera:</span>
+      <button type="button" data-pov-mode="orbit" class="on" aria-pressed="true" title="The orbit spectator view (drag to rotate, wheel to zoom)">Orbit</button>
+      <button type="button" data-pov-mode="pov" aria-pressed="false" title="Lock the camera into the bot's eyes (eye height 1.62, the exact yaw / pitch the neural network acts on). Click Red_01 / Blue_01 or a fighter box to switch eyes.">1st-Person POV</button>
+      <button type="button" data-pov-mode="pip" aria-pressed="false" title="The bot's first-person view as a picture-in-picture next to the orbit spectator view">Split PiP</button>
+      <span class="pov-eyes" id="pov-eyes" role="group" aria-label="Whose eyes" hidden>
+        <button type="button" data-pov-eye="red" class="on" aria-pressed="true">Red_01</button><button type="button" data-pov-eye="blue" aria-pressed="false">Blue_01</button>
+      </span>
+    </div>
+    <div id="pov-frame" data-reticle="red" hidden>
+      <div id="pov-view">
+        <svg id="pov-hud" aria-label="What the AI sees: crosshair, aim cone and reach ring">
+          <g id="pov-g">
+            <circle id="povh-cone" class="povh" r="60" fill="none" stroke-width="1.5" stroke-dasharray="6 5"></circle>
+            <circle id="povh-reach" class="povh" r="17" fill="none" stroke-width="3.5" transform="rotate(-90)"></circle>
+            <circle id="povh-charge" class="povh dim" r="23" fill="none" stroke-width="2" transform="rotate(-90)"></circle>
+            <path id="povh-cross" class="povh" d="M-9 0H-4M4 0H9M0 -9V-4M0 4V9" stroke-width="2" fill="none"></path>
+          </g>
+        </svg>
+        <div id="pov-vignette" aria-hidden="true"></div>
+        <div id="pov-eyename" class="pov-eyename"></div>
+      </div>
+      <div id="pov-strip" class="pov-strip" role="status" aria-label="Live features the policy reacts to">
+        <span id="pov-chips" class="pov-chips"></span><b id="pov-gate" class="pov-gate" data-tone="idle">NO TARGET YET</b>
+      </div>
+    </div>
+
     <div id="notices">
       <div id="banner" class="banner" hidden role="alert">
         <div><b id="banner-title"></b><p id="banner-help"></p><small id="banner-raw"></small></div>
@@ -272,11 +300,36 @@ module.exports = String.raw`<!doctype html>
         </div>
       </div>
       <!-- Bot Spectator View: what the bot sees on the server, without you joining it -->
-      <div class="tk-spec" id="tk-spec" aria-label="Bot Spectator View">
-        <div class="tk-spec-card">
+      <div class="tk-specbar" id="tk-specbar" role="group" aria-label="Bot Spectator View">
+        <span class="meta">Spectator view:</span>
+        <button type="button" data-tk-view="radar" class="on" aria-pressed="true" title="Top-down radar of the nearby players">Radar</button>
+        <button type="button" data-tk-view="eye" aria-pressed="false" title="What the bot really sees on the server, first person: nearby blocks, the opponent's hitbox and health, the held hotbar item and the live AI crosshair">1st-Person Bot Eye View</button>
+        <button type="button" data-tk-view="both" aria-pressed="false" title="Radar and the first-person eye view side by side">Both</button>
+      </div>
+      <div class="tk-spec" id="tk-spec" data-view="radar" aria-label="Bot Spectator View">
+        <div class="tk-spec-card" id="tk-radar-card">
           <h4>Radar <small id="tk-pos" class="meta">--</small></h4>
           <canvas id="tk-radar" width="220" height="220" aria-label="Top-down radar: nearby players around the bot (up = where it looks)"></canvas>
           <ul id="tk-players" class="tk-players"></ul>
+        </div>
+        <div class="tk-spec-card tk-eye-card" id="tk-eye-card" hidden>
+          <h4>1st-Person Bot Eye View <small id="tk-eye-sub" class="meta">waiting for the bot</small></h4>
+          <div id="tk-eye" class="tk-eye" aria-label="First-person view from the bot's eyes on the server">
+            <svg id="tk-eye-hud" aria-label="What the AI sees: crosshair, aim cone and reach ring">
+              <g id="tke-g">
+                <circle id="tkeh-cone" class="povh" r="60" fill="none" stroke-width="1.5" stroke-dasharray="6 5"></circle>
+                <circle id="tkeh-reach" class="povh" r="17" fill="none" stroke-width="3.5" transform="rotate(-90)"></circle>
+                <circle id="tkeh-charge" class="povh dim" r="23" fill="none" stroke-width="2" transform="rotate(-90)"></circle>
+                <path id="tkeh-cross" class="povh" d="M-9 0H-4M4 0H9M0 -9V-4M0 4V9" stroke-width="2" fill="none"></path>
+              </g>
+            </svg>
+            <div id="tk-eye-tag" class="tk-eye-tag" hidden><b></b><i><u></u></i></div>
+          </div>
+          <div class="pov-strip" id="tk-eye-strip" role="status" aria-label="Live features the policy reacts to">
+            <span id="tk-eye-chips" class="pov-chips"></span><b id="tk-eye-gate" class="pov-gate" data-tone="idle">NO OPPONENT</b>
+          </div>
+          <div id="tk-eye-state" class="meta tk-eye-state"></div>
+          <div id="tk-eye-hotbar" class="eye-hotbar" role="group" aria-label="Hotbar (the highlighted slot is held)"></div>
         </div>
         <div class="tk-spec-card">
           <h4>Chat <small class="meta">server chat seen by the bot</small></h4>
@@ -359,8 +412,8 @@ module.exports = String.raw`<!doctype html>
     <div id="hud-left">
       <section id="teams">
         <div id="match-score" class="matchscore" hidden></div>
-        <div class="team a"><h4 id="team-a-title">TEAM A</h4><div id="team-a"></div></div>
-        <div class="team b"><h4 id="team-b-title">TEAM B</h4><div id="team-b"></div></div>
+        <div class="team a" data-eye="red" role="button" tabindex="0" title="Click to see through this team's first bot (1st-Person POV)"><h4 id="team-a-title">TEAM A</h4><div id="team-a"></div></div>
+        <div class="team b" data-eye="blue" role="button" tabindex="0" title="Click to see through this team's first bot (1st-Person POV)"><h4 id="team-b-title">TEAM B</h4><div id="team-b"></div></div>
       </section>
       <div id="keys" aria-label="Live keystrokes">
         <div class="row"><kbd data-key="w">W</kbd></div>

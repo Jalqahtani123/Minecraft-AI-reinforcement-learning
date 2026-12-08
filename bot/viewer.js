@@ -66,7 +66,7 @@ const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v))
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
 const UI = path.join(__dirname, 'ui');
-const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js' };
+const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js', '/pov.js': 'pov.js' };
 const VENDOR = path.join(UI, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
@@ -772,6 +772,12 @@ class Viewer {
         const t = this.cfg.takeover || {};
         return send(res, 200, { takeover: this.takeoverState(), record: !!(this.manager && this.manager.takeoverRecord), mouse_deg_per_px: Number(t.mouse_deg_per_px) > 0 ? Number(t.mouse_deg_per_px) : 0.15,
           username: t.username || '', auth: t.auth === 'microsoft' ? 'microsoft' : 'offline', auto_hunt: !!t.auto_hunt, auto_requeue: !!t.auto_requeue });
+      }
+      if (p === '/api/takeover/world') { // Bot Eye View: the nearby solid / hazard blocks of the standalone server bot
+        const since = url.searchParams.get('seq');
+        const m = this.manager;
+        const world = m && typeof m.takeoverWorld === 'function' ? m.takeoverWorld(since === null || since === '' ? null : Number(since)) : null;
+        return send(res, 200, { world });
       }
       if (p === '/api/screen/keybinds') {
         const sc = this.cfg.screen || {};

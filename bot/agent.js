@@ -7,6 +7,7 @@ const O = require('./obs');
 const { HOTBAR, ITEM_ACTIONS, scanHotbarNames } = require('./kit');
 const { HumanAim } = require('./aim');
 const { ServerClock, GameClock, gameClockFor, lockstepOn, lockstepPhysics, serverKey, WALL_CLOCK } = require('./clock');
+const { perceptionOf } = require('./perception');
 const { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, MIN_SWING_CHARGE, pingDelayTicks } = require('./mechanics');
 const log = require('./log');
 
@@ -852,6 +853,7 @@ class Agent extends EventEmitter {
       t_edge_dist: center ? O.edgeDistance(target.position, center, ctx.radius) : 1,
     };
     this._obsBuf = O.buildObs(feat, this._obsBuf); // one reused buffer per fighter (filled in place every tick)
+    this._see = { feat, target, at: now }; // what the dashboard's Bot Eye View shows (telemetry().see)
     return { geo, obs: this._obsBuf, feat };
   }
 
@@ -887,6 +889,23 @@ class Agent extends EventEmitter {
     }
   }
 
+  /** "What the AI sees" for the Bot Eye View (bot/perception.js): the last observation's values + the Smart Swing Gate verdict
+   *  of this moment. Only computed for the watched arena (telemetry() is not called for the others); null when stale. */
+  perception() {
+    const see = this._see;
+    const me = this.entity();
+    if (!see || !me || this.now() - see.at > 750) return null;
+    try {
+      const dist = see.target && see.target.position ? me.position.distanceTo(see.target.position) : Infinity;
+      const charge = this.cooldownProgress();
+      const blocked = see.target ? this.targetBlocking(see.target) : false;
+      const state = this._gateState(me, see.target, dist, charge, blocked);
+      return perceptionOf({ ...see.feat, cooldown: charge }, this.cfg.combat, state);
+    } catch (_) {
+      return null; // the overlay never breaks a frame
+    }
+  }
+
   /** Live state for the dashboard (positions in world coordinates). */
   telemetry() {
     const me = this.entity();
@@ -914,6 +933,7 @@ class Agent extends EventEmitter {
       rayHit: this.lastRayHit,
       eliminated: this.eliminated,
       keys: this.keyState(now),
+      see: this.perception(),
     };
   }
 

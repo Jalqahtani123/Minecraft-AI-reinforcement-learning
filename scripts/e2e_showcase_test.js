@@ -17,6 +17,10 @@
  *      values, the 2-column Red / Blue reward feed, the green save banner, the Visual AI Smart Suggestion Advisor, the accordion
  *      Rewards Studio, the Skills modal and the 390 px compact layout in a real browser; the Standalone Server Bot (Auto-Hunt,
  *      Auto-Queue & Re-Match); portable exports/ brain sharing; and Roam / Hunter Screen Control (python -m rl.showcase roam).
+ *   H  Bot Eye View in a real browser: the 1st-Person POV locks into Red_01 and Blue_01 (fighter boxes + eye buttons), Split PiP
+ *      beside the orbit view, the "What the AI Sees" reticle (green / amber / red) + feature strip + Smart Swing Gate verdicts,
+ *      390 px with no horizontal overflow; and the Standalone Server Bot's 1st-Person Bot Eye View (Radar | Eye | Both) over a
+ *      real TakeoverSession: nearby blocks, opponent hitbox + health bar, hotbar, live crosshair HUD.
  *
  * Everything runs in temp folders: the repository's models/, config/, local_server/ and the external backup vault
  * (MCRL_VAULT=off) are never touched, and a final guard proves models/ is byte-for-byte unchanged and holds no .zip.
@@ -64,6 +68,7 @@ const GROUPS = {
   D: 'Screen Control dry run (120 FPS)',
   E: 'Training: PPO, rollback, throughput, idle skip',
   F: 'Studio, server bot, exports, Roam / Hunter',
+  H: 'Bot Eye View: POV, Split PiP, AI perception HUD, server bot',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -774,6 +779,220 @@ async function testF() {
   }
 }
 
+// ---- H: Bot Eye View -----------------------------------------------------------------------------------------------------------
+/** A fighter telemetry record as bot/agent.js telemetry() sends it, with the "What the AI sees" model (bot/perception.js). */
+function eyeFighter(name, team, x, z, yaw, see, extra = {}) {
+  return { name, team, x, y: 64, z, yaw, pitch: 0, dir: { x: -Math.sin(yaw), y: 0, z: -Math.cos(yaw) }, vx: 0, vy: 0, vz: 0, hp: 20, hurt: false, item: 'sword', blocking: false,
+    cooldown: 1, rayHit: false, eliminated: false, keys: {}, see, ...extra };
+}
+const seeModel = (over) => ({ dist: 2.4, yaw_err_deg: 1.2, pitch_err_deg: -0.4, charge: 1, t_speed: 3.1, t_vf: 1, t_vr: 0, t_vy: 0, ray: true, in_reach: true, reach: 3.15, cone: 20, min_charge: 0.9,
+  gate: 'ready', gate_label: 'SWING READY', gate_on: true, reticle: 'green', hp: 20, t_hp: 20, ...over });
+
+async function testH() {
+  const { perceptionOf } = require('../bot/perception');
+  const root = projectRoot('h');
+  const red = eyeFighter('Red_01', 'TeamA', 0, 3, 0, seeModel({}));
+  const blue = eyeFighter('Blue_01', 'TeamB', 0, -2, Math.PI, seeModel({ dist: 5, yaw_err_deg: 30, ray: false, in_reach: false, gate: 'out_of_reach', gate_label: 'HELD: OUT OF REACH', reticle: 'red' }), { item: 'axe', cooldown: 0.5 });
+  const arena = { telemetry: () => [red, blue], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
+  const m = lightManager({ mode: 'selfplay', hasTrainer: () => true, launch: 'train', arenas: [arena], watchIndex: 1, currentArena: () => arena, arenaCount: () => 1, arenaSetting: 1, count: 1 });
+  const d = await startViewer(root, m);
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    await check('H', 'perception model: green / amber / red reticle and the four Smart Swing Gate verdicts', () => {
+      const base = { dist: 2.4, yaw_err: 0.02, pitch_err: 0, cooldown: 1, ray_on_hitbox: true };
+      const verdicts = [
+        [perceptionOf(base, {}), 'green', 'ready'],
+        [perceptionOf({ ...base, ray_on_hitbox: false, yaw_err: 0.6 }, {}), 'amber', 'off_aim'],
+        [perceptionOf({ ...base, dist: 4.2 }, {}), 'red', 'out_of_reach'],
+        [perceptionOf({ ...base, cooldown: 0.4 }, {}), 'green', 'charging'],
+      ];
+      const bad = verdicts.filter(([p, r, g]) => !p || p.reticle !== r || p.gate !== g).map(([p]) => (p ? `${p.reticle}/${p.gate}` : 'null'));
+      return { ok: !bad.length, detail: bad.length ? bad.join(', ') : 'green/ready, amber/off_aim, red/out_of_reach, green/charging' };
+    });
+    if (!chromium) {
+      await check('H', 'Playwright not installed (or --no-browser): Bot Eye View browser checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const errors = [];
+    const open = async (viewport) => {
+      const page = await browser.newPage({ viewport });
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+      await page.goto(`http://127.0.0.1:${d.port}/`);
+      await page.waitForFunction(() => document.querySelectorAll('#team-a .hp, #team-b .hp').length >= 2, null, { timeout: 15000 });
+      return page;
+    };
+    const page = await open({ width: 1600, height: 900 });
+    const state = () => page.evaluate(() => ({
+      mode: ['pov-mode', 'pip-mode'].find((c) => document.body.classList.contains(c)) || 'orbit-mode',
+      eye: document.getElementById('pov-frame').dataset.eye, hidden: document.getElementById('pov-frame').hidden,
+      gate: document.getElementById('pov-gate').textContent, tone: document.getElementById('pov-gate').dataset.tone, reticle: document.getElementById('pov-frame').dataset.reticle,
+      chips: [...document.querySelectorAll('#pov-chips .pov-chip')].map((c) => c.dataset.key),
+    }));
+    await check('H', 'click TEAM B box: the camera locks into Blue_01\'s eyes (1st-Person POV)', async () => {
+      await page.click('#teams .team.b');
+      await page.waitForFunction(() => document.getElementById('pov-frame').dataset.eye === 'Blue_01' && !document.getElementById('pov-frame').hidden);
+      const st = await state();
+      return { ok: st.mode === 'pov-mode' && st.eye === 'Blue_01', detail: JSON.stringify({ mode: st.mode, eye: st.eye }) };
+    });
+    await check('H', 'AI Sees HUD: Distance / Yaw Err / Pitch Err / Charge / Enemy Vel + HELD: OUT OF REACH, red reticle', async () => {
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: OUT OF REACH');
+      const st = await state();
+      const ok = ['dist', 'yaw', 'pitch', 'charge', 'vel'].every((k, i) => st.chips[i] === k) && st.reticle === 'red' && st.tone === 'bad';
+      return { ok, detail: `${st.chips.join('/')} ${st.gate} ${st.reticle}` };
+    });
+    await check('H', 'one click on Red_01 switches the eyes: SWING READY, green reticle', async () => {
+      await page.click('[data-pov-eye="red"]');
+      await page.waitForFunction(() => document.getElementById('pov-frame').dataset.eye === 'Red_01' && document.getElementById('pov-gate').textContent === 'SWING READY');
+      const st = await state();
+      return { ok: st.reticle === 'green' && st.tone === 'ok', detail: `${st.eye} ${st.gate} ${st.reticle}` };
+    });
+    await check('H', 'amber reticle (in reach, crosshair off the hitbox) + HELD: OFF CONE', async () => {
+      Object.assign(red, { see: seeModel({ dist: 2.8, yaw_err_deg: 40, ray: false, gate: 'off_aim', gate_label: 'HELD: OFF CONE', reticle: 'amber' }) });
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: OFF CONE');
+      const st = await state();
+      Object.assign(red, { see: seeModel({ dist: 2.4, charge: 0.4, gate: 'charging', gate_label: 'HELD: CHARGING', reticle: 'green' }) });
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: CHARGING');
+      const st2 = await state();
+      return { ok: st.reticle === 'amber' && st2.gate === 'HELD: CHARGING', detail: `${st.gate} ${st.reticle} -> ${st2.gate}` };
+    });
+    await check('H', 'damage vignette flashes red when the eye fighter loses HP', async () => {
+      red.hp = 16;
+      await page.waitForFunction(() => Number(document.getElementById('pov-vignette').style.opacity) > 0.3, null, { timeout: 4000 });
+      red.hp = 20;
+      return { ok: true, detail: 'vignette opacity > 0.3 after a 4 HP hit' };
+    });
+    await check('H', 'Split PiP: the POV sits beside the orbit view, inside the page', async () => {
+      await page.click('[data-pov-mode="pip"]');
+      await page.waitForFunction(() => document.getElementById('pov-frame').classList.contains('pip'));
+      const g = await page.evaluate(() => {
+        const r = document.getElementById('pov-frame').getBoundingClientRect();
+        const s = document.getElementById('scene').getBoundingClientRect();
+        return { inside: r.left >= s.left && r.right <= s.right + 1 && r.top >= s.top && r.bottom <= s.bottom + 1, w: Math.round(r.width), scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
+      });
+      return { ok: g.inside && g.scroll <= g.client, detail: JSON.stringify(g) };
+    });
+    await check('H', '1st-Person POV is the whole view; Orbit switches back', async () => {
+      await page.click('[data-pov-mode="pov"]');
+      const full = await page.evaluate(() => {
+        const r = document.getElementById('pov-frame').getBoundingClientRect();
+        const s = document.getElementById('scene').getBoundingClientRect();
+        return Math.abs(r.width - s.width) < 2 && Math.abs(r.height - s.height) < 2;
+      });
+      await page.click('[data-pov-mode="orbit"]');
+      const hidden = await page.evaluate(() => document.getElementById('pov-frame').hidden && !document.body.classList.contains('pov-mode'));
+      return { ok: full && hidden, detail: 'POV fills the 3D view, Orbit hides the eye frame' };
+    });
+    await page.close();
+    await check('H', '390 px phone: POV + Split PiP, no horizontal overflow', async () => {
+      const phone = await open({ width: 390, height: 844 });
+      await phone.click('#teams .team.a');
+      await phone.waitForFunction(() => document.body.classList.contains('pov-mode'));
+      const a = await phone.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+      await phone.click('[data-pov-mode="pip"]');
+      await phone.waitForTimeout(300);
+      const b = await phone.evaluate(() => ({ ok: document.documentElement.scrollWidth <= document.documentElement.clientWidth, pip: document.getElementById('pov-frame').getBoundingClientRect().right <= document.documentElement.clientWidth }));
+      await phone.close();
+      return { ok: a && b.ok && b.pip, detail: `pov ${a}, pip ${b.ok}/${b.pip}` };
+    });
+
+    // ---- the Standalone Server Bot: 1st-Person Bot Eye View over a real TakeoverSession ----
+    const sess = takeoverSession();
+    const { Vec3 } = require('vec3');
+    const sword = { name: 'diamond_sword', displayName: 'Diamond Sword', count: 1 };
+    sess.bot.inventory.slots[36] = sword;
+    sess.bot.inventory.slots[37] = { name: 'golden_apple', displayName: 'Golden Apple', count: 4 };
+    sess.bot.heldItem = sword;
+    sess.bot.blockAt = (pos) => {
+      const p = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z));
+      if (p.x === -2 && p.z === -1 && p.y === 63) return { name: 'lava', boundingBox: 'empty' };
+      if (p.y <= 63) return { name: 'stone', boundingBox: 'block' };
+      if (p.x === 2 && p.z === -3 && p.y <= 66) return { name: 'oak_planks', boundingBox: 'block' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    const foe = sess.bot.entities[7];
+    foe.metadata = { 9: 12 }; // 12 HP
+    const m2 = takeoverManager(sess);
+    const d2 = await startViewer(projectRoot('h2'), m2);
+    try {
+      const page2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+      page2.on('pageerror', (e) => errors.push(e.message));
+      page2.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+      await page2.goto(`http://127.0.0.1:${d2.port}/`);
+      await page2.waitForSelector('#go-fight', { state: 'visible', timeout: 10000 });
+      await page2.click('#go-fight');
+      await page2.waitForSelector('#fight-dialog:not([hidden])');
+      await page2.click('#btn-takeover');
+      await page2.waitForSelector('#takeover-panel:not([hidden])');
+      await check('H', 'server bot: Radar | 1st-Person Bot Eye View | Both switch', async () => {
+        await page2.waitForSelector('[data-tk-view="eye"]');
+        const vis = async () => page2.evaluate(() => ({ radar: !document.getElementById('tk-radar-card').hidden, eye: !document.getElementById('tk-eye-card').hidden }));
+        const a = await vis();
+        await page2.click('[data-tk-view="eye"]');
+        const b = await vis();
+        await page2.click('[data-tk-view="both"]');
+        const c = await vis();
+        return { ok: a.radar && !a.eye && !b.radar && b.eye && c.radar && c.eye, detail: `radar ${JSON.stringify(a)} eye ${JSON.stringify(b)} both ${JSON.stringify(c)}` };
+      });
+      await check('H', 'server bot eye: real block snapshot (stone / lava) from the bot\'s world state', async () => {
+        const w = await d2.get('/api/takeover/world');
+        const world = w.json.world;
+        assert(w.status === 200 && world && world.n > 50 && world.blocks.length === world.n * 4, `world ${world && world.n}`);
+        let lava = 0;
+        let stone = 0;
+        for (let i = 0; i < world.blocks.length; i += 4) {
+          if (world.blocks[i + 3] === 1) lava++;
+          if (world.blocks[i + 3] === 0) stone++;
+        }
+        const again = await d2.get(`/api/takeover/world?seq=${world.seq}`);
+        return { ok: lava >= 1 && stone > 20 && again.json.world.unchanged === true, detail: `${world.n} surface blocks: ${stone} solid, ${lava} hazard; unchanged on the same seq` };
+      });
+      await check('H', 'server bot eye: opponent hitbox + health bar, live crosshair HUD (green in reach)', async () => {
+        await page2.waitForFunction(() => document.getElementById('tk-eye-gate').dataset.gate === 'ready' || document.getElementById('tk-eye-gate').dataset.gate === 'charging', null, { timeout: 8000 });
+        await page2.waitForFunction(() => !document.getElementById('tk-eye-tag').hidden, null, { timeout: 8000 });
+        const v = await page2.evaluate(() => ({
+          reticle: document.getElementById('tk-eye-card').dataset.reticle, tag: document.getElementById('tk-eye-tag').textContent, bar: document.querySelector('#tk-eye-tag u').style.width,
+          chips: document.querySelectorAll('#tk-eye-chips .pov-chip').length, canvas: !!document.querySelector('#tk-eye canvas'),
+          held: document.querySelector('#tk-eye-hotbar .eye-slot.on b').textContent, sub: document.getElementById('tk-eye-sub').textContent,
+        }));
+        return { ok: v.reticle === 'green' && /Steve/.test(v.tag) && v.bar === '60%' && v.chips === 5 && v.canvas && /Diamond/.test(v.held), detail: JSON.stringify(v) };
+      });
+      await check('H', 'server bot eye: out of reach turns the reticle red + HELD: OUT OF REACH; Auto-Hunt / PPO state shown', async () => {
+        foe.position.z = -7;
+        await page2.waitForFunction(() => document.getElementById('tk-eye-gate').textContent === 'HELD: OUT OF REACH', null, { timeout: 8000 });
+        await page2.evaluate(() => document.getElementById('tk-toggle').click());
+        await page2.waitForFunction(() => /PPO policy/.test(document.getElementById('tk-eye-state').textContent), null, { timeout: 5000 });
+        const v = await page2.evaluate(() => ({ reticle: document.getElementById('tk-eye-card').dataset.reticle, state: document.getElementById('tk-eye-state').textContent }));
+        foe.position.z = -2.5;
+        return { ok: v.reticle === 'red', detail: JSON.stringify(v) };
+      });
+      await check('H', 'server bot eye: 390 px phone with the eye view, no horizontal overflow', async () => {
+        await page2.setViewportSize({ width: 390, height: 844 });
+        await page2.waitForTimeout(400);
+        const o = await page2.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+        return { ok: o.scroll <= o.client, detail: `scrollWidth ${o.scroll} <= ${o.client}` };
+      });
+      await page2.close();
+    } finally {
+      d2.stop();
+    }
+    await check('H', 'no page errors while switching eyes and views', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -784,7 +1003,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;

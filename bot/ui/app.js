@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { translateError, describeNotice } from '/errors.js';
+import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel } from '/pov.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -44,6 +45,7 @@ controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 // renderer.setSize() wipes the WebGL drawing buffer. A ResizeObserver callback runs AFTER the animation-frame render and
 // BEFORE the browser paints, so every layout change (drawer, hero row, tab switch) used to paint one blank grey frame.
 // Fix: resize only when the size really changed, and redraw the scene in the same task so the cleared buffer is never shown.
+let povReady = false; // set once the Bot Eye View state below exists (resize() runs before it)
 let sizeW = 0;
 let sizeH = 0;
 let sizeDpr = 0;
@@ -59,7 +61,8 @@ function resize() {
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.render(scene, camera); // scene is a const declared above; the first call happens before any layer exists and just paints the background
+  if (povReady) renderView(0);
+  else renderer.render(scene, camera); // scene is a const declared above; the first call happens before any layer exists and just paints the background
 }
 window.addEventListener('resize', resize);
 resize();
@@ -289,6 +292,8 @@ function clearArenaView() {
   $('flashes').replaceChildren();
   $('team-a').replaceChildren();
   $('team-b').replaceChildren();
+  pov.init = false;
+  pov.last = null;
 }
 
 let shownArena = null; // arena index the scene currently shows
@@ -375,6 +380,7 @@ function applyFrame(fr) {
     v.lmb = lmb;
   }
   for (const [name, v] of fighters) if (now - v.seen > 3000) removeFighter(name);
+  povFrame(fr);
   updateHud(fr);
   renderFeed(fr.reward_feed);
   for (const fl of fr.flashes || []) spawnFlash(fl);
@@ -529,6 +535,284 @@ function followTarget() {
   controls.target.add(delta.multiplyScalar(0.15));
   camera.position.add(delta);
 }
+// ---- Bot Eye View: 1st-Person POV, Split PiP and the "What the AI sees" HUD (math in /pov.js, perception model in bot/perception.js) ----
+const povCam = new THREE.PerspectiveCamera(POV_FOV, 1.6, 0.05, 500);
+povCam.rotation.order = 'YXZ'; // yaw about Y, then pitch about X: the mineflayer convention the policy acts in
+scene.add(povCam);
+const pov = { mode: 'orbit', eye: null, side: 'red', yaw: 0, pitch: 0, init: false, vig: 0, hit: false, last: null, fighters: [], hudKey: '', rect: null, vw: 0, vh: 0 };
+
+// held-weapon viewmodel (child of the eye camera, only visible during the eye pass)
+const vmMat = new THREE.LineBasicMaterial({ color: 0xff4757, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+const lineGeo = (pts) => new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)));
+const vmGeos = {
+  sword: lineGeo([[0, 0, 0.14], [0, 0, -0.62], [-0.09, 0, -0.04], [0.09, 0, -0.04], [0, 0, -0.62], [0.028, 0, -0.5], [0, 0, -0.62], [-0.028, 0, -0.5], [0, 0.03, -0.08], [0, 0.03, -0.56]]),
+  axe: lineGeo([[0, 0, 0.14], [0, 0, -0.62], [0, 0, -0.6], [0, 0.17, -0.68], [0, 0.17, -0.68], [0, 0.17, -0.4], [0, 0.17, -0.4], [0, 0, -0.46], [0, 0, -0.6], [0, -0.1, -0.66]]),
+  item: new THREE.EdgesGeometry(new THREE.BoxGeometry(0.13, 0.13, 0.13)),
+};
+const vm = new THREE.Group();
+vm.visible = false;
+vm.renderOrder = 999;
+const vmHold = new THREE.Group();
+vm.add(vmHold);
+const vmArm = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.1, 0.1, 0.42)), vmMat);
+vmArm.position.set(0, -0.02, 0.32);
+vmHold.add(vmArm);
+const vmWeapons = {};
+for (const [k, g] of Object.entries(vmGeos)) {
+  vmWeapons[k] = new THREE.LineSegments(g, vmMat);
+  vmHold.add(vmWeapons[k]);
+}
+const vmShield = new THREE.LineLoop(hexGeo, vmMat);
+vmShield.position.set(-0.28, -0.04, -0.62);
+vmShield.scale.setScalar(0.55);
+vm.add(vmShield);
+povCam.add(vm);
+
+const eyeVisual = () => {
+  const v = pov.eye && fighters.get(pov.eye);
+  return v && v.data ? v : null;
+};
+
+function setPovMode(mode) {
+  pov.mode = povMode(mode);
+  document.body.classList.toggle('pov-mode', pov.mode === 'pov');
+  document.body.classList.toggle('pip-mode', pov.mode === 'pip');
+  document.querySelectorAll('[data-pov-mode]').forEach((b) => {
+    const on = b.dataset.povMode === pov.mode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  const fr = $('pov-frame');
+  fr.hidden = pov.mode === 'orbit';
+  fr.classList.toggle('pov', pov.mode === 'pov');
+  fr.classList.toggle('pip', pov.mode === 'pip');
+  $('pov-eyes').hidden = pov.mode === 'orbit';
+  controls.enabled = pov.mode !== 'pov'; // the eye camera is not draggable
+  pov.init = false;
+  pov.hudKey = '';
+  povSyncBoxes();
+  requestAnimationFrame(povLayout);
+}
+
+function setPovEye(name, side) {
+  if (!name) return;
+  pov.eye = name;
+  pov.side = side === 'blue' ? 'blue' : 'red';
+  pov.init = false;
+  pov.vig = 0;
+  pov.last = null;
+  pov.hudKey = '';
+  povSyncBoxes();
+  const f = pov.fighters.find((x) => x.name === name);
+  if (f) povHud(f);
+}
+
+/** Highlight the team box / row / eye button of the bot whose eyes the camera is in. */
+function povSyncBoxes() {
+  const on = pov.mode !== 'orbit';
+  document.querySelectorAll('.team[data-eye]').forEach((b) => b.classList.toggle('eye', on && b.dataset.eye === pov.side));
+  document.querySelectorAll('[data-pov-eye]').forEach((b) => {
+    const sel = b.dataset.povEye === pov.side;
+    b.classList.toggle('on', sel);
+    b.setAttribute('aria-pressed', String(sel));
+  });
+  document.querySelectorAll('#teams .hp[data-name]').forEach((r) => r.classList.toggle('eye', on && r.dataset.name === pov.eye));
+  $('pov-eyename').textContent = pov.eye ? `${eyeLabel(pov.eye, pov.side)} · eye ${EYE_HEIGHT}` : '';
+  $('pov-frame').dataset.eye = pov.eye || '';
+}
+
+/** Per telemetry frame: resolve whose eyes we are in, queue the damage vignette, refresh the eye buttons and the HUD. */
+function povFrame(fr) {
+  const list = fr.fighters || [];
+  pov.fighters = list;
+  const f = resolveEye(list, pov.eye, pov.side);
+  for (const side of ['red', 'blue']) {
+    const b = document.querySelector(`[data-pov-eye="${side}"]`);
+    const label = eyeLabel(pickEye(list, side), side);
+    if (b && b.textContent !== label) b.textContent = label;
+  }
+  if (!f) {
+    pov.eye = null;
+    pov.last = null;
+    return;
+  }
+  if (f.name !== pov.eye) {
+    pov.eye = f.name;
+    pov.side = f.team === 'TeamB' ? 'blue' : 'red';
+    pov.init = false;
+    pov.last = null;
+    pov.hudKey = '';
+    povSyncBoxes();
+  }
+  if (tookDamage(pov.last, f)) pov.hit = true;
+  pov.last = f;
+  if (pov.mode !== 'orbit') povHud(f);
+}
+
+const RET_POV = { g: 'pov-g', cone: 'povh-cone', reach: 'povh-reach', charge: 'povh-charge', cross: 'povh-cross' };
+const RET_TK = { g: 'tke-g', cone: 'tkeh-cone', reach: 'tkeh-reach', charge: 'tkeh-charge', cross: 'tkeh-cross' };
+
+/** The reticle geometry in a w x h view: aim-cone circle, reach ring (shrinks as the enemy gets farther than the reach),
+ *  attack-charge ring and the crosshair. Colour comes from the container's data-reticle (green / amber / red). */
+function drawReticle(ids, see, w, h) {
+  const sc = clamp(h / 420, 0.55, 1);
+  $(ids.g).setAttribute('transform', `translate(${(w / 2).toFixed(1)} ${(h / 2).toFixed(1)})`);
+  $(ids.cone).setAttribute('r', coneRadiusPx(see ? see.cone : 20, POV_FOV, h).toFixed(1));
+  const rr = 17 * sc;
+  const reach = $(ids.reach);
+  reach.setAttribute('r', rr.toFixed(1));
+  const circ = 2 * Math.PI * rr;
+  reach.setAttribute('stroke-dasharray', `${(circ * reachFraction(see ? see.dist : 0, see ? see.reach : 3.15)).toFixed(1)} ${circ.toFixed(1)}`);
+  const cr = 23 * sc;
+  const ch = $(ids.charge);
+  ch.setAttribute('r', cr.toFixed(1));
+  const ccirc = 2 * Math.PI * cr;
+  ch.setAttribute('stroke-dasharray', `${(ccirc * clamp(see && typeof see.charge === 'number' ? see.charge : 0, 0, 1)).toFixed(1)} ${ccirc.toFixed(1)}`);
+  $(ids.cross).setAttribute('transform', `scale(${sc.toFixed(2)})`);
+}
+
+/** Fill a feature strip (chips + Smart Swing Gate badge); returns the featureStrip() model. Skips the DOM when nothing changed. */
+function drawStrip(chipsEl, gateEl, see, hostEl, memo) {
+  const strip = featureStrip(see);
+  const key = JSON.stringify([strip.chips.map((c) => c.text), strip.gate.text, strip.reticle]);
+  if (key !== memo.key) {
+    memo.key = key;
+    chipsEl.innerHTML = strip.chips.map((c) => `<span class="pov-chip" data-key="${esc(c.key)}" title="${esc(c.title)}"><i>${esc(c.label)}</i>${esc(c.text)}</span>`).join('');
+    gateEl.textContent = strip.gate.text;
+    gateEl.dataset.tone = strip.gate.tone;
+    gateEl.dataset.gate = strip.gate.gate || '';
+    hostEl.dataset.reticle = strip.reticle;
+  }
+  return strip;
+}
+
+/** The reticle, the feature strip and the Smart Swing Gate verdict of the arena POV. */
+function povHud(f) {
+  const see = f && f.see ? f.see : null;
+  const memo = { key: pov.hudKey };
+  drawStrip($('pov-chips'), $('pov-gate'), see, $('pov-frame'), memo);
+  pov.hudKey = memo.key;
+  drawReticle(RET_POV, see, pov.vw || 1, pov.vh || 1);
+}
+
+/** Rectangle of the eye view inside the WebGL canvas (CSS px, top-left origin): the whole canvas for POV, the inset for PiP. */
+function povLayout() {
+  if (pov.mode === 'orbit') return null;
+  const r = $('pov-view').getBoundingClientRect();
+  const s = view.getBoundingClientRect();
+  pov.rect = { x: r.left - s.left, y: r.top - s.top, w: Math.max(1, r.width), h: Math.max(1, r.height) };
+  pov.vw = pov.rect.w;
+  pov.vh = pov.rect.h;
+  const sw = $('pov-switch');
+  $('pov-frame').style.setProperty('--pov-top', `${Math.round(sw.offsetHeight + sw.offsetTop + 6)}px`);
+  return pov.rect;
+}
+
+/** Smooth the eye yaw / pitch towards the angles the network acted with; fade the damage vignette. Called every animation frame. */
+function povUpdate(dt) {
+  if (pov.mode === 'orbit') return;
+  pov.vig = vignetteStep(pov.vig, dt, pov.hit);
+  pov.hit = false;
+  $('pov-vignette').style.opacity = pov.vig > 0.004 ? pov.vig.toFixed(3) : '0';
+  const v = eyeVisual();
+  if (!v) return;
+  const f = v.data;
+  const ty = f.yaw || 0;
+  const tp = clamp(f.pitch || 0, -1.55, 1.55);
+  if (!pov.init) {
+    pov.yaw = ty;
+    pov.pitch = tp;
+    pov.init = true;
+  } else {
+    const k = 1 - Math.exp(-dt * 18);
+    pov.yaw = lerpAngle(pov.yaw, ty, k);
+    pov.pitch += (tp - pov.pitch) * k;
+  }
+  // the reach ring on the floor takes the reticle colour and the Smart Swing Gate's reach
+  const ringE = v.mats.find((m) => m.m === v.ring.material);
+  const see = f.see;
+  if (ringE && see) {
+    ringE.base = parseInt((RETICLE_COLORS[see.reticle] || RETICLE_COLORS.red).slice(1), 16);
+    ringE.opacity = 0.9;
+    v.ring.scale.setScalar(see.reach || reach);
+  }
+}
+
+/** Draw the scene from the eye of fighter v into the (x, y, w, h) CSS-pixel rectangle of the canvas (y from the top). */
+function drawEye(v, x, y, w, h, inset, dt) {
+  const f = v.data;
+  povCam.aspect = w / h;
+  povCam.updateProjectionMatrix();
+  povCam.position.set(v.pos.x, v.pos.y + EYE_HEIGHT, v.pos.z);
+  povCam.rotation.set(pov.pitch, pov.yaw, 0);
+  // viewmodel pose: swing arc + cooldown dip, held item
+  const key = f.item === 'axe' ? 'axe' : !f.item || f.item === 'sword' ? 'sword' : 'item';
+  for (const [name, w3] of Object.entries(vmWeapons)) w3.visible = name === key;
+  const pose = viewmodelPose(v.swing, f.cooldown ?? 1, key, performance.now() / 1000);
+  vmHold.position.set(pose.x, pose.y, pose.z);
+  vmHold.rotation.set(pose.rx, pose.ry, pose.rz);
+  const pal = v.pal;
+  vmMat.color.setHex(pal.accent);
+  vmShield.visible = !!(f.blocking || (f.keys && f.keys.rmb && f.item !== 'bow'));
+  vm.visible = true;
+  const hidden = [v.rig, v.ray, v.arrow].map((o) => [o, o.visible]);
+  for (const [o] of hidden) o.visible = false; // never look at your own body
+  if (inset) {
+    renderer.setScissorTest(true);
+    renderer.setViewport(x, sizeH - y - h, w, h);
+    renderer.setScissor(x, sizeH - y - h, w, h);
+  }
+  renderer.render(scene, povCam);
+  if (inset) {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, sizeW, sizeH);
+  }
+  for (const [o, vis] of hidden) o.visible = vis;
+  vm.visible = false;
+}
+
+/** The animation-loop render: Orbit = the spectator camera; 1st-Person POV = the eye camera over the whole view; Split PiP = both. */
+function renderView(dt) {
+  const v = pov.mode === 'orbit' ? null : eyeVisual();
+  if (!v) {
+    renderer.render(scene, camera);
+    return;
+  }
+  const r = povLayout();
+  if (pov.mode === 'pov') {
+    drawEye(v, 0, 0, sizeW, sizeH, false, dt);
+    return;
+  }
+  renderer.render(scene, camera);
+  if (r) drawEye(v, r.x, r.y, r.w, r.h, true, dt);
+}
+
+document.querySelectorAll('[data-pov-mode]').forEach((b) => b.addEventListener('click', () => setPovMode(b.dataset.povMode)));
+document.querySelectorAll('[data-pov-eye]').forEach((b) =>
+  b.addEventListener('click', () => {
+    const side = b.dataset.povEye;
+    setPovEye(pickEye(pov.fighters, side), side);
+  }));
+$('teams').addEventListener('click', (e) => {
+  const box = e.target.closest ? e.target.closest('.team[data-eye]') : null;
+  if (!box) return;
+  const row = e.target.closest('.hp[data-name]');
+  const side = box.dataset.eye;
+  const name = row ? row.dataset.name : pickEye(pov.fighters, side);
+  if (!name) return;
+  setPovEye(name, side);
+  if (pov.mode === 'orbit') setPovMode('pov'); // clicking a fighter box locks the camera into that bot's eyes
+});
+$('teams').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.team[data-eye]')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+new ResizeObserver(() => povLayout()).observe($('pov-view'));
+new ResizeObserver(() => povLayout()).observe($('pov-switch'));
+povReady = true;
+
 document.querySelectorAll('[data-layer]').forEach((cb) => {
   cb.addEventListener('change', () => {
     if (cb.dataset.layer === 'labels') showLabels = cb.checked;
@@ -737,7 +1021,7 @@ function updateHud(fr) {
       .filter((f) => f.team === team)
       .map((f) => {
         const hp = f.hp === null || f.hp === undefined ? 20 : f.hp;
-        return `<div class="hp${f.eliminated ? ' out' : ''}"><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
+        return `<div class="hp${f.eliminated ? ' out' : ''}${pov.mode !== 'orbit' && f.name === pov.eye ? ' eye' : ''}" data-name="${esc(f.name)}"><span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
           <div><div class="bar"><i style="width:${(hp / 20) * 100}%"></i></div>
           <div class="cd" style="width:${Math.round((f.cooldown ?? 1) * 100)}%"></div></div>
           <span class="num">${f.hp === null || f.hp === undefined ? '?' : hp.toFixed(1)}</span></div>`;
@@ -1392,6 +1676,7 @@ function setTakeoverView(on) {
   if (document.body.classList.contains('takeover-view') === on) return;
   document.body.classList.toggle('takeover-view', on);
   $('takeover-panel').hidden = !on;
+  if (on) tkeEnsure(); // the 1st-Person Bot Eye View renders only while this panel is open
   refreshGuide();
   reportView();
   requestAnimationFrame(resize);
@@ -1884,12 +2169,8 @@ let tkGuiKey = '';
 function renderSpectator(st) {
   if (st && document.activeElement !== $('tk-hunt')) $('tk-hunt').checked = !!(st.hunt && st.hunt.on);
   if (st && document.activeElement !== $('tk-requeue')) $('tk-requeue').checked = !!(st.requeue && st.requeue.enabled);
-  const h = st && st.hunt;
-  const rq = st && st.requeue;
-  $('tk-hunt-state').textContent = [
-    h && h.on ? (h.phase === 'approach' ? `hunting ${h.target} (${h.dist} blocks)` : h.phase === 'fight' ? `fighting ${h.target}` : 'searching for a player') : '',
-    rq && rq.enabled ? (rq.reconnecting ? 'reconnecting...' : rq.pending ? 're-queuing...' : rq.last || 'queue loop armed') : '',
-  ].filter(Boolean).join(' · ');
+  $('tk-hunt-state').textContent = huntText(st);
+  tkeUpdate(st);
   $('tk-pos').textContent = st && st.pos ? `${st.pos.x} ${st.pos.y} ${st.pos.z} · ${st.server || ''}` : '--';
   drawRadar(st ? st.radar || [] : []);
   const players = st ? st.radar || [] : [];
@@ -1913,6 +2194,263 @@ function renderSpectator(st) {
     $('tk-gui-close').hidden = !w;
   }
 }
+// ---- Standalone Server Bot: 1st-Person Bot Eye View (bot/eyeview.js): a light Three.js first-person scene of the bot's real server
+// surroundings (the nearby solid / hazard / water blocks of its world state, the opponent's hitbox + health bar, the held hotbar
+// item) with the same live AI crosshair, reach and gate HUD as the arena POV, and the Auto-Hunt / PPO combat state under it.
+const tke = { mode: localStorage.getItem('pvprl.tkview') || 'radar', ready: false, st: null, seq: -1, polling: false, pollAt: 0, init: false,
+  yaw: 0, pitch: 0, px: 0, py: 0, pz: 0, swing: 1, lmb: false, running: false, last: 0, memo: { key: '' }, w: 0, h: 0, origin: null };
+if (!['radar', 'eye', 'both'].includes(tke.mode)) tke.mode = 'radar';
+const tkeKinds = [{ color: 0x4a5f82, opacity: 0.85 }, { color: 0xff6a3d, opacity: 1 }, { color: 0x2e86ff, opacity: 0.55 }]; // solid | hazard | water
+
+function tkeInit() {
+  if (tke.ready) return;
+  tke.ready = true;
+  tke.renderer = new THREE.WebGLRenderer({ antialias: false });
+  tke.renderer.setClearColor(0x090d16);
+  tke.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  $('tk-eye').prepend(tke.renderer.domElement);
+  tke.scene = new THREE.Scene();
+  tke.cam = new THREE.PerspectiveCamera(POV_FOV, 1.6, 0.05, 80);
+  tke.cam.rotation.order = 'YXZ';
+  tke.scene.add(tke.cam);
+  tke.world = new THREE.Group();
+  tke.actors = new THREE.Group();
+  tke.scene.add(tke.world, tke.actors);
+  // floor reference grid under the bot so a flat void still reads as ground
+  tke.box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.6, 1.8, 0.6)), new THREE.LineBasicMaterial({ color: 0xff4757 }));
+  tke.box.visible = false;
+  tke.actors.add(tke.box);
+  tke.ring = new THREE.LineLoop(ringGeo, new THREE.LineBasicMaterial({ color: 0xff4757, transparent: true, opacity: 0.7 }));
+  tke.actors.add(tke.ring);
+  tke.others = [];
+  const mat = new THREE.LineBasicMaterial({ color: 0xff4757, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+  tke.vmMat = mat;
+  tke.vm = new THREE.Group();
+  tke.vm.renderOrder = 999;
+  tke.vmHold = new THREE.Group();
+  tke.vm.add(tke.vmHold);
+  tke.vmHold.add(at(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.1, 0.1, 0.42)), mat), 0, -0.02, 0.32));
+  tke.vmWeapons = {};
+  for (const [k, g] of Object.entries(vmGeos)) {
+    tke.vmWeapons[k] = new THREE.LineSegments(g, mat);
+    tke.vmHold.add(tke.vmWeapons[k]);
+  }
+  tke.vmShield = new THREE.LineLoop(hexGeo, mat);
+  tke.vmShield.position.set(-0.28, -0.04, -0.62);
+  tke.vmShield.scale.setScalar(0.55);
+  tke.vm.add(tke.vmShield);
+  tke.cam.add(tke.vm);
+  new ResizeObserver(tkeResize).observe($('tk-eye'));
+  tkeResize();
+}
+
+function tkeResize() {
+  if (!tke.ready) return;
+  const el = $('tk-eye');
+  const w = Math.max(1, el.clientWidth);
+  const h = Math.max(1, el.clientHeight);
+  if (w === tke.w && h === tke.h) return;
+  tke.w = w;
+  tke.h = h;
+  tke.renderer.setSize(w, h);
+  tke.cam.aspect = w / h;
+  tke.cam.updateProjectionMatrix();
+}
+
+/** Rebuild the block wireframes from a /api/takeover/world snapshot: one LineSegments per kind (solid / hazard / water). */
+function tkeBuildWorld(w) {
+  for (const o of [...tke.world.children]) {
+    tke.world.remove(o);
+    o.geometry.dispose();
+    o.material.dispose();
+  }
+  const cube = [[0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1], [1, 1, 0, 0, 1, 0], [1, 1, 0, 1, 0, 0], [1, 1, 0, 1, 1, 1],
+    [0, 1, 1, 0, 1, 0], [0, 1, 1, 1, 1, 1], [0, 1, 1, 0, 0, 1], [1, 0, 1, 1, 0, 0], [1, 0, 1, 0, 0, 1], [1, 0, 1, 1, 1, 1]];
+  const pos = [[], [], []];
+  const b = w.blocks;
+  for (let i = 0; i < b.length; i += 4) {
+    const kind = b[i + 3] >= 0 && b[i + 3] <= 2 ? b[i + 3] : 0;
+    const arr = pos[kind];
+    const x = b[i];
+    const y = b[i + 1];
+    const z = b[i + 2];
+    for (const [ax, ay, az, bx, by, bz] of cube) arr.push(x + ax, y + ay, z + az, x + ax + bx * (ax ? -1 : 1), y + ay + by * (ay ? -1 : 1), z + az + bz * (az ? -1 : 1));
+  }
+  pos.forEach((arr, kind) => {
+    if (!arr.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+    const k = tkeKinds[kind];
+    tke.world.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: k.color, transparent: k.opacity < 1, opacity: k.opacity })));
+  });
+  tke.origin = w.origin;
+  tke.seq = w.seq;
+}
+
+/** Poll the block snapshot (2 Hz, and only the delta check when nothing changed). */
+function tkePoll(now) {
+  if (tke.polling || now - tke.pollAt < 500) return;
+  tke.polling = true;
+  tke.pollAt = now;
+  fetch(`/api/takeover/world?seq=${tke.seq}`, { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      const w = j && j.world;
+      if (w && !w.unchanged && Array.isArray(w.blocks)) tkeBuildWorld(w);
+    })
+    .catch(() => {})
+    .finally(() => {
+      tke.polling = false;
+    });
+}
+
+const huntText = (st) => {
+  const h = st && st.hunt;
+  const rq = st && st.requeue;
+  return [
+    h && h.on ? (h.phase === 'approach' ? `hunting ${h.target} (${h.dist} blocks)` : h.phase === 'fight' ? `fighting ${h.target}` : 'searching for a player') : '',
+    rq && rq.enabled ? (rq.reconnecting ? 'reconnecting...' : rq.pending ? 're-queuing...' : rq.last || 'queue loop armed') : '',
+  ].filter(Boolean).join(' · ');
+};
+
+function setTkView(mode) {
+  tke.mode = ['radar', 'eye', 'both'].includes(mode) ? mode : 'radar';
+  localStorage.setItem('pvprl.tkview', tke.mode);
+  const eye = tke.mode !== 'radar';
+  $('tk-spec').dataset.view = tke.mode;
+  $('tk-radar-card').hidden = tke.mode === 'eye';
+  $('tk-eye-card').hidden = !eye;
+  document.querySelectorAll('[data-tk-view]').forEach((b) => {
+    const on = b.dataset.tkView === tke.mode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  tkeEnsure();
+}
+/** Create the eye-view renderer and start its loop, only while the Bot Takeover panel is open and an eye view is picked. */
+function tkeEnsure() {
+  if (tke.mode === 'radar' || !document.body.classList.contains('takeover-view')) return;
+  tkeInit();
+  requestAnimationFrame(tkeResize);
+  tkeStart();
+}
+document.querySelectorAll('[data-tk-view]').forEach((b) => b.addEventListener('click', () => setTkView(b.dataset.tkView)));
+
+/** The HUD half of the eye view, once per telemetry frame (the 3D half runs in tkeLoop). */
+function tkeUpdate(st) {
+  tke.st = st || null;
+  if (tke.mode === 'radar') return;
+  tkeEnsure();
+  if (!tke.ready) return;
+  const eye = st && st.eye;
+  const card = $('tk-eye-card');
+  $('tk-eye-sub').textContent = eye ? `${st.bot} · eye ${eye.eye_height} · ${eye.held || 'hand'}` : 'waiting for the bot';
+  const see = eye && eye.see ? eye.see : null;
+  drawStrip($('tk-eye-chips'), $('tk-eye-gate'), see, card, tke.memo);
+  if (!see) $('tk-eye-gate').textContent = eye ? 'NO OPPONENT' : 'NO TARGET YET';
+  drawReticle(RET_TK, see, tke.w || 1, tke.h || 1);
+  $('tk-eye-state').textContent = st ? [st.controller === 'brain' ? 'AI brain (PPO policy) drives' : 'You drive', huntText(st)].filter(Boolean).join(' · ') : '';
+  const hb = eye ? eye.hotbar : [];
+  const hk = hb.map((x) => `${x.name}${x.count}${x.active ? '*' : ''}`).join('|');
+  if (hk !== tke.hbKey) {
+    tke.hbKey = hk;
+    $('tk-eye-hotbar').innerHTML = hb.map((x) => `<div class="eye-slot${x.active ? ' on' : ''}" title="${esc(x.name ? `${x.name} x${x.count} (slot ${x.slot})` : `empty slot ${x.slot}`)}">${x.slot}<b>${x.name ? esc(x.name.slice(0, 8)) : '&nbsp;'}</b></div>`).join('');
+  }
+  const lmb = !!(st && st.keys && st.keys.lmb);
+  if (lmb && !tke.lmb) tke.swing = 0;
+  tke.lmb = lmb;
+  if (eye) tkePoll(performance.now());
+}
+
+function tkeFrame(dt) {
+  const st = tke.st;
+  const eye = st && st.eye;
+  if (!eye || !tke.origin) {
+    tke.renderer.render(tke.scene, tke.cam);
+    return;
+  }
+  const o = tke.origin;
+  const k = 1 - Math.exp(-dt * 18);
+  const tx = eye.x - o.x;
+  const ty = eye.y - o.y + EYE_HEIGHT;
+  const tz = eye.z - o.z;
+  if (!tke.init) {
+    Object.assign(tke, { px: tx, py: ty, pz: tz, yaw: eye.yaw, pitch: eye.pitch, init: true });
+  } else {
+    tke.px += (tx - tke.px) * k;
+    tke.py += (ty - tke.py) * k;
+    tke.pz += (tz - tke.pz) * k;
+    tke.yaw = lerpAngle(tke.yaw, eye.yaw, k);
+    tke.pitch += (clamp(eye.pitch, -1.55, 1.55) - tke.pitch) * k;
+  }
+  tke.cam.position.set(tke.px, tke.py, tke.pz);
+  tke.cam.rotation.set(tke.pitch, tke.yaw, 0);
+  const reticle = (eye.see && eye.see.reticle) || 'red';
+  const col = parseInt((RETICLE_COLORS[reticle] || RETICLE_COLORS.red).slice(1), 16);
+  // opponent hitbox (0.6 x 1.8, coloured like the reticle) + reach ring on the floor
+  const t = eye.target;
+  tke.box.visible = !!t;
+  tke.box.material.color.setHex(col);
+  if (t) tke.box.position.set(t.x - o.x, t.y - o.y + t.h / 2, t.z - o.z);
+  tke.ring.position.set(eye.x - o.x, eye.y - o.y + 0.03, eye.z - o.z);
+  tke.ring.scale.setScalar(eye.reach || 3.15);
+  tke.ring.material.color.setHex(col);
+  // the other players as grey boxes
+  const others = eye.others || [];
+  while (tke.others.length < others.length) {
+    const b = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(0.6, 1.8, 0.6)), new THREE.LineBasicMaterial({ color: 0x7a8aa3 }));
+    tke.actors.add(b);
+    tke.others.push(b);
+  }
+  tke.others.forEach((b, i) => {
+    b.visible = i < others.length;
+    if (i < others.length) b.position.set(others[i].x - o.x, others[i].y - o.y + 0.9, others[i].z - o.z);
+  });
+  // held-item viewmodel (swing arc + cooldown dip)
+  tke.swing = Math.min(1, tke.swing + dt / SWING_S);
+  const kind = eye.held_kind;
+  for (const [name, w3] of Object.entries(tke.vmWeapons)) w3.visible = name === (kind === 'bow' ? 'item' : kind) && kind !== 'hand' && kind !== 'shield';
+  const pose = viewmodelPose(tke.swing, eye.charge ?? 1, kind === 'axe' ? 'axe' : 'sword', performance.now() / 1000);
+  tke.vmHold.position.set(pose.x, pose.y, pose.z);
+  tke.vmHold.rotation.set(pose.rx, pose.ry, pose.rz);
+  tke.vmMat.color.setHex(col);
+  tke.vmShield.visible = kind === 'shield' || !!(st.keys && st.keys.rmb);
+  tke.renderer.render(tke.scene, tke.cam);
+  // opponent name + health bar over the head
+  const tag = $('tk-eye-tag');
+  if (t) {
+    const p = new THREE.Vector3(t.x - o.x, t.y - o.y + t.h + 0.35, t.z - o.z).project(tke.cam);
+    tag.hidden = p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1;
+    tag.style.left = `${(p.x * 0.5 + 0.5) * tke.w}px`;
+    tag.style.top = `${(-p.y * 0.5 + 0.5) * tke.h}px`;
+    const hp = t.hp === null || t.hp === undefined ? 20 : t.hp;
+    tag.firstChild.textContent = `${t.name} ${t.hp === null || t.hp === undefined ? '' : Math.ceil(hp)}`;
+    tag.querySelector('u').style.width = `${clamp(hp / 20, 0, 1) * 100}%`;
+  } else {
+    tag.hidden = true;
+  }
+}
+
+function tkeLoop(now) {
+  const visible = tke.mode !== 'radar' && tke.ready && document.body.classList.contains('takeover-view') && !document.hidden;
+  if (!visible) {
+    tke.running = false;
+    return;
+  }
+  const dt = Math.min(0.1, (now - tke.last) / 1000 || 0.016);
+  tke.last = now;
+  tkeResize();
+  tkeFrame(dt);
+  requestAnimationFrame(tkeLoop);
+}
+function tkeStart() {
+  if (tke.running || tke.mode === 'radar' || !tke.ready) return;
+  tke.running = true;
+  tke.last = performance.now();
+  requestAnimationFrame(tkeLoop);
+}
+document.addEventListener('visibilitychange', tkeStart);
+
 function drawRadar(list) {
   const c = $('tk-radar');
   const g = c.getContext('2d');
@@ -1959,6 +2497,7 @@ for (const [id, route] of [['tk-hunt', '/api/takeover/hunt'], ['tk-requeue', '/a
     }
   });
 }
+setTkView(tke.mode);
 fetch('/api/takeover', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((s) => {
   const v = s && Number(s.mouse_deg_per_px);
   if (v > 0) tk.degPerPx = v; // takeover.mouse_deg_per_px (config/settings.json)
@@ -3865,9 +4404,10 @@ renderer.setAnimationLoop(() => {
   prev = now;
   if (!view3dShown()) return; // a stage panel replaces the arena: no WebGL work
   updateFighters(dt);
-  if (camMode === 'follow') followTarget();
+  povUpdate(dt);
+  if (camMode === 'follow' && pov.mode !== 'pov') followTarget();
   controls.update();
-  renderer.render(scene, camera);
+  renderView(dt);
 });
 new ResizeObserver(resize).observe(view);
 boot();

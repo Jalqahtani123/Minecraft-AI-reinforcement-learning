@@ -760,6 +760,11 @@ class Manager {
     return this.mode === 'play' && this.play && this.play.takeover ? this.play.state() : null;
   }
 
+  /** Bot Eye View: the blocks around the standalone server bot (a snapshot; `since` = the seq the dashboard already has). */
+  takeoverWorld(since = null) {
+    return this.mode === 'play' && this.play && this.play.takeover && typeof this.play.worldSnapshot === 'function' ? this.play.worldSnapshot(since) : null;
+  }
+
   /** Virtual Controller input from the dashboard (keys, mouse look, clicks, hotbar, chat). */
   takeoverInput(msg) {
     return this._takeover().input(msg);

@@ -10,12 +10,16 @@
 // The Bot Spectator View shows a top-down radar of nearby players, the chat log and the open server GUI (click its slots).
 // Auto-Hunt Nearest Player (takeover.auto_hunt) lets the AI brain drive and walks it to the nearest real player first;
 // the Auto-Queue & Re-Match Macro Loop (takeover.auto_requeue) re-queues after a death and reconnects after a kick (bot/hunter.js).
+// The spectator view also has a 1st-Person Bot Eye View (bot/eyeview.js): state().eye is the bot's eye pose, opponent hitbox +
+// health, hotbar and the same live "What the AI sees" reticle model as the arena POV; worldSnapshot() the nearby blocks it draws.
 
 const O = require('./obs');
 const { PlaySession } = require('./play');
 const { blankEvents } = require('./arena');
 const log = require('./log');
 const { nearestPlayer, approachControls, radarEntries, windowSnapshot, RequeueLoop } = require('./hunter');
+const { scanWorld, eyeState } = require('./eyeview');
+const { Vec3 } = require('vec3');
 
 const DEG = Math.PI / 180;
 const KEYS = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint'];
@@ -409,7 +413,36 @@ class TakeoverSession extends PlaySession {
       radar: me ? radarEntries(me.position, me.yaw, this._players(agent), { radius: 48, isBot: (n) => this.isBotName(n) }) : [],
       chat: this.chatLog.slice(-CHAT_LOG),
       window: bot ? windowSnapshot(bot.currentWindow) : null,
+      eye: me ? this._eye(agent, me, target) : null,
     };
+  }
+
+  /** The bot's first-person view state (bot/eyeview.js): pose, opponent box + health, hotbar, the live perception model. */
+  _eye(agent, me, target) {
+    try {
+      const others = this._players(agent).filter((e) => e.position && me.position.distanceTo(e.position) <= 32);
+      return eyeState({
+        me, bot: agent.bot, target, others, agentSee: agent.perception(), combat: this.cfg.combat || {},
+        charge: agent.cooldownProgress(), targetHp: target ? agent.targetHp(target) : null, seq: this._world ? this._world.seq : 0,
+      });
+    } catch (e) {
+      log.warn(`bot eye view: ${e.message}`);
+      return null; // the dashboard frame never breaks
+    }
+  }
+
+  /** The nearby blocks around the bot (a light snapshot refreshed at most every 400 ms); `since` = the seq the page already has. */
+  worldSnapshot(since = null) {
+    const bot = this.agent && this.agent.bot;
+    const me = this.agent && this.agent.entity();
+    if (!bot || !me || typeof bot.blockAt !== 'function') return null;
+    const now = this._now();
+    if (!this._world || now - this._worldAt > 400) {
+      this._world = scanWorld((x, y, z) => bot.blockAt(new Vec3(x, y, z)), me.position);
+      this._worldAt = now;
+    }
+    if (since !== null && Number(since) === this._world.seq) return { seq: this._world.seq, unchanged: true };
+    return this._world;
   }
 }
 
