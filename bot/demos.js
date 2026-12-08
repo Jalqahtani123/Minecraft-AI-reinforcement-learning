@@ -170,6 +170,21 @@ class HumanDemoRecorder {
     else if (s.obs.length >= this.cfg.max_frames) this.finish(name, 'time');
   }
 
+  /** A pair recorded elsewhere - Bot Takeover: the bot's OWN observation and the action of the person driving it - in the same
+   *  file format (written by finish(), split at demos.max_frames). Independent of the Learn From My Duels switch. */
+  pushPair(name, obs, act, extra = {}) {
+    if (!Array.isArray(obs) || obs.length !== O.OBS_DIM || !Array.isArray(act) || act.length !== 9) return false;
+    let s = this.sessions.get(name);
+    if (!s) {
+      s = { bot: extra.botName || null, started: extra.now || Date.now(), obs: [], act: [], last: null, source: extra.source || null };
+      this.sessions.set(name, s);
+    }
+    s.obs.push(obs);
+    s.act.push(act);
+    if (s.act.length >= this.cfg.max_frames) this.finish(name, 'time');
+    return true;
+  }
+
   /** Writes one duel: the last observation has no action yet and is dropped. Returns the file or null. */
   finish(name, reason = 'end') {
     const s = this.sessions.get(name);
@@ -182,6 +197,7 @@ class HumanDemoRecorder {
     const demo = {
       version: 1,
       kind: 'human_demo',
+      ...(s.source ? { source: s.source } : {}),
       player: name,
       bot: s.bot,
       started_at: new Date(s.started).toISOString(),

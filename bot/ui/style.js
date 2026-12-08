@@ -321,7 +321,8 @@ body.match-mode #btn-save, body.match-mode #arena-ctl, body.match-mode .slider:h
 /* Stage panels (Screen Control, the 1v1 Match setup): take the place of the 3D view (the arena canvas and its HUD are hidden,
    never covered) */
 body.screen-view #scene, body.screen-view #labels, body.screen-view #flashes, body.screen-view #hud-left,
-body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.match-view #hud-left { display: none; }
+body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.match-view #hud-left,
+body.takeover-view #scene, body.takeover-view #labels, body.takeover-view #flashes, body.takeover-view #hud-left { display: none; }
 .stage-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px;
   background: radial-gradient(1200px 500px at 50% -10%, rgba(56, 214, 240, .06), transparent 60%), var(--bg); }
 .stage-panel[hidden] { display: none; }
@@ -338,6 +339,33 @@ body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.
 #screen-debug[hidden] { display: none; }
 .screen-preview:has(#screen-debug[hidden]) { aspect-ratio: 16 / 9; border: 1px dashed var(--line2, #333); border-radius: 8px; place-items: center; padding: 16px; text-align: center; }
 #screen-status { min-height: 1.2em; }
+/* Bot Takeover: Virtual Controller */
+.tk-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.tk-left { display: grid; gap: 10px; }
+.tk-pad { position: relative; aspect-ratio: 16 / 9; border: 1px dashed var(--line2, #333); border-radius: 10px; display: grid; place-items: center; padding: 16px; text-align: center;
+  color: var(--dim); font-size: 12px; cursor: crosshair; background: radial-gradient(400px 220px at 50% 50%, rgba(56, 214, 240, .07), transparent 70%), #05080f; outline: none; }
+.tk-pad:focus-visible, .tk-pad.locked { border: 1px solid var(--cyan, #38d6f0); box-shadow: 0 0 0 2px rgba(56, 214, 240, .25) inset; }
+.tk-pad.locked #tk-pad-note { visibility: hidden; }
+.tk-pad.brain { border-color: var(--green, #22c55e); }
+.tk-cross { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); pointer-events: none;
+  background: linear-gradient(#e5edf7, #e5edf7) center / 2px 100% no-repeat, linear-gradient(#e5edf7, #e5edf7) center / 100% 2px no-repeat; opacity: .8; }
+#tk-pad-note { max-width: 46ch; margin: 0; }
+.tk-hotbar { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+.tk-slot { display: grid; place-items: center; gap: 1px; padding: 6px 0; border-radius: 6px; border: 1px solid var(--line2, #333); background: var(--panel2); color: #e5edf7; font-weight: 700; font-size: 13px; cursor: pointer; min-width: 0; }
+.tk-slot small { font-size: 10px; font-weight: 500; color: var(--dim); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tk-slot.on { border-color: var(--cyan, #38d6f0); box-shadow: 0 0 0 1px var(--cyan, #38d6f0) inset; }
+.tk-right { display: grid; gap: 10px; }
+#tk-toggle.brain { background: var(--green, #22c55e); color: #04120a; }
+.tk-keys { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tk-key, .tk-mouse b { min-width: 34px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line2, #333); background: var(--panel2); color: var(--dim); font-weight: 700; font-size: 12px; text-align: center; }
+.tk-key { cursor: pointer; user-select: none; touch-action: none; }
+.tk-key.on, .tk-mouse b.on { background: var(--green, #22c55e); color: #04120a; border-color: var(--green, #22c55e); }
+.tk-mouse { display: inline-flex; gap: 6px; margin-left: auto; }
+.tk-chat { display: flex; gap: 6px; }
+.tk-chat input { flex: 1 1 auto; min-width: 0; }
+#takeover-status { min-height: 1.2em; }
+body.spectator #takeover-panel > .view-only { display: block; }
+@media (max-width: 900px) { .tk-body { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .screen-body { grid-template-columns: minmax(0, 1fr); } #stage-area:has(#drawer:not(.closed)) .stage-panel { right: 0; } }
 
 /* connection badge */

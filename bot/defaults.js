@@ -325,6 +325,10 @@ const CANONICAL_SETTINGS = deepFreeze({
     "finetune_lr": 0.0001,
     "finetune_kl_coef": 0.5
   },
+  "takeover": {
+    "record": false,
+    "mouse_deg_per_px": 0.15
+  },
   "controllers": [],
   "training": {
     "n_steps": 512,

@@ -178,6 +178,15 @@ function buildStartRequest(body = {}, brains = []) {
     }
     return req;
   }
+  if (mode === 'takeover') {
+    // Bot Takeover: one bot joins the server and YOU drive it from the dashboard; F7 hands it to the active brain (argmax).
+    const { host, port } = parseServer(body.server);
+    const kit = String(body.kit || 'sword').toLowerCase();
+    presetName(kit);
+    const req = { type: 'mode', mode: 'play', bots: 1, kit, host, port, takeover: true, source: 'dashboard' };
+    if (body.microsoft === true || body.microsoft === 'true' || body.microsoft === 'on') req.microsoft = true;
+    return req;
+  }
   if (mode === 'match') {
     // 1v1 Match (no training): inference only, deterministic; each team runs its own brain (or a baseline).
     const kit = String(body.kit || 'sword').toLowerCase();
@@ -491,6 +500,7 @@ class Viewer {
       reach: this.cfg.combat.reach,
       center,
       info: this.info,
+      takeover: this.takeoverState(),
       server_ready: m.serverReady !== false || m.localServer === 'off', // standalone: PaperMC starts when Training / Fight Bot is clicked
       local_server: m.localServer,
       launch: m.launch || 'idle',
@@ -499,6 +509,16 @@ class Viewer {
       fighters,
       flashes,
     };
+  }
+
+  /** Bot Takeover state for the dashboard (who drives, target, keys); null outside a takeover. Never breaks a frame. */
+  takeoverState() {
+    try {
+      const m = this.manager;
+      return m && typeof m.takeoverState === 'function' ? m.takeoverState() : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /**
@@ -656,6 +676,10 @@ class Viewer {
         if (!img || Date.now() - this.screenDebugAt > 5000) return send(res, 404, { error: 'No Screen Control preview yet: start Screen Control and focus Minecraft.' });
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': img.length });
         return res.end(img);
+      }
+      if (p === '/api/takeover') {
+        const t = this.cfg.takeover || {};
+        return send(res, 200, { takeover: this.takeoverState(), record: !!(this.manager && this.manager.takeoverRecord), mouse_deg_per_px: Number(t.mouse_deg_per_px) > 0 ? Number(t.mouse_deg_per_px) : 0.15 });
       }
       if (p === '/api/screen/keybinds') return send(res, 200, { ...(await this.screenKeybinds()), require_nameplate: !!(this.cfg.screen && this.cfg.screen.require_nameplate), profile: (this.cfg.screen && this.cfg.screen.profile) || 'tournament', fps: screenFps(this.cfg.screen && this.cfg.screen.fps), fps_choices: SCREEN_FPS });
       if (p === '/api/models' || p === '/api/brains') { // /api/brains: read-only alias
@@ -837,6 +861,47 @@ class Viewer {
             ? `speed 20x: lockstep turbo from ${r.tps} toward ${r.target} TPS (throttles to the highest rate every arena keeps up with)${r.lockstep ? '' : ' - pacer.lockstep is off: the bots still step at 20 Hz'}`
             : `speed ${r.preset}x (local server tick rate ${r.tps} TPS)`;
         return { speed: r.preset, tps: r.tps, target_tps: r.target, lockstep: !!r.lockstep, message };
+      }
+      case '/api/takeover/input': {
+        // Virtual Controller: keys, mouse look (degrees, +yaw = left), LMB click, RMB hold, hotbar 1-9, chat
+        if (typeof m.takeoverInput !== 'function') throw fail(409, 'Bot Takeover is not available here');
+        try {
+          return m.takeoverInput(body);
+        } catch (e) {
+          throw fail(e.status || 400, e.message);
+        }
+      }
+      case '/api/takeover/control': {
+        // F7: Turn On AI Brain / Take Back Control
+        const to = String(body.to || 'toggle');
+        if (!['brain', 'human', 'toggle'].includes(to)) throw fail(400, 'to must be brain, human or toggle');
+        let st;
+        try {
+          st = m.takeoverControl(to);
+        } catch (e) {
+          throw fail(e.status || 400, e.message);
+        }
+        return {
+          takeover: st,
+          message: st.controller === 'brain'
+            ? `AI brain in control of ${st.bot} (deterministic, Smart Swing Gate on). Press F7 to take back control.`
+            : `You drive ${st.bot} again: every key the brain held was released. Press F7 to hand it to the AI brain.`,
+        };
+      }
+      case '/api/takeover/record': {
+        // Record Takeover Into My Duels: the bot's own observation + your action -> replays/human_demos/ (saved, live)
+        const on = body.enabled === true || body.enabled === 'true';
+        updateSettings(this.settingsFile, (s) => {
+          s.takeover = { ...(s.takeover || {}), record: on };
+        });
+        if (this.cfg.takeover) this.cfg.takeover.record = on;
+        if (typeof m.setTakeoverRecord === 'function') m.setTakeoverRecord(on);
+        return {
+          record: on,
+          message: on
+            ? 'Record Takeover Into My Duels on: every step you drive is saved to replays/human_demos/ for Fine-Tune on My Duels (saved)'
+            : 'Takeover recording off (saved)',
+        };
       }
       case '/api/demos/learn': {
         // Learn From My Duels (Fight Bot): record the human's moves into replays/human_demos/ (off by default)
@@ -1088,7 +1153,7 @@ class Viewer {
         const label = {
           train: 'Starting the learning cycle',
           match: `Starting a ${msg.team_size}v${msg.team_size} match on ${where}: Red ${msg.red_brain || 'active brain'} vs Blue ${msg.blue_brain || 'active brain'} (no training)`,
-          play: `Sending ${msg.bots} MC-RL-bot bot(s) to ${msg.host}:${msg.port}`,
+          play: msg.takeover ? `Bot Takeover: sending your bot to ${msg.host}:${msg.port} - you drive it, F7 hands it to the AI brain` : `Sending ${msg.bots} MC-RL-bot bot(s) to ${msg.host}:${msg.port}`,
           screen: 'Starting Screen Control',
         }[msg.mode];
         return { message: `${label}...` };

@@ -159,6 +159,61 @@ module.exports = String.raw`<!doctype html>
       <div id="screen-status" class="status" role="status"></div>
     </section>
 
+    <!-- Bot Takeover: Fight Bot > BOT TAKEOVER opens it. Like Screen Control it takes the place of the 3D view while open (never on
+         top of it). You drive the bot with the Virtual Controller; F7 hands it to the AI brain and takes it back. -->
+    <section id="takeover-panel" class="stage-panel" aria-labelledby="takeover-title" hidden>
+      <div class="screen-head">
+        <h2 id="takeover-title">Bot Takeover</h2>
+        <div class="screen-live">
+          <div class="pill"><label>F7</label><b id="tk-who">not connected</b></div>
+          <div class="pill"><label>Target</label><b id="tk-target">--</b></div>
+          <div class="pill"><label>Bot</label><b id="tk-bot">--</b></div>
+        </div>
+        <button type="button" class="ghost" id="takeover-close" title="Back to the 3D arena view (the takeover keeps running)">Arena view</button>
+      </div>
+      <p class="view-only hint">View-only: you are watching as a spectator. Enter the Host PIN in <b>Share &amp; View</b> to drive the bot.</p>
+      <div class="tk-body">
+        <div class="tk-left">
+          <div id="tk-pad" class="tk-pad" tabindex="0" role="application" aria-label="Virtual Controller mouse pad: click to capture the mouse">
+            <i class="tk-cross" aria-hidden="true"></i>
+            <p id="tk-pad-note">Click here to drive: the mouse looks around, left click attacks, right click raises the shield / uses the item. Esc frees the mouse.</p>
+          </div>
+          <div class="tk-hotbar" id="tk-hotbar" role="group" aria-label="Hotbar slots 1-9">
+            <button type="button" class="tk-slot" data-slot="1" title="Hotbar 1: Sword (key 1)">1<small>Sword</small></button>
+            <button type="button" class="tk-slot" data-slot="2" title="Hotbar 2: Axe (key 2)">2<small>Axe</small></button>
+            <button type="button" class="tk-slot" data-slot="3" title="Hotbar 3: Bow (key 3)">3<small>Bow</small></button>
+            <button type="button" class="tk-slot" data-slot="4" title="Hotbar 4: Wind (key 4)">4<small>Wind</small></button>
+            <button type="button" class="tk-slot" data-slot="5" title="Hotbar 5: Pearl (key 5)">5<small>Pearl</small></button>
+            <button type="button" class="tk-slot" data-slot="6" title="Hotbar 6: Web (key 6)">6<small>Web</small></button>
+            <button type="button" class="tk-slot" data-slot="7" title="Hotbar 7: Apple (key 7)">7<small>Apple</small></button>
+            <button type="button" class="tk-slot" data-slot="8" title="Hotbar 8: Heal (key 8)">8<small>Heal</small></button>
+            <button type="button" class="tk-slot" data-slot="9" title="Hotbar 9: Buff (key 9)">9<small>Buff</small></button>
+          </div>
+        </div>
+        <div class="tk-right panel">
+          <button type="button" class="giant" id="tk-toggle" aria-keyshortcuts="F7">Turn On AI Brain [F7]</button>
+          <label class="check"><input type="checkbox" id="tk-record"> Record Takeover Into My Duels (the bot's view + your moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
+          <div class="tk-keys" role="group" aria-label="Movement keys">
+            <button type="button" class="tk-key" data-key="forward" aria-pressed="false">W</button>
+            <button type="button" class="tk-key" data-key="left" aria-pressed="false">A</button>
+            <button type="button" class="tk-key" data-key="back" aria-pressed="false">S</button>
+            <button type="button" class="tk-key" data-key="right" aria-pressed="false">D</button>
+            <button type="button" class="tk-key" data-key="jump" aria-pressed="false">Space</button>
+            <button type="button" class="tk-key" data-key="sneak" aria-pressed="false">Shift</button>
+            <button type="button" class="tk-key" data-key="sprint" aria-pressed="false" title="Sprint is R here: Ctrl+W would close the browser tab">R sprint</button>
+            <span class="tk-mouse" aria-label="Mouse buttons"><b id="tk-lmb">LMB</b><b id="tk-rmb">RMB</b></span>
+          </div>
+          <form id="tk-chat-form" class="tk-chat" autocomplete="off">
+            <input id="tk-chat" maxlength="256" spellcheck="false" placeholder="Chat as the bot (T or Enter to type)" aria-label="Chat message">
+            <button type="submit" class="ghost">Send</button>
+          </form>
+          <button type="button" class="ghost" id="tk-stop">Stop (the bot leaves)</button>
+          <p class="hint">W A S D move &middot; Space jump &middot; Shift sneak &middot; R sprint (hold) &middot; 1-9 hotbar &middot; <kbd class="f8k">F7</kbd> AI brain on / off &middot; T chat. While the AI brain drives, your keys are ignored (chat still works).</p>
+          <div id="takeover-status" class="status" role="status"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- 1v1 Match setup: the top-bar 1v1 Match button (or --mode match) opens it straight away. Like Screen Control it takes the
          place of the 3D view while open (never on top of it); the match itself plays in the arena view with the score in the HUD. -->
     <section id="match-panel" class="stage-panel" aria-labelledby="match-title" hidden>
@@ -538,6 +593,7 @@ module.exports = String.raw`<!doctype html>
       <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Brains &amp; Skills."><input type="checkbox" id="fight-learn"> Learn From My Duels
         (record my moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
       <button type="submit" class="giant">JOIN &amp; FIGHT</button>
+      <button type="button" class="ghost" id="btn-takeover" title="One bot joins this server and you drive it from the dashboard's Virtual Controller; F7 hands it to the AI brain and takes it back">BOT TAKEOVER (drive it yourself, F7 = AI brain)</button>
       <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). For a Singleplayer world:
         Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
     </form>

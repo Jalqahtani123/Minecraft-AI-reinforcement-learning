@@ -51,7 +51,7 @@ def _notice(bridge, text, level="error") -> None:
     bridge.notify({"type": "notice", "level": level, "text": text})
 
 
-HELLO_KEYS = ("host", "port", "kit", "microsoft")
+HELLO_KEYS = ("host", "port", "kit", "microsoft", "takeover")
 
 
 def screen_step(screen):

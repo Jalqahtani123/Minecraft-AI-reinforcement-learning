@@ -2,6 +2,7 @@
 
 const { Arena } = require('./arena');
 const { PlaySession } = require('./play');
+const { TakeoverSession } = require('./takeover');
 const { Referee, NullReferee } = require('./referee');
 const { Viewer } = require('./viewer');
 const { VARIANTS, ARENA_VARIANTS } = require('./opponents');
@@ -41,6 +42,8 @@ class Manager {
     this.playBots = validateTeamSize(opts.bots || 1);
     this.kit = presetName(cfg.kit.preset);
     this.play = null;
+    this.takeover = false; // Bot Takeover: the Fight Bot session is one bot that you drive until F7 hands it to the brain
+    this.takeoverRecord = !!(cfg.takeover && cfg.takeover.record); // Record Takeover Into My Duels
     this.target = null; // {host, port, auth} for play; null = the configured server
     this.matchTarget = null; // 1v1 Match: {host, port} of the server to connect to; null = Localhost Only (local PaperMC arena)
     this.notice = null; // last problem shown in the dashboard banner {level, text, t}
@@ -198,7 +201,7 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed, takeover }) {
     if (kit) this.setKit(kit);
     this.evaluating = !!evaluate; // 50-Match Pro Gauntlet: every arena plays (the Auto Arena Optimizer stays out of the exam)
     this.ctrlSeed = Number.isFinite(Number(seed)) && seed !== null && seed !== undefined ? Number(seed) : null; // fixed-seed stability benchmark
@@ -213,6 +216,10 @@ class Manager {
       });
     }
     if (bots) this.playBots = validateTeamSize(bots);
+    if (mode === 'play') {
+      this.takeover = !!takeover;
+      if (this.takeover) this.playBots = 1;
+    }
     if (mode === 'play' && !this.external) {
       const next = host ? { host: String(host), port: Number(port) || 25565, auth: microsoft ? 'microsoft' : 'offline' } : null;
       this.target = next && !this.isHomeServer(next) ? next : null;
@@ -246,7 +253,9 @@ class Manager {
       if (this.matchTarget) return !!(this.play && this.play.active && this.play.targetKey === this._matchKey());
       return !this.play && this.arenas.length > 0 && this.arenas.every((a) => a.started && a.mode === 'selfplay');
     }
-    if (mode === 'play') return !!(this.play && this.play.active && this.play.targetKey === this._targetKey() && this.play.agents.length === this.playBots);
+    if (mode === 'play') {
+      return !!(this.play && this.play.active && this.play.targetKey === this._targetKey() && this.play.agents.length === this.playBots && !!this.play.takeover === !!this.takeover);
+    }
     if (mode === 'screen') return this.mode === 'screen';
     return this.arenas.length > 0 && this.arenas.every((a) => a.started);
   }
@@ -293,13 +302,16 @@ class Manager {
       case 'play': {
         this.shutdownArenas();
         const key = this._targetKey();
-        if (this.play && (this.play.targetKey !== key || this.play.agents.length !== this.playBots)) await this._stopSolo();
+        if (this.play && (this.play.targetKey !== key || this.play.agents.length !== this.playBots || !!this.play.takeover !== !!this.takeover)) await this._stopSolo();
         if (!this.play) {
           const away = !!this.target;
-          this.play = new PlaySession(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
+          const Session = this.takeover ? TakeoverSession : PlaySession;
+          this.play = new Session(this._targetCfg(), away ? new NullReferee() : this.referee, (u) => this.isBotName(u), {
             external: this.external || away,
             bots: this.playBots,
             kit: this.kit,
+            record: this.takeoverRecord,
+            demos: this.demos,
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
             onProblem: (text, level) => this.report(text, level),
           });
@@ -677,7 +689,7 @@ class Manager {
       const meta = brains ? { red: brains.red && brains.red.brain, blue: brains.blue && brains.blue.brain } : {};
       if (this.play && (this.mode === 'play' || this.mode === 'match')) {
         if (results[0] && results[0].ready) this.replays.step(this.mode === 'match' ? 'match' : 'fight', this.play.telemetry(), null, { ...meta, server: true });
-        if (this.mode === 'play' && this.demos && this.demos.enabled) this.demos.step(this.play);
+        if (this.mode === 'play' && !this.play.takeover && this.demos && this.demos.enabled) this.demos.step(this.play);
       } else if (this.mode === 'match' && this.arenas[0]) {
         const a = this.arenas[0];
         const r = results[0];
@@ -716,6 +728,39 @@ class Manager {
     });
     this.pacer.record({ total, acked, ms, stepMs, ...cycle });
     this.optimizer.record(botSteps, swings, valid);
+  }
+
+  // ---- Bot Takeover (bot/takeover.js) ---------------------------------------------------
+  _takeover() {
+    if (this.mode !== 'play' || !this.play || !this.play.takeover) {
+      const err = new Error('Start Bot Takeover first (Fight Bot > BOT TAKEOVER): the bot has to join a server before you can drive it.');
+      err.status = 409;
+      throw err;
+    }
+    return this.play;
+  }
+
+  takeoverState() {
+    return this.mode === 'play' && this.play && this.play.takeover ? this.play.state() : null;
+  }
+
+  /** Virtual Controller input from the dashboard (keys, mouse look, clicks, hotbar, chat). */
+  takeoverInput(msg) {
+    return this._takeover().input(msg);
+  }
+
+  /** F7: 'brain' | 'human' | 'toggle'. */
+  takeoverControl(who) {
+    const s = this._takeover();
+    s.setController(who);
+    return s.state();
+  }
+
+  /** Record Takeover Into My Duels: saved by the viewer, applied live to a running takeover. */
+  setTakeoverRecord(on) {
+    this.takeoverRecord = !!on;
+    if (this.play && this.play.takeover) this.play.setRecord(this.takeoverRecord);
+    return this.takeoverRecord;
   }
 
   // ---- commands (terminal / dashboard / chat all end up here or in Python) ---------------

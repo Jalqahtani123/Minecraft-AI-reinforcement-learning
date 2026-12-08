@@ -1137,6 +1137,7 @@ let lastViewMode = null;
 let screenWanted = null; // null until the first frame: then --mode screen (launch = 'screen') opens the panel directly
 let launchSeen = false; // the launcher's view (train / screen / match) is applied once, on the first frame
 let matchWanted = false; // the 1v1 Match setup panel is open
+let takeoverWanted = false; // the Bot Takeover panel (Virtual Controller) is open
 
 function applyAccess(a) {
   if (!a) return;
@@ -1215,9 +1216,21 @@ function markMode(mode) {
     b.setAttribute('aria-pressed', String(b.dataset.go === on));
   });
 }
+/** Bot Takeover panel on / off: like Screen Control it takes the place of the 3D view (the arena canvas is hidden). */
+function setTakeoverView(on) {
+  takeoverWanted = on;
+  if (on && screenWanted) setScreenView((screenWanted = false));
+  if (on && matchWanted) setMatchView(false);
+  if (!on) tkReleaseAll();
+  if (document.body.classList.contains('takeover-view') === on) return;
+  document.body.classList.toggle('takeover-view', on);
+  $('takeover-panel').hidden = !on;
+  requestAnimationFrame(resize);
+}
 /** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
 function setScreenView(on) {
   if (on && matchWanted) setMatchView(false);
+  if (on && takeoverWanted) setTakeoverView(false);
   markMode(run.mode);
   if (document.body.classList.contains('screen-view') === on) return;
   document.body.classList.toggle('screen-view', on);
@@ -1229,6 +1242,7 @@ function setScreenView(on) {
 function setMatchView(on) {
   matchWanted = on;
   if (on && screenWanted) setScreenView((screenWanted = false));
+  if (on && takeoverWanted) setTakeoverView(false);
   markMode(run.mode);
   if (document.body.classList.contains('match-view') === on) return;
   document.body.classList.toggle('match-view', on);
@@ -1295,6 +1309,7 @@ $('fight-learn').addEventListener('change', async () => {
  *  screen opens the Screen Control panel, --mode match the 1v1 Match panel. */
 function updateView(fr) {
   const idle = fr.mode === 'idle';
+  showTakeover(fr.takeover || null);
   if (!launchSeen) {
     launchSeen = true;
     if (fr.launch === 'match' && idle) openMatch();
@@ -1440,7 +1455,8 @@ async function startMode(body, label, where = 'quick-status') {
     const r = await post('/api/start', body);
     status(where, r.message || 'started', 'ok');
     if (where !== 'quick-status') status('quick-status', r.message || 'started', 'ok');
-    if (body.mode === 'fight') $('fight-dialog').hidden = true;
+    if (body.mode === 'fight' || body.mode === 'takeover') $('fight-dialog').hidden = true;
+    if (body.mode === 'takeover') setTakeoverView(true);
   } catch (e) {
     status(where, e.message, 'err');
     if (where !== 'quick-status') status('quick-status', e.message, 'err');
@@ -1464,6 +1480,177 @@ $('fight-form').addEventListener('submit', (e) => {
   startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit'), microsoft },
     `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
 });
+$('btn-takeover').addEventListener('click', () => {
+  const f = new FormData($('fight-form'));
+  const microsoft = f.get('microsoft') === 'on';
+  startMode({ mode: 'takeover', server: f.get('server'), kit: f.get('kit'), microsoft },
+    `Bot Takeover: sending your bot to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
+});
+// ---- Bot Takeover: Virtual Controller (keys, pointer-lock mouse look, LMB / RMB, hotbar 1-9, chat) and F7 ----
+// sprint is R, not Ctrl: Ctrl+W closes the browser tab and no page can stop that
+const TK_KEYS = { KeyW: 'forward', KeyS: 'back', KeyA: 'left', KeyD: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', KeyR: 'sprint' };
+const tk = { keys: {}, dyaw: 0, dpitch: 0, degPerPx: 0.15, state: null, rmb: false };
+function tkLive() {
+  return takeoverWanted && !!tk.state && tk.state.active !== false;
+}
+function tkSend(msg) {
+  if (!tkLive()) return;
+  fetch('/api/takeover/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(msg) }).catch(() => {});
+}
+function tkKey(name, on) {
+  if (!!tk.keys[name] === on) return;
+  tk.keys[name] = on;
+  const b = document.querySelector(`.tk-key[data-key="${name}"]`);
+  if (b) b.setAttribute('aria-pressed', String(on));
+  tkSend({ keys: { [name]: on } });
+}
+function tkReleaseAll() {
+  const keys = {};
+  for (const k of Object.keys(tk.keys)) if (tk.keys[k]) keys[k] = false;
+  tk.keys = {};
+  tk.dyaw = tk.dpitch = 0;
+  if (Object.keys(keys).length || tk.rmb) tkSend({ keys, rmb: false });
+  tk.rmb = false;
+  if (document.pointerLockElement === $('tk-pad')) document.exitPointerLock();
+}
+async function tkToggle() {
+  try {
+    const r = await post('/api/takeover/control', { to: 'toggle' });
+    tk.keys = {};
+    status('takeover-status', r.message, 'ok');
+    showTakeover(r.takeover);
+  } catch (e) {
+    status('takeover-status', e.message, 'err');
+  }
+}
+setInterval(() => { // mouse look: one message per ~33 ms with everything moved since
+  if (!tk.dyaw && !tk.dpitch) return;
+  const look = { dyaw: Math.round(tk.dyaw * 100) / 100, dpitch: Math.round(tk.dpitch * 100) / 100 };
+  tk.dyaw = tk.dpitch = 0;
+  tkSend({ look });
+}, 33);
+$('tk-pad').addEventListener('click', () => {
+  if (document.pointerLockElement !== $('tk-pad')) $('tk-pad').requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  const on = document.pointerLockElement === $('tk-pad');
+  $('tk-pad').classList.toggle('locked', on);
+  if (!on && tk.rmb) {
+    tk.rmb = false;
+    tkSend({ rmb: false });
+  }
+});
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== $('tk-pad')) return;
+  tk.dyaw -= e.movementX * tk.degPerPx; // mouse right = turn right (-yaw), mouse up = look up (+pitch)
+  tk.dpitch -= e.movementY * tk.degPerPx;
+});
+$('tk-pad').addEventListener('mousedown', (e) => {
+  if (document.pointerLockElement !== $('tk-pad')) return;
+  e.preventDefault();
+  if (e.button === 0) tkSend({ lmb: true });
+  if (e.button === 2 && !tk.rmb) {
+    tk.rmb = true;
+    tkSend({ rmb: true });
+  }
+});
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 2 && tk.rmb) {
+    tk.rmb = false;
+    tkSend({ rmb: false });
+  }
+});
+$('tk-pad').addEventListener('contextmenu', (e) => e.preventDefault());
+document.querySelectorAll('.tk-key').forEach((b) => {
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    tkKey(b.dataset.key, true);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => tkKey(b.dataset.key, false));
+});
+document.querySelectorAll('.tk-slot').forEach((b) => b.addEventListener('click', () => tkSend({ slot: Number(b.dataset.slot) })));
+document.addEventListener('keydown', (e) => {
+  if (!takeoverWanted) return;
+  if (e.key === 'F7') {
+    e.preventDefault();
+    if (!e.repeat) tkToggle();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts stay the browser's
+  if (e.target && e.target.closest && e.target.closest('input, select, textarea')) return; // typing in the chat box
+  if ((e.code === 'KeyT' || e.code === 'Enter') && !e.repeat) {
+    e.preventDefault();
+    if (document.pointerLockElement) document.exitPointerLock();
+    $('tk-chat').focus();
+    return;
+  }
+  const slot = /^Digit([1-9])$/.exec(e.code);
+  if (slot) {
+    e.preventDefault();
+    if (!e.repeat) tkSend({ slot: Number(slot[1]) });
+    return;
+  }
+  const k = TK_KEYS[e.code];
+  if (!k) return;
+  e.preventDefault();
+  tkKey(k, true);
+});
+document.addEventListener('keyup', (e) => {
+  const k = TK_KEYS[e.code];
+  if (k && takeoverWanted) tkKey(k, false);
+});
+window.addEventListener('blur', () => {
+  if (takeoverWanted) tkReleaseAll(); // never leave a key held when the dashboard loses focus
+});
+$('tk-chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('tk-chat').value.trim();
+  if (!text) return;
+  tkSend({ chat: text });
+  $('tk-chat').value = '';
+  $('tk-chat').blur();
+});
+$('tk-toggle').addEventListener('click', tkToggle);
+$('tk-record').addEventListener('change', async () => {
+  try {
+    status('takeover-status', (await post('/api/takeover/record', { enabled: $('tk-record').checked })).message, 'ok');
+  } catch (e) {
+    $('tk-record').checked = !$('tk-record').checked;
+    status('takeover-status', e.message, 'err');
+  }
+});
+$('tk-stop').addEventListener('click', async () => {
+  tkReleaseAll();
+  try {
+    status('takeover-status', (await post('/api/stop', {})).message, 'ok');
+  } catch (e) {
+    status('takeover-status', e.message, 'err');
+  }
+});
+$('takeover-close').addEventListener('click', () => setTakeoverView(false));
+/** The takeover state of every frame: who drives, the target, the bot's keys and hotbar slot. */
+function showTakeover(st) {
+  tk.state = st || null;
+  const brain = !!(st && st.controller === 'brain');
+  $('tk-who').textContent = !st ? 'not connected' : brain ? 'AI BRAIN drives' : 'YOU drive';
+  $('tk-bot').textContent = st ? `${st.bot}${st.alive ? '' : ' (down)'}${st.hp === null || st.hp === undefined ? '' : ` | ${st.hp} HP`}` : '--';
+  $('tk-target').textContent = st && st.target ? `${st.target.name} | ${st.target.dist} blocks` : st ? 'no opponent nearby' : '--';
+  $('tk-toggle').textContent = brain ? 'Take Back Control [F7]' : 'Turn On AI Brain [F7]';
+  $('tk-toggle').classList.toggle('brain', brain);
+  $('tk-toggle').disabled = !st;
+  $('tk-pad').classList.toggle('brain', brain);
+  if (st && document.activeElement !== $('tk-record')) $('tk-record').checked = !!st.record;
+  const keys = (st && st.keys) || {};
+  const map = { forward: 'w', back: 's', left: 'a', right: 'd', jump: 'jump', sprint: 'sprint' };
+  document.querySelectorAll('.tk-key').forEach((b) => b.classList.toggle('on', !!keys[map[b.dataset.key]] || (!brain && !!tk.keys[b.dataset.key])));
+  $('tk-lmb').classList.toggle('on', !!keys.lmb);
+  $('tk-rmb').classList.toggle('on', !!keys.rmb);
+  document.querySelectorAll('.tk-slot').forEach((b) => b.classList.toggle('on', !!st && Number(b.dataset.slot) === st.slot));
+}
+fetch('/api/takeover', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((s) => {
+  const v = s && Number(s.mouse_deg_per_px);
+  if (v > 0) tk.degPerPx = v; // takeover.mouse_deg_per_px (config/settings.json)
+}).catch(() => {});
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
   startMode({ mode: 'screen' }, 'Starting Screen Control - focus Minecraft (F8 stops)', 'screen-status');
@@ -1514,6 +1701,7 @@ document.addEventListener('keydown', (e) => {
   if (modal) modal.hidden = true;
   else if (!$('drawer').classList.contains('closed')) setDrawer(false);
   else if (matchWanted) setMatchView(false);
+  else if (takeoverWanted && !document.pointerLockElement) setTakeoverView(false);
 });
 $('arenas').addEventListener('wheel', (e) => {
   const nav = e.currentTarget; // a vertical mouse wheel scrolls the arena strip sideways
