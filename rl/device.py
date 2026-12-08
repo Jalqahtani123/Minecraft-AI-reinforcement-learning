@@ -260,8 +260,52 @@ def select_device(preference: str, custom: str = "", quiet: bool = False, **kw) 
     return r
 
 
+MATMUL_PRECISIONS = ("highest", "high", "medium")
+DEFAULT_CPU_THREADS = 4
+
+
+def runtime_options(settings: dict | None) -> tuple[int, str]:
+    """(threads, matmul precision) from config/settings.json rl.cpu_threads (default 4, 1 .. this PC's cores) and
+    rl.matmul_precision (highest | high | medium, default high)."""
+    import os
+
+    rl = (settings or {}).get("rl") or {}
+    try:
+        threads = int(rl.get("cpu_threads", DEFAULT_CPU_THREADS))
+    except (TypeError, ValueError):
+        threads = DEFAULT_CPU_THREADS
+    threads = max(1, min(threads if threads > 0 else DEFAULT_CPU_THREADS, os.cpu_count() or 1))
+    prec = str(rl.get("matmul_precision", "high")).lower()
+    return threads, prec if prec in MATMUL_PRECISIONS else "high"
+
+
+def apply_runtime(settings: dict | None = None, torch_mod=None) -> dict:
+    """PyTorch CPU threads and float32 matmul precision ("high" lets CUDA / XPU use TF32 / bf16-accumulate kernels; the
+    weights stay float32). Never raises; returns what was applied."""
+    threads, prec = runtime_options(settings)
+    out = {"cpu_threads": None, "matmul_precision": None}
+    try:
+        torch = torch_mod if torch_mod is not None else _load_torch()
+    except Exception:
+        return out
+    try:
+        torch.set_num_threads(threads)
+        out["cpu_threads"] = threads
+    except Exception:
+        pass
+    setter = getattr(torch, "set_float32_matmul_precision", None)
+    if setter is not None:
+        try:
+            setter(prec)
+            out["matmul_precision"] = prec
+        except Exception:
+            pass
+    return out
+
+
 def get_device(settings: dict | None = None) -> str:
-    """Device string from config/settings.json compute_device / custom_device (float32, never crashes)."""
+    """Device string from config/settings.json compute_device / custom_device (float32, never crashes). Also applies
+    rl.cpu_threads / rl.matmul_precision (apply_runtime)."""
     import torch
 
     if settings is None:
@@ -269,6 +313,7 @@ def get_device(settings: dict | None = None) -> str:
 
         settings = load_settings()
     torch.set_default_dtype(torch.float32)
+    apply_runtime(settings, torch)
     return select_device(settings.get("compute_device", "auto"), settings.get("custom_device", "")).device
 
 

@@ -1,6 +1,8 @@
-"""Rolling training statistics, win rate and Elo. Dependency-free."""
+"""Rolling training statistics, win rate and Elo. Dependency-free and fail-safe: a malformed event, a non-finite reward or
+a bot count that changed (arena resize) never raises into the training loop (record_tick counts it in `errors`)."""
 from __future__ import annotations
 
+import math
 from collections import deque
 
 
@@ -24,6 +26,8 @@ class TrainingStats:
         self.elo = float(elo_start)
         self.elo_k = float(elo_k)
         self.opp_rating = float(elo_start)
+        self.errors = 0  # record_tick calls that could not be counted (never raised)
+        self.last_error: str | None = None
 
     def set_opponent_rating(self, rating: float) -> None:
         self.opp_rating = float(rating)
@@ -44,10 +48,32 @@ class TrainingStats:
     def record_tick(self, rewards, events_list, dones, winners=(), ratings=None) -> None:
         """Per-bot rewards/events/dones for one tick, plus each finished arena's winner
         ('red' = Team A, the learner; 'blue'; None for timeouts, stalemates and running arenas).
-        `ratings` (Pro League): per-arena opponent rating; None there = an unrated scripted opponent (no Elo, no win window)."""
+        `ratings` (Pro League): per-arena opponent rating; None there = an unrated scripted opponent (no Elo, no win window).
+        Never raises: statistics must not stop training."""
+        try:
+            self._record_tick(rewards, events_list, dones, winners, ratings)
+        except Exception as exc:  # noqa: BLE001 - fail safe
+            self.errors += 1
+            self.last_error = f"{type(exc).__name__}: {exc}"[:200]
+
+    def _grow(self, n: int) -> None:
+        """More bots than at start (arena resize): new per-bot slots."""
+        if n > len(self._running):
+            self._running.extend([0.0] * (n - len(self._running)))
+        if n > len(self._chain):
+            self._chain.extend([0] * (n - len(self._chain)))
+
+    def _record_tick(self, rewards, events_list, dones, winners=(), ratings=None) -> None:
+        rewards, events_list, dones = list(rewards), list(events_list), list(dones)
+        self._grow(len(rewards))
         swings = hits = early = 0
         for i, (r, ev, done) in enumerate(zip(rewards, events_list, dones)):
-            self._running[i] += float(r)
+            ev = ev if isinstance(ev, dict) else {}
+            try:
+                r = float(r)
+            except (TypeError, ValueError):
+                r = 0.0
+            self._running[i] += r if math.isfinite(r) else 0.0
             swings += 1 if ev.get("swing") else 0
             hits += 1 if ev.get("hit") else 0
             early += 1 if ev.get("early_swing") else 0

@@ -50,6 +50,9 @@ const log = require('./log');
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
 const SCREEN_FPS = [30, 60, 120, 144, 240]; // rl/screen_vision.py FPS_CHOICES (screen.fps)
 const DEBUG_WANTED_MS = 1000;
+const NO_CLIENT_POLL_MS = 250; // no dashboard connected: the broadcast loop only checks for one (no frame is built)
+const LIVE_MIN_MS = 1000 / 60; // duels / takeover stay within 20-60 Hz
+const LIVE_MAX_MS = 50;
 const STARTER_BRAIN = 'starter_brain'; // Initialize Starter Brain (POST /api/models/starter) while models/ has no brain
 const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v)) < Math.abs(best - Number(v)) ? c : best), 120); // the preview poll tells Python at most once a second that someone is watching (it encodes for 2 s)
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
@@ -219,6 +222,7 @@ class Viewer {
     this.screenDebugAt = 0;
     this.info = { elo: null, stage: '', win_rate: null, skill: cfg.play.skill, deterministic: false, sps: null };
     this.flashes = [];
+    this.broadcastStats = { full: 0, hud: 0, skipped: 0, bytes: 0 }; // frames sent per kind (broadcastPlan); `skipped` = no dashboard
     this.hitBuckets = []; // [{t (second), swings, hits, ticks, redHits}] over the last 60 s, all arenas
     this.arenaSeen = new Map(); // arena index -> last batched step (ms)
     this._sys = { t: 0, value: null, tpsAge: null, tpsT: 0, tps: null };
@@ -355,6 +359,8 @@ class Viewer {
     this.wss.on('error', (e) => log.warn(`dashboard telemetry: ${e.message}`));
     const onConnect = (ws) => {
       ws.on('error', () => {}); // an oversize / malformed inbound frame closes that socket; it must never be an uncaught exception
+      ws.view3d = true; // until the dashboard says otherwise ({"view": "hidden"}): older pages keep full frames
+      ws.on('message', (data) => this._clientMessage(ws, data));
       ws.send(JSON.stringify(this.frame(false)));
     };
     this.wss.on('connection', onConnect);
@@ -462,12 +468,16 @@ class Viewer {
     return out;
   }
 
-  frame(consume = true) {
+  /** One telemetry frame. `opts.hud`: HUD-only (no fighters / flashes: nothing for a hidden 3D view to draw, and the arena
+   *  telemetry is not even collected); `opts.hz`: the rate this frame is sent at (view_hz). */
+  frame(consume = true, opts = {}) {
     const m = this.manager;
-    const arena = m.currentArena();
+    const arena = opts.hud ? null : m.currentArena();
     let fighters = [];
     let center = null;
-    if (arena) {
+    if (opts.hud) {
+      /* HUD-only: the arena's last center is kept by the page */
+    } else if (arena) {
       fighters = arena.telemetry();
       center = arena.center;
     } else {
@@ -478,10 +488,11 @@ class Viewer {
         center = first ? { x: Math.round(first.x), y: Math.round(first.y), z: Math.round(first.z) } : null;
       }
     }
-    const flashes = this.flashes;
+    const flashes = opts.hud ? [] : this.flashes;
     if (consume) this.flashes = [];
     return {
       type: 'frame',
+      hud: !!opts.hud,
       t: Date.now(),
       mode: m.mode,
       paused: m.paused,
@@ -491,7 +502,7 @@ class Viewer {
       max_arenas: MAX_ARENAS,
       active_arenas: (m.arenas || []).filter((a) => a.isReady()).length,
       speed: m.speed,
-      view_hz: Math.round(1000 / this.broadcastInterval()),
+      view_hz: opts.hz !== undefined ? opts.hz : Math.round(1000 / this.broadcastInterval()),
       hit: this.hitStats(),
       sys: this.sys(),
       team_size: m.teamSize,
@@ -523,43 +534,92 @@ class Viewer {
   }
 
   /**
-   * How often the 3D view is serialised and sent (ms). Training at Speed 20x / Max: viewer.turbo_interval_ms (200 ms = 5 Hz),
-   * so Node's single event loop spends its time on the lockstep physics ticks and the step loop, not on JSON. 1v1 Match and
-   * Fight Bot: viewer.duel_interval_ms (33 ms = 30 Hz). Everything else (Training at 1x / 5x, idle): viewer.interval_ms
-   * (50 ms = 20 Hz). Replay Studio plays recorded frames in the browser and needs no broadcast.
+   * How often the 3D view is serialised and sent (ms) while a dashboard shows it. Training at Speed 20x / Max:
+   * viewer.turbo_interval_ms (200 ms = 5 Hz), so Node's single event loop spends its time on the lockstep physics ticks and the
+   * step loop, not on JSON. 1v1 Match, Fight Bot, Pro Gauntlet and tournaments: viewer.duel_interval_ms (33 ms = 30 Hz); Bot
+   * Takeover: viewer.takeover_interval_ms (20 ms = 50 Hz: the Virtual Controller feels direct). Both are kept within 20-60 Hz.
+   * Everything else (Training at 1x / 5x): viewer.interval_ms (50 ms = 20 Hz). Replay Studio plays recorded frames in the
+   * browser (requestAnimationFrame, interpolated) and needs no broadcast.
    */
   broadcastInterval() {
     const m = this.manager || {};
     const v = this.v || {};
     const pick = (x, d) => (Number.isFinite(Number(x)) && Number(x) > 0 ? Number(x) : d);
+    const live = (x) => Math.min(LIVE_MAX_MS, Math.max(LIVE_MIN_MS, x)); // 20-60 Hz
     const base = pick(v.interval_ms, 50);
-    if (m.mode === 'play' || m.mode === 'match' || m.mode === 'gauntlet' || m.mode === 'tournament') return pick(v.duel_interval_ms, 33);
+    if (m.mode === 'play' && m.takeover) return live(pick(v.takeover_interval_ms, 20));
+    if (m.mode === 'play' || m.mode === 'match' || m.mode === 'gauntlet' || m.mode === 'tournament') return live(pick(v.duel_interval_ms, 33));
     const training = m.mode && !['idle', 'screen'].includes(m.mode);
     if (training && (m.speed === 'max' || Number(m.speed) >= 20)) return Math.max(base, pick(v.turbo_interval_ms, 200));
     return base;
   }
 
+  /** Every connected dashboard socket. */
+  _clients() {
+    return [...(this.wss ? this.wss.clients : []), ...(this.wsSame ? this.wsSame.clients : [])].filter((ws) => ws.readyState === 1);
+  }
+
+  /**
+   * What the broadcast loop sends now:
+   *   none  no dashboard connected: 0 Hz, no frame is even built (the loop only looks for a new client every 250 ms)
+   *   hud   every dashboard has its 3D view hidden (a stage panel such as Screen Control / the Mode Guide is open, or the tab
+   *         is in the background), or nothing is running (idle): 0 Hz 3D, HUD-only frames at viewer.hud_interval_ms (250 ms =
+   *         4 Hz; at the takeover rate during a Bot Takeover, whose panel shows live state)
+   *   full  broadcastInterval()
+   */
+  broadcastPlan(clients = this._clients()) {
+    if (!clients.length) return { kind: 'none', interval: NO_CLIENT_POLL_MS, hz: 0 };
+    const m = this.manager || {};
+    const full = this.broadcastInterval();
+    const hz = (ms) => Math.round(1000 / ms);
+    const seen = clients.some((ws) => ws.view3d !== false);
+    if (seen && m.mode !== 'idle') return { kind: 'full', interval: full, hz: hz(full) };
+    const v = this.v || {};
+    const hud = m.mode === 'play' && m.takeover ? full : Math.max(full, Number(v.hud_interval_ms) > 0 ? Number(v.hud_interval_ms) : 250);
+    return { kind: 'hud', interval: hud, hz: hz(hud) };
+  }
+
+  /** A dashboard's own message: {"view": "3d" | "hidden"} (whether it shows the 3D arena). Anything else is ignored. */
+  _clientMessage(ws, data) {
+    try {
+      const msg = JSON.parse(String(data));
+      if (msg && (msg.view === '3d' || msg.view === 'hidden')) {
+        const was = ws.view3d !== false;
+        ws.view3d = msg.view === '3d';
+        if (!was && ws.view3d && ws.readyState === 1) ws.send(JSON.stringify(this.frame(false))); // the arena shows up at once
+      }
+    } catch (_) {
+      /* not JSON: ignored */
+    }
+  }
+
   _scheduleBroadcast() {
     if (this._stopped) return;
-    this.timer = setTimeout(() => {
-      try {
-        this.broadcast();
-      } catch (e) {
-        log.warn(`dashboard telemetry: ${e.message}`);
-      }
-      this._scheduleBroadcast();
-    }, this.broadcastInterval());
+    let wait = NO_CLIENT_POLL_MS;
+    try {
+      wait = this.broadcast().interval;
+    } catch (e) {
+      log.warn(`dashboard telemetry: ${e.message}`);
+    }
+    this.timer = setTimeout(() => this._scheduleBroadcast(), wait);
     if (this.timer.unref) this.timer.unref();
   }
 
+  /** One broadcast tick (see broadcastPlan); returns the plan, whose interval schedules the next one. */
   broadcast() {
-    const clients = [...(this.wss ? this.wss.clients : []), ...(this.wsSame ? this.wsSame.clients : [])];
-    if (!clients.length) {
+    const clients = this._clients();
+    const plan = this.broadcastPlan(clients);
+    const st = this.broadcastStats;
+    if (plan.kind === 'none') {
       this.flashes = [];
-      return;
+      st.skipped += 1;
+      return plan;
     }
-    const msg = JSON.stringify(this.frame());
-    for (const ws of clients) if (ws.readyState === 1) ws.send(msg);
+    const msg = JSON.stringify(this.frame(true, { hud: plan.kind === 'hud', hz: plan.hz }));
+    for (const ws of clients) ws.send(msg);
+    st[plan.kind] += 1;
+    st.bytes += msg.length * clients.length;
+    return plan;
   }
 
   /** What this visitor may do (sent with /api/state). The PIN is only ever shown to the host. */

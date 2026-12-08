@@ -43,19 +43,32 @@ class ObsDelay:
 
 
 class FrameStacker:
+    """The last n_stack observations per row, oldest first ([n, dim * n_stack] float32). Two pre-allocated buffers are
+    swapped on every push (no allocation per step, unlike np.roll): the array push() returns stays valid until the push
+    after the next one, so callers use it at once (inference) or copy it."""
+
     def __init__(self, n: int, dim: int, n_stack: int):
         self.dim = dim
-        self.stack = np.zeros((n, dim * n_stack), dtype=np.float32)
+        self._bufs = [np.zeros((n, dim * n_stack), dtype=np.float32) for _ in range(2)]
+        self._cur = 0
+
+    @property
+    def stack(self) -> np.ndarray:
+        return self._bufs[self._cur]
 
     def push(self, obs: np.ndarray) -> np.ndarray:
-        self.stack = np.roll(self.stack, -self.dim, axis=1)
-        self.stack[:, -self.dim :] = obs
-        return self.stack
+        src, dst = self._bufs[self._cur], self._bufs[1 - self._cur]
+        d = self.dim
+        if dst.shape[1] > d:
+            dst[:, :-d] = src[:, d:]
+        dst[:, -d:] = obs
+        self._cur = 1 - self._cur
+        return dst
 
     def reset_rows(self, rows) -> None:
         rows = np.asarray(rows, dtype=np.int64)
         if rows.size:
-            self.stack[rows] = 0.0
+            self._bufs[self._cur][rows] = 0.0
 
 
 def clamp_skill(value) -> int:

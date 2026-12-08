@@ -57,6 +57,8 @@
     "interval_ms": 50,
     "duel_interval_ms": 33,
     "turbo_interval_ms": 200,
+    "takeover_interval_ms": 20,
+    "hud_interval_ms": 250,
     "default_arena": 1,
     "open_browser": true
   },

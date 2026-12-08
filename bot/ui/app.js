@@ -312,6 +312,28 @@ let center = { x: 0, y: 0, z: 0 };
 let builtRadius = null;
 let reach = 3;
 
+// ---- 3D view visibility -> frame rate ---------------------------------------------------------------------------------
+// The server sends full 3D frames only while some dashboard shows the arena. This page says {"view": "hidden"} while a stage
+// panel (Screen Control, 1v1 Match setup, Bot Takeover, Mode Guide) takes the arena's place or the tab is in the background,
+// and {"view": "3d"} again when it comes back; meanwhile it gets HUD-only frames (fr.hud) and skips the WebGL render.
+let liveWs = null;
+let sentView = null;
+const STAGE_VIEWS = ['screen-view', 'match-view', 'takeover-view', 'guide-view'];
+function view3dShown() {
+  return !document.hidden && !STAGE_VIEWS.some((c) => document.body.classList.contains(c));
+}
+function reportView(force = false) {
+  const view = view3dShown() ? '3d' : 'hidden';
+  if (!liveWs || liveWs.readyState !== 1 || (view === sentView && !force)) return;
+  sentView = view;
+  try {
+    liveWs.send(JSON.stringify({ view }));
+  } catch (_) {
+    sentView = null;
+  }
+}
+document.addEventListener('visibilitychange', () => reportView());
+
 function applyFrame(fr) {
   if (wantArena !== null) {
     if (fr.arena !== wantArena) return; // a late frame of the previous arena must not repopulate the scene
@@ -324,6 +346,11 @@ function applyFrame(fr) {
     center = { x: 0, y: 0, z: 0 };
   }
   updateView(fr);
+  reportView();
+  if (fr.hud) {
+    updateHud(fr); // HUD-only frame: nothing for the (hidden) 3D view; fighters keep their last state
+    return;
+  }
   reach = fr.reach || 3;
   if (fr.center) center = fr.center;
   const geoKey = `${fr.radius}|${fr.arena_geo ? `${fr.arena_geo.height}|${fr.arena_geo.layout}` : ''}`;
@@ -662,7 +689,7 @@ function updateHud(fr) {
   }
   [...nav.querySelectorAll('button')].forEach((b, k) => b.classList.toggle('on', k + 1 === fr.arena));
 
-  for (const [team, el] of [['TeamA', $('team-a')], ['TeamB', $('team-b')]]) {
+  for (const [team, el] of fr.hud ? [] : [['TeamA', $('team-a')], ['TeamB', $('team-b')]]) {
     el.innerHTML = fr.fighters
       .filter((f) => f.team === team)
       .map((f) => {
@@ -1227,6 +1254,7 @@ function setTakeoverView(on) {
   document.body.classList.toggle('takeover-view', on);
   $('takeover-panel').hidden = !on;
   refreshGuide();
+  reportView();
   requestAnimationFrame(resize);
 }
 /** Screen Control panel on / off: it takes the place of the 3D view (the arena canvas is hidden, not covered). */
@@ -1239,6 +1267,7 @@ function setScreenView(on) {
   $('screen-panel').hidden = !on;
   if (on) loadScreenBinds();
   refreshGuide();
+  reportView();
   requestAnimationFrame(resize);
 }
 /** 1v1 Match setup panel on / off: like Screen Control it takes the place of the 3D view until a match starts. */
@@ -1251,6 +1280,7 @@ function setMatchView(on) {
   document.body.classList.toggle('match-view', on);
   $('match-panel').hidden = !on;
   refreshGuide();
+  reportView();
   requestAnimationFrame(resize);
 }
 // ---- Mode Guide (Simple mode, while idle) -------------------------------------------------------------------------------
@@ -1265,6 +1295,7 @@ function refreshGuide() {
   b.classList.toggle('guide-view', on);
   $('guide-panel').hidden = !on;
   if (!on) glowGo(null);
+  reportView();
   requestAnimationFrame(resize);
 }
 function glowGo(which) {
@@ -2630,6 +2661,8 @@ async function pingLoop() {
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
+    liveWs = ws;
+    reportView(true); // a reconnect starts at full 3D frames until told otherwise
     wsUp = true;
     renderConn();
     refreshSaveChip();
@@ -3194,6 +3227,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - prev) / 1000);
   prev = now;
+  if (!view3dShown()) return; // a stage panel replaces the arena: no WebGL work
   updateFighters(dt);
   if (camMode === 'follow') followTarget();
   controls.update();
