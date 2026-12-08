@@ -208,10 +208,13 @@ export function seeFromGeometry(me, list, combat = {}) {
   const yawDeg = yawErr * RAD2DEG;
   const pitchDeg = pitchErr * RAD2DEG;
   const inReach = dist3d <= reach;
+  // the gate aims at the hit capsule (feet + 0.25 to + 1.75, radius 0.38) with the distance-adaptive cone, as bot/mechanics.js
+  const capErr = capsuleErrDeg(me, en, dist);
+  const effCone = cone + 16 * clamp((2.2 - dist3d) / 1.6, 0, 1);
   let gate = 'ready';
   if (!inReach) gate = 'out_of_reach';
-  else if (Math.max(Math.abs(yawDeg), Math.abs(pitchDeg)) > cone) gate = 'off_aim';
-  else if (charge < minCharge) gate = 'charging';
+  else if (Math.max(Math.abs(capErr.yaw), Math.abs(capErr.pitch)) > effCone) gate = 'off_aim';
+  else if (charge < (dist3d < 2 && ray ? Math.min(minCharge, 0.85) : minCharge)) gate = 'charging';
   const rv = { x: en.vx || 0, y: en.vy || 0, z: en.vz || 0 };
   const yaw = me.yaw || 0;
   const vf = (-rv.x * Math.sin(yaw) - rv.z * Math.cos(yaw)) * 20;
@@ -220,10 +223,29 @@ export function seeFromGeometry(me, list, combat = {}) {
   return {
     dist: round(dist3d), yaw_err_deg: round(yawDeg, 10), pitch_err_deg: round(pitchDeg, 10), charge: round(charge),
     t_speed: round(Math.hypot(vf, vr), 10), t_vf: round(vf, 10), t_vr: round(vr, 10), t_vy: round(rv.y * 20, 10),
-    ray: ray, in_reach: inReach, reach, cone, min_charge: minCharge, gate,
+    ray: ray, in_reach: inReach, reach, cone: round(effCone, 10), base_cone: cone, min_charge: minCharge, gate,
     gate_label: { ready: 'SWING READY', out_of_reach: 'HELD: OUT OF REACH', off_aim: 'HELD: OFF CONE', charging: 'HELD: CHARGING' }[gate],
     gate_on: true, reticle: !inReach ? 'red' : ray ? 'green' : 'amber', hp: me.hp, t_hp: en.hp,
   };
+}
+
+/** Yaw / pitch error (degrees) to the nearest edge of the enemy's hit capsule (0 while the crosshair is over it). */
+function capsuleErrDeg(me, en, hd) {
+  const R = 0.38;
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const rel = wrap(Math.atan2(-(en.x - me.x), -(en.z - me.z)) - (me.yaw || 0));
+  const half = hd <= R ? Math.PI : Math.asin(R / hd);
+  const yaw = Math.abs(rel) <= half ? 0 : rel - Math.sign(rel) * half;
+  const end = (y) => {
+    const dy = y - (me.y + 1.62);
+    const d = Math.hypot(hd, dy);
+    return { ang: Math.atan2(dy, hd), pad: d <= R ? Math.PI / 2 : Math.asin(R / d) };
+  };
+  const lo = end(en.y + 0.25);
+  const hi = end(en.y + 1.75);
+  const p = me.pitch || 0;
+  const pitch = p < lo.ang - lo.pad ? lo.ang - lo.pad - p : p > hi.ang + hi.pad ? hi.ang + hi.pad - p : 0;
+  return { yaw: yaw * RAD2DEG, pitch: pitch * RAD2DEG };
 }
 
 /** Slab test: the crosshair ray against an enemy's 0.6 x 1.8 hitbox (grown by `margin`). */

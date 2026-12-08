@@ -84,9 +84,18 @@ CLOSE_BAND = (1.8, 3.2)
 CLOSE_ENGAGE_TICKS = 100
 # Crosshair lock (Aim & Crosshair): every tick the crosshair ray is on the enemy hitbox (`ray_on_hitbox`, the same field as the
 # observation) while the fight is live (<= SPACING_STALL_TICKS calm ticks) pays crosshair_lock_per_tick. Its round total is capped
-# at FACING_AWAY_BUDGET x |death_loss| (the UNMASKED weight, like the facing-away budget), so staring at a passive enemy can never
-# out-pay a win: 0.04 a tick stops after 4.0 per round (100 locked ticks), below half a win (7.5).
+# at min(CROSSHAIR_LOCK_CAP, FACING_AWAY_BUDGET x |death_loss|) (the UNMASKED weight, like the facing-away budget), so staring at a
+# passive enemy can never out-pay a win: 0.04 a tick stops after 3.0 per round (75 locked ticks), well below half a win (7.5).
 # on_target_hit_bonus is paid once per landed hit (hit_landed) whose crosshair ray was on the hitbox: no lucky edge-of-cone hits.
+CROSSHAIR_LOCK_CAP = 3.0
+# Mutual-passivity anti-stall breaker: when both fighters stand within MUTUAL_RANGE blocks for more than MUTUAL_GRACE_TICKS ticks
+# and neither lands a hit (this bot neither hit nor took damage), every further tick costs an escalating penalty, starting at
+# MUTUAL_STEP and growing by MUTUAL_STEP per second of the stand-off. It is paid through the passive-stall channel (the
+# passive_stall_per_s key and its Survival & Match category; off when that weight is 0 or frozen) and shares the facing-away round
+# budget, so it never costs more than dying. The 37 reward keys are unchanged.
+MUTUAL_RANGE = 4.2
+MUTUAL_GRACE_TICKS = 50
+MUTUAL_STEP = 0.02
 TICK_S = 0.05
 # Reward terms shown live in the dashboard's Telemetry tab: label -> the weight key that pays it.
 BREAKDOWN = {
@@ -116,6 +125,7 @@ class RewardCalculator:
         self._away: dict = {}  # slot -> facing-away penalty paid so far this round
         self._lock: dict = {}  # slot -> crosshair-lock reward paid so far this round
         self._calm: dict = {}  # slot -> engaged ticks since this bot last landed or took a hit (spacing stall window)
+        self._mutual: dict = {}  # slot -> ticks both fighters stood within MUTUAL_RANGE without a landed hit (anti-stall breaker)
         self._prev_dist: dict = {}  # slot -> distance to the enemy last tick (closing the gap is not stalling)
         self._round: dict = {}  # slot -> {term: reward paid so far this round} (for the Telemetry breakdown)
         self._done = {k: deque(maxlen=BREAKDOWN_EPISODES) for k in BREAKDOWN}  # finished rounds, per term
@@ -148,6 +158,7 @@ class RewardCalculator:
         self._away.pop(slot, None)
         self._lock.pop(slot, None)
         self._calm.pop(slot, None)
+        self._mutual.pop(slot, None)
         self._prev_dist.pop(slot, None)
         paid = self._round.pop(slot, None)
         if paid:  # fold the finished round into the rolling window
@@ -219,6 +230,18 @@ class RewardCalculator:
                         self._away[slot] = self._away.get(slot, 0.0) + pay
                     r += pay
                     self._note(slot, "passive_stall", pay)
+            if angle is not None and dist:  # mutual-passivity anti-stall breaker (see MUTUAL_RANGE)
+                fought = ev.get("hit") or ev.get("damage_taken", 0) > 0 or ev.get("win") or ev.get("death")
+                n = 0 if fought or dist > MUTUAL_RANGE else self._mutual.get(slot, 0) + 1
+                self._mutual[slot] = n
+                if n > MUTUAL_GRACE_TICKS and v["passive_stall_per_s"] < 0 and ok("passive_stall_per_s"):
+                    pay = -MUTUAL_STEP * (1 + (n - MUTUAL_GRACE_TICKS - 1) * TICK_S)
+                    room = budget + self._away.get(slot, 0.0)
+                    pay = max(pay, -max(room, 0.0))
+                    self._away[slot] = self._away.get(slot, 0.0) + pay
+                    if pay:
+                        r += pay
+                        self._note(slot, "passive_stall", pay)
         if (angle is not None and dist and closing and angle <= v["facing_away_angle_deg"]
                 and CLOSE_BAND[0] <= dist <= CLOSE_BAND[1] and self._calm.get(slot, 0) <= CLOSE_ENGAGE_TICKS
                 and ok("close_engagement_bonus")):
@@ -227,7 +250,7 @@ class RewardCalculator:
         if on_target and dist and ok("crosshair_lock_per_tick") and v["crosshair_lock_per_tick"] > 0 and (slot is None or self._calm.get(slot, 0) <= SPACING_STALL_TICKS):
             pay = v["crosshair_lock_per_tick"]
             if slot is not None:  # capped per round (see the crosshair lock note above)
-                pay = min(pay, max(budget - self._lock.get(slot, 0.0), 0.0))
+                pay = min(pay, max(min(budget, CROSSHAIR_LOCK_CAP) - self._lock.get(slot, 0.0), 0.0))
                 self._lock[slot] = self._lock.get(slot, 0.0) + pay
             if pay:
                 r += pay

@@ -74,6 +74,7 @@ const GROUPS = {
   F: 'Studio, server bot, exports, Roam / Hunter',
   H: 'Bot Eye View: POV, Split PiP, AI perception HUD, server bot',
   I: 'Phone layout, KIT presets, Brain X-Ray, 0.25x scrubber, League Mix',
+  J: 'Close-range unfreeze: gate, guardrails, banner, post-match fix',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -627,7 +628,7 @@ async function testE() {
 
 // ---- F: studio, standalone server bot, exports, Roam / Hunter -----------------------------------------------------------------
 const BEST = { combat: { max_swing_reach: 3.15, swing_aim_cone_deg: 20, min_attack_charge: 0.9, crit_timing_assist: false },
-  rewards: { missed_swing_penalty: -0.12, facing_away_angle_deg: 25, empty_jump_penalty: -0.02, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85 } };
+  rewards: { missed_swing_penalty: -0.12, facing_away_angle_deg: 40, empty_jump_penalty: -0.02, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85 } };
 
 async function testF() {
   const root = projectRoot('f');
@@ -1191,6 +1192,109 @@ async function testI() {
   }
 }
 
+// ---- J: close-range unfreeze ---------------------------------------------------------------------------------------------------
+async function testJ() {
+  const { Agent } = require('../bot/agent');
+  const { Vec3 } = require('vec3');
+  const root = projectRoot('j');
+  const red = eyeFighter('Red_01', 'TeamA', 0, 1, 0, seeModel({ dist: 1.0, cone: 32 }));
+  const blue = eyeFighter('Blue_01', 'TeamB', 0, 0, Math.PI, seeModel({}));
+  const arena = { telemetry: () => [red, blue], agents: () => [], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
+  const m = lightManager({ mode: 'selfplay', hasTrainer: () => true, launch: 'train', arenas: [arena], watchIndex: 1, currentArena: () => arena, arenaCount: () => 1, arenaSetting: 1, count: 1, report(text, level) { this.notice = { level, text, t: Date.now() }; } });
+  const d = await startViewer(root, m);
+  const RW = readJson(root, 'config', 'rewards.default.json');
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    await check('J', 'point-blank gate on a fighter: level crosshair at 0.8 blocks lands, a 45 degree strafe swings at 1.2 and is held at 2.8', () => {
+      const shot = (x, z) => {
+        const a = new Agent('Red_01', DEF, 'TeamA');
+        a.alive = true;
+        a.connected = true;
+        const calls = { attack: 0, swing: 0 };
+        a.bot = { entity: { position: new Vec3(0, 100, 0), yaw: 0, pitch: 0, velocity: new Vec3(0, 0, 0), onGround: true }, swingArm: () => calls.swing++, attack: () => calls.attack++, getControlState: () => false, setControlState() {}, clearControlStates() {}, deactivateItem() {} };
+        a.targetBlocking = () => false;
+        a.cooldownProgress = () => 1;
+        a._attack({ position: new Vec3(x, 100, z), velocity: new Vec3(0, 0, 0), username: 'Blue_01' }, 1000);
+        return `${a.lastGate || 'swing'}${calls.attack ? '+hit' : ''}`;
+      };
+      const s = Math.SQRT1_2;
+      const got = [shot(0, -0.8), shot(-1.2 * s, -1.2 * s), shot(-2.8 * s, -2.8 * s)];
+      return { ok: got[0] === 'swing+hit' && got[1].startsWith('swing') && got[2] === 'off_aim', detail: got.join(' / ') };
+    });
+    await pyShowcase('J', 'unfreeze', [], 120000);
+    await check('J', 'poisoned tuning over HTTP: GET /api/rewards lists it, POST /api/tuning/best clears it', async () => {
+      fs.writeFileSync(d.rewardsFile, JSON.stringify({ ...RW, empty_jump_penalty: -0.4, crosshair_lock_per_tick: 0.1, facing_away_angle_deg: 20 }));
+      const before = await d.get('/api/rewards');
+      const keys = before.json.poisoned.map((p) => p.key).join(',');
+      const fix = await d.post('/api/tuning/best', {});
+      const after = await d.get('/api/rewards');
+      return { ok: keys === 'empty_jump_penalty,crosshair_lock_per_tick,facing_away_angle_deg' && fix.status === 200 && !after.json.poisoned.length, detail: `${keys} -> ${after.json.poisoned.length} after Best (${fix.status})` };
+    });
+    await check('J', 'League Mix auto-activation: LEARN 4/6 with Stage Auto saves league.mix (your Off wins for the session)', async () => {
+      d.viewer.setInfo({ type: 'hud', curriculum: { index: 4, auto: true, of: 6 }, timesteps: 20000 });
+      const on = readJson(d.settingsFile).league.mix;
+      await d.post('/api/league/mix', { enabled: false });
+      d.viewer.setInfo({ type: 'hud', curriculum: { index: 5, auto: true, of: 6 }, timesteps: 400000 });
+      const stays = readJson(d.settingsFile).league.mix;
+      return { ok: on === true && stays === false && m.pushed.some((x) => x.source === 'league_mix_auto'), detail: `auto ${on}, after your Off ${stays}` };
+    });
+    if (!chromium) {
+      await check('J', 'Playwright not installed (or --no-browser): banner / Tale of the Tape browser checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const errors = [];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+    await check('J', 'poisoned banner on the training bar at 390 px: no sideways scroll, never over the arena; one click restores Best', async () => {
+      fs.writeFileSync(d.rewardsFile, JSON.stringify({ ...RW, empty_jump_penalty: -0.3 }));
+      await page.goto(`http://127.0.0.1:${d.port}/`);
+      await page.waitForSelector('#poison-bar:not([hidden])', { timeout: 15000 });
+      const g = await page.evaluate(() => {
+        const bar = document.getElementById('poison-bar').getBoundingClientRect();
+        const stage = document.getElementById('stage-area').getBoundingClientRect();
+        return { W: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth, overStage: bar.bottom > stage.top + 1 && bar.top < stage.bottom - 1, why: document.querySelector('#poison-bar .poison-why').textContent, warn: !document.getElementById('poison-warn').hidden };
+      });
+      await page.click('#poison-bar .poison-fix');
+      await page.waitForSelector('#poison-bar[hidden]', { state: 'attached', timeout: 8000 });
+      const saved = readJson(d.rewardsFile).empty_jump_penalty;
+      return { ok: g.scroll <= g.W && !g.overStage && /empty_jump_penalty -0.3/.test(g.why) && g.warn && saved === -0.02, detail: `scroll ${g.scroll}/${g.W}, over arena ${g.overStage}, restored ${saved}` };
+    });
+    await check('J', 'Tale of the Tape after a 1v1 Match: "0 swings: off-cone close strafe" + Apply Fix restores the 20 degree cone', async () => {
+      const s = readJson(d.settingsFile);
+      s.combat.swing_aim_cone_deg = 12;
+      fs.writeFileSync(d.settingsFile, JSON.stringify(s));
+      d.viewer.cfg.combat.swing_aim_cone_deg = 12;
+      const t = d.viewer.tape;
+      t.start('match', { red: { brain: 'alpha', label: 'alpha', elo: 1500 }, blue: { brain: 'beta', label: 'beta', elo: 1400 } });
+      for (let k = 0; k < 20; k++) t.feed([{ ready: true, red: [{ events: { held: 'off_aim', dist: 1.1 } }], blue: [{ events: { swing: true, hit: k % 2 === 0 } }] }]);
+      t.feed([{ ready: true, done: true, winner: 'blue', red: [{ events: {} }], blue: [{ events: {} }] }]);
+      t.finish();
+      await page.waitForSelector('#tape-dialog:not([hidden]) .tape-fix', { timeout: 8000 });
+      const line = await page.evaluate(() => document.querySelector('#tape-diag .td-row span').textContent);
+      const W = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      await page.click('#tape-diag .tape-fix');
+      await page.waitForFunction(() => document.querySelector('#tape-diag .tape-fix').textContent === 'Applied', null, { timeout: 8000 });
+      const cone = readJson(d.settingsFile).combat.swing_aim_cone_deg;
+      return { ok: line === '0 swings: off-cone close strafe' && cone === 20 && W[0] <= W[1], detail: `${line} -> cone ${cone}, scroll ${W[0]}/${W[1]}` };
+    });
+    await check('J', 'no page errors', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -1201,7 +1305,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI, J: testJ };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;

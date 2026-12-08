@@ -50,8 +50,9 @@ const { Models, tuningSnapshot, tuningDiff } = require('./models');
 const { SkillStore } = require('./skills');
 const vault = require('./vault');
 const combat = require('./combat');
+const { tapeDiagnosis } = require('./coach');
 const { COMPUTE_OPTIONS, SETTINGS_FILE, validateHardware, readHardware, writeHardwareAtomic } = require('./hardware');
-const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLESS_RUSH, normalizeCategories, mergeCategories, rewardFlashes, rewardFeedEntries, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
+const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLESS_RUSH, POISON_RULES, poisonedRewards, normalizeCategories, mergeCategories, rewardFlashes, rewardFeedEntries, mergeRewards, readRewards, writeRewardsAtomic } = require('./rewards');
 const { RewardFeed } = require('./reward_feed');
 const { suggestions: adviseFindings } = require('./advisor');
 const log = require('./log');
@@ -147,7 +148,25 @@ function parseMatch(body = {}, brains = []) {
     if (name && !BASELINES.includes(name) && !brains.includes(name)) throw new Error(`${side} Team Brain "${name}" is not in models/ (and not a built-in baseline: ${BASELINES.join(', ')})`);
     return name; // "" = the active brain
   };
-  return { target, host, port, team_size: teamSize, red_brain: pick(body.red_brain, 'Red'), blue_brain: pick(body.blue_brain, 'Blue') };
+  const out = { target, host, port, team_size: teamSize, red_brain: pick(body.red_brain, 'Red'), blue_brain: pick(body.blue_brain, 'Blue') };
+  // 1v1 Match reacts at native tick speed (0 ticks) unless a reaction delay is explicitly asked for (0-3)
+  if (body.reaction_delay_ticks !== undefined && body.reaction_delay_ticks !== null && body.reaction_delay_ticks !== '') {
+    const d = Number(body.reaction_delay_ticks);
+    if (!Number.isInteger(d) || d < 0 || d > 3) throw new Error('reaction_delay_ticks must be 0-3 ticks');
+    out.reaction_delay_ticks = d;
+  }
+  return out;
+}
+
+/** League Mix auto-activation rule (pure): 'stage' when Stage Auto is at LEARN 4/6 or later, 'steps' past 100,000 steps,
+ *  null while League Mix is already on or you switched it off yourself this session. */
+const LEAGUE_MIX_AUTO = { stage: 4, steps: 100000 };
+function leagueMixAutoReason({ mix = false, userOff = false, curriculum = null, timesteps = null } = {}) {
+  if (mix || userOff) return null;
+  if (curriculum && curriculum.auto && Number(curriculum.index) >= LEAGUE_MIX_AUTO.stage) return 'stage';
+  const steps = Number(timesteps);
+  if (timesteps !== null && timesteps !== undefined && Number.isFinite(steps) && steps > LEAGUE_MIX_AUTO.steps) return 'steps';
+  return null;
 }
 
 /**
@@ -446,10 +465,35 @@ class Viewer {
   setInfo(partial) {
     for (const [k, v] of Object.entries(partial)) if (k !== 'type' && v !== undefined) this.info[k] = v;
     try {
+      this.autoLeagueMix(partial);
+    } catch (_) {
+      /* never breaks the HUD */
+    }
+    try {
       this.tapeInfo(partial);
     } catch (_) {
       /* the scorecard never breaks the HUD */
     }
+  }
+
+  /**
+   * League Mix auto-activation: once Stage Auto reaches LEARN 4/6 or the brain passes 100,000 steps, League Mix is switched on
+   * (saved, pushed to the trainer) unless you turned it off yourself in this session. Returns the reason or null.
+   */
+  autoLeagueMix(partial) {
+    const reason = leagueMixAutoReason({
+      mix: !!(this.cfg.league || {}).mix, userOff: !!this.leagueMixUserOff, curriculum: partial.curriculum, timesteps: partial.timesteps,
+    });
+    if (!reason) return null;
+    updateSettings(this.settingsFile, (s) => {
+      s.league = { ...(s.league || {}), mix: true };
+    });
+    this.cfg.league = { ...(this.cfg.league || {}), mix: true };
+    this.info.league_mix_auto = reason;
+    const m = this.manager;
+    if (m && typeof m.push === 'function') m.push({ type: 'settings', source: 'league_mix_auto' });
+    if (m && typeof m.report === 'function') m.report(`League Mix switched on automatically (${reason === 'stage' ? 'Stage Auto reached LEARN 4/6' : 'brain passed 100,000 steps'}): >= 35 % of the arenas now spar against last_good / milestone brains with 0-60 ms latency. Turn it off on the training bar to keep it off.`, 'ok');
+    return reason;
   }
 
   /** Tale of the Tape bookkeeping from the trainer's HUD messages: who plays (Elo), and when the match / gauntlet is over. */
@@ -597,7 +641,7 @@ class Viewer {
       info: this.info,
       xray: this.xrayNow(),
       league_mix: !!(this.cfg.league && this.cfg.league.mix),
-      tape: this.tape.snapshot(),
+      tape: this.tapeCard(),
       takeover: this.takeoverState(),
       server_ready: m.serverReady !== false || m.localServer === 'off', // standalone: PaperMC starts when Training / Fight Bot is clicked
       local_server: m.localServer,
@@ -743,6 +787,36 @@ class Viewer {
     return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList(), kit_styles: kitStyleList() };
   }
 
+  /** The Tale of the Tape card with a one-line root-cause diagnosis per fighter once a 1v1 Match is over (bot/coach.js
+   *  tapeDiagnosis). Computed once per finished card and tuning state (memoised), never for a running card. */
+  tapeCard() {
+    const card = this.tape.snapshot();
+    if (!card || !card.final || card.kind !== 'match') return card;
+    let stamp = '';
+    try {
+      stamp = `${fs.statSync(this.rewardsFile).mtimeMs}:${fs.statSync(this.settingsFile).mtimeMs}`;
+    } catch (_) {
+      stamp = 'none';
+    }
+    const key = `${card.id}:${stamp}`;
+    if (!this._tapeDiag || this._tapeDiag.key !== key) {
+      let diag = [null, null];
+      try {
+        const ctx = this.tapeContext();
+        diag = card.sides.map((row) => tapeDiagnosis(row, ctx));
+      } catch (_) {
+        /* the scorecard never breaks a frame */
+      }
+      this._tapeDiag = { key, diag };
+    }
+    return { ...card, sides: card.sides.map((row, i) => ({ ...row, diag: this._tapeDiag.diag[i] || null })) };
+  }
+
+  tapeContext() {
+    const rewards = this.rewards();
+    return { rewards, combat: combat.readCombat(this.settingsFile), best: this.bestTuning(), poisoned: poisonedRewards(rewards) };
+  }
+
   /** "Best Optimization (Recommended)": the shipped, tuned config/rewards.default.json + combat / aim / round values of
    *  config/settings.default.json (next to the files this dashboard writes; the built-in copies when they are missing). */
   bestTuning() {
@@ -807,7 +881,10 @@ class Viewer {
       if (p === '/api/state') {
         return send(res, 200, { ...this.frame(false), ws_port: this.ports().ws || this.v.ws_port, access: this.accessInfo(req), share: this.share.status() });
       }
-      if (p === '/api/rewards') return send(res, 200, { values: this.rewards(), meta: REWARD_META, groups: REWARD_GROUPS, presets: REWARD_PRESETS, categories: this.rewardCategories(), rush: RELENTLESS_RUSH });
+      if (p === '/api/rewards') {
+        const values = this.rewards();
+        return send(res, 200, { values, meta: REWARD_META, groups: REWARD_GROUPS, presets: REWARD_PRESETS, categories: this.rewardCategories(), rush: RELENTLESS_RUSH, poison_rules: POISON_RULES, poisoned: poisonedRewards(values) });
+      }
       if (p === '/api/rewards/categories') return send(res, 200, this.rewardCategories());
       if (p === '/api/settings') return send(res, 200, this.hardware());
       if (p === '/api/combat') return send(res, 200, this.combatState());
@@ -1259,11 +1336,40 @@ class Viewer {
             (r.rebuilt ? ` - ${r.rebuilt} running arena(s) rebuilt, a fresh round starts` : ' - used from the next start'),
         };
       }
+      case '/api/tape/fix': {
+        // Tale of the Tape > Apply Fix: restores the Best Optimization values behind one fighter's diagnosis (a tuning mismatch);
+        // only config/rewards.json / config/settings.json change, never a brain file
+        const card = this.tape.snapshot();
+        const side = String(body.side || '');
+        const row = card && card.final ? card.sides.find((r) => r.side === side) : null;
+        if (!row) throw fail(409, 'No finished 1v1 Match scorecard for that fighter: nothing was changed.');
+        const diag = tapeDiagnosis(row, this.tapeContext());
+        if (!diag || !diag.fix) throw fail(409, 'No tuning mismatch behind this result: nothing to apply.');
+        const files = [];
+        if (diag.fix.rewards) {
+          writeRewardsAtomic(this.rewardsFile, mergeRewards(readRewards(this.rewardsFile), diag.fix.rewards));
+          files.push('config/rewards.json');
+        }
+        if (diag.fix.settings) {
+          updateSettings(this.settingsFile, (s) => {
+            for (const [k, v] of Object.entries(diag.fix.settings)) s[k] = { ...(s[k] || {}), ...v };
+          });
+          for (const [k, v] of Object.entries(diag.fix.settings)) {
+            if (this.cfg[k] && typeof this.cfg[k] === 'object') Object.assign(this.cfg[k], v); // in place: agents share cfg
+            else this.cfg[k] = { ...v };
+          }
+          files.push('config/settings.json');
+        }
+        m.push({ type: 'settings', source: 'tape' });
+        this._tapeDiag = null;
+        return { side, code: diag.code, fix: diag.fix, message: `${diag.text}: Best Optimization values restored in ${files.join(' and ')}.` };
+      }
       case '/api/league/mix': {
         // League Mix (training bar): saved milestone checkpoints (last_good + prior league snapshots) join the arena opponents
         // next to the scripted pro archetypes in every self-play stage. Saved (league.mix); a running trainer re-reads it
         // between rollouts and turns the league on / off for the stage it is in.
         const on = body.enabled === true || body.enabled === 'true';
+        this.leagueMixUserOff = !on; // an explicit Off stays off for this session (no auto-activation)
         updateSettings(this.settingsFile, (s) => {
           s.league = { ...(s.league || {}), mix: on };
         });
@@ -1607,4 +1713,4 @@ class Viewer {
   }
 }
 
-module.exports = { Viewer, lanAddresses, parseServer, parseMatch, matchPicks, buildStartRequest, BASELINES };
+module.exports = { Viewer, lanAddresses, parseServer, parseMatch, matchPicks, buildStartRequest, leagueMixAutoReason, LEAGUE_MIX_AUTO, BASELINES };

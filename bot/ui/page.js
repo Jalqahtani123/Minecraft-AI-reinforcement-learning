@@ -84,6 +84,9 @@ module.exports = String.raw`<!doctype html>
       </label>
       <span id="quick-status" class="status" role="status"></span>
     </div>
+    <!-- Poisoned tuning (bot/rewards.js POISON_RULES): custom rewards that freeze 1v1 combat; 1 click restores Best Optimization -->
+    <p id="poison-bar" class="poison-warn" role="alert" hidden><span><b>Custom rewards may freeze 1v1 combat</b> &mdash; Reset to Best Optimization. <small class="poison-why"></small></span>
+      <button type="button" class="primary poison-fix" data-control title="POST /api/tuning/best: restores and saves every reward and combat value to Best Optimization (your kit is kept)">Restore Best Optimization</button></p>
     <div class="coreline" data-control>
       <div id="core-skills" class="coreskills" aria-label="Core combat skills"></div>
       <!-- brain status shortcut: the active brain's last save; a click opens Control Hub > Brains -->
@@ -567,6 +570,8 @@ module.exports = String.raw`<!doctype html>
             </div>
             <button type="button" id="btn-best" class="primary" title="Restores and saves every combat, aim, round and reward value to the tuned defaults in one click (your kit is kept)">Apply Best Optimization</button>
           </div>
+          <p id="poison-warn" class="poison-warn" role="alert" hidden><span><b>Custom rewards may freeze 1v1 combat</b> &mdash; Reset to Best Optimization. <small class="poison-why"></small></span>
+            <button type="button" class="primary poison-fix" title="POST /api/tuning/best: restores and saves every reward and combat value to Best Optimization (your kit is kept)">Restore Best Optimization</button></p>
           <!-- "Relentless Rush": the calibrated inside-reach rewards + Smart Swing Gate values laid over the current tuning in one click -->
           <div id="rush-opt" class="best-opt rush-opt" data-state="custom">
             <div class="best-copy">
@@ -862,6 +867,8 @@ module.exports = String.raw`<!doctype html>
       <thead><tr><th scope="col"><span class="sr">Stat</span></th><th scope="col" class="red" id="tape-h-red">Red</th><th scope="col" class="blue" id="tape-h-blue">Blue</th></tr></thead>
       <tbody></tbody>
     </table>
+    <!-- one-line root cause per fighter (bot/coach.js tapeDiagnosis); Apply Fix only when a tuning mismatch explains it -->
+    <div id="tape-diag" class="tape-diag" aria-label="Diagnosis" hidden></div>
     <p class="hint">Hit % = landed / swung melee hits, Crit % = crits among the hits, Win Rate = rounds won. Nothing is saved or learned from a match.</p>
   </div>
 </div>

@@ -182,7 +182,8 @@
     "port": 25565,
     "team_size": 1,
     "red_brain": "",
-    "blue_brain": "standing_dummy"
+    "blue_brain": "standing_dummy",
+    "reaction_delay_ticks": 0
   },
   "screen": {
     "fps": 120,
@@ -227,6 +228,7 @@
       "team_selfplay"
     ],
     "team_stage_size": 2,
+    "sparring_noise": true,
     "promote_win_rate": 0.75,
     "min_episodes": 100,
     "window": 100

@@ -66,6 +66,67 @@ function rayHitsAabb(eye, dir, feet, maxDist, margin = 0.1) {
   return tmin;
 }
 
+/**
+ * The hit capsule the Smart Swing Gate aims at: a vertical segment from feet + 0.25 to feet + 1.75 with radius 0.38, a
+ * rounded stand-in for the 0.6 x 1.8 hitbox that keeps feet, legs and head reachable at point-blank range (where the chest
+ * point alone sits 30+ degrees below a level crosshair).
+ */
+const CAPSULE = { lo: 0.25, hi: 1.75, r: 0.38 };
+
+/**
+ * Ray (eye, unit dir, length maxDist) vs the capsule at `feet`. Returns the distance along the ray of its closest approach
+ * to the capsule axis when that approach is within the radius, else null. Closest points of two segments (ray, axis).
+ */
+function rayHitsCapsule(eye, dir, feet, maxDist) {
+  const a0 = { x: feet.x, y: feet.y + CAPSULE.lo, z: feet.z };
+  const len = CAPSULE.hi - CAPSULE.lo; // axis direction (0, 1, 0)
+  const wx = eye.x - a0.x;
+  const wy = eye.y - a0.y;
+  const wz = eye.z - a0.z;
+  const b = dir.y; // dir . axis
+  const d = dir.x * wx + dir.y * wy + dir.z * wz; // dir . w
+  const e = wy; // axis . w
+  const denom = 1 - b * b; // |dir|^2 |axis|^2 - (dir . axis)^2
+  let t = denom > 1e-9 ? (b * e - d) / denom : 0;
+  t = clamp(t, 0, maxDist);
+  let s = clamp(e + t * b, 0, len);
+  t = clamp(b * s - d, 0, maxDist); // re-project onto the ray after clamping the axis parameter
+  s = clamp(e + t * b, 0, len);
+  const px = eye.x + dir.x * t - a0.x;
+  const py = eye.y + dir.y * t - (a0.y + s);
+  const pz = eye.z + dir.z * t - a0.z;
+  return px * px + py * py + pz * pz <= CAPSULE.r * CAPSULE.r ? t : null;
+}
+
+/**
+ * Signed yaw / pitch error (radians) from `me` ({pos, yaw, pitch}) to the nearest edge of the target's capsule: 0 while the
+ * crosshair is anywhere over it, otherwise the turn that brings it to the capsule (positive pitch = look up, as in
+ * `geometry`). Point-blank, the capsule's angular size grows, so a level crosshair on a target 0.8 blocks away is on aim.
+ */
+function capsuleAim(me, targetPos) {
+  const eyeY = me.pos.y + EYE_HEIGHT;
+  const dx = targetPos.x - me.pos.x;
+  const dz = targetPos.z - me.pos.z;
+  const hd = Math.hypot(dx, dz);
+  const relYaw = wrapPi(Math.atan2(-dx, -dz) - me.yaw);
+  const halfYaw = hd <= CAPSULE.r ? Math.PI : Math.asin(CAPSULE.r / hd);
+  const yawErr = Math.abs(relYaw) <= halfYaw ? 0 : relYaw - Math.sign(relYaw) * halfYaw;
+  const end = (y) => {
+    const dy = y - eyeY;
+    const dist = Math.hypot(hd, dy);
+    const pad = dist <= CAPSULE.r ? Math.PI / 2 : Math.asin(CAPSULE.r / dist);
+    return { ang: Math.atan2(dy, hd), pad };
+  };
+  const bot = end(targetPos.y + CAPSULE.lo);
+  const top = end(targetPos.y + CAPSULE.hi);
+  const low = Math.max(-Math.PI / 2, bot.ang - bot.pad);
+  const high = Math.min(Math.PI / 2, top.ang + top.pad);
+  let pitchErr = 0;
+  if (me.pitch < low) pitchErr = low - me.pitch;
+  else if (me.pitch > high) pitchErr = high - me.pitch;
+  return { yawErr, pitchErr, hd, dy: targetPos.y - me.pos.y };
+}
+
 /** World velocity -> components along the viewer's forward / right axes. */
 function localVelocity(vel, yaw) {
   return {
@@ -197,6 +258,9 @@ module.exports = {
   bearing,
   geometry,
   rayHitsAabb,
+  rayHitsCapsule,
+  capsuleAim,
+  CAPSULE,
   localVelocity,
   buildObs,
   zeroObs,

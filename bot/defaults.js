@@ -200,7 +200,8 @@ const CANONICAL_SETTINGS = deepFreeze({
     "port": 25565,
     "team_size": 1,
     "red_brain": "",
-    "blue_brain": "standing_dummy"
+    "blue_brain": "standing_dummy",
+    "reaction_delay_ticks": 0
   },
   "screen": {
     "fps": 120,
@@ -245,6 +246,7 @@ const CANONICAL_SETTINGS = deepFreeze({
       "team_selfplay"
     ],
     "team_stage_size": 2,
+    "sparring_noise": true,
     "promote_win_rate": 0.75,
     "min_episodes": 100,
     "window": 100
@@ -457,10 +459,10 @@ const CANONICAL_REWARDS = deepFreeze({
   "close_engagement_bonus": 0.06,
   "crosshair_lock_per_tick": 0.04,
   "on_target_hit_bonus": 0.85,
-  "facing_away_per_tick": -0.05,
+  "facing_away_per_tick": -0.04,
   "spacing_min": 2.35,
   "spacing_max": 2.95,
-  "facing_away_angle_deg": 25,
+  "facing_away_angle_deg": 40,
   "stall_grace_s": 2.5
 });
 
@@ -498,10 +500,11 @@ const LEGACY_REWARD_DEFAULTS = {
   hit_landed: [1.3], forward_pressure_bonus: [0.45], close_engagement_bonus: [0.03], missed_swing_penalty: [-0.18, -0.05], early_swing_penalty: [-0.28, -0.1],
   spacing_min: [2.75], spacing_max: [3.15],
   combo_2_bonus: [1.1], combo_3_bonus: [1.65], combo_4_bonus: [2.2], w_tap_combo_bonus: [1.35], hit_select_bonus: [0.35],
-  facing_away_per_tick: [-0.08], passive_stall_per_s: [-0.35], stall_grace_s: [1.5], damage_taken: [-0.55],
+  facing_away_per_tick: [-0.08, -0.05], passive_stall_per_s: [-0.35], stall_grace_s: [1.5], damage_taken: [-0.55],
   // Anti-Miss Calibration (Kadambi aim): the Relentless Rush light touch (-0.05 miss, -0.10 spam, 45 degrees, -0.10 empty jump,
-  // 1.8 falling crit, 0.5 jump-reset) -> -0.12 / -0.15 / 25 / -0.02 / 1.0 / 0.75
-  facing_away_angle_deg: [45], empty_jump_penalty: [-0.1], falling_crit_bonus: [1.8], jump_reset_bonus: [0.5],
+  // 1.8 falling crit, 0.5 jump-reset) -> -0.12 / -0.15 / 25 / -0.02 / 1.0 / 0.75. Close-range fix: looking away -0.05 / 25 degrees
+  // -> -0.04 / 40 degrees (point-blank strafes swing the view past 25 degrees every tick: the old cone punished fighting)
+  facing_away_angle_deg: [45, 25], empty_jump_penalty: [-0.1], falling_crit_bonus: [1.8], jump_reset_bonus: [0.5],
 };
 const ORDERED_REWARD_PAIRS = [['spacing_min', 'spacing_max', (a, b) => a <= b], ['early_swing_penalty', 'missed_swing_penalty', (a, b) => a < b]];
 

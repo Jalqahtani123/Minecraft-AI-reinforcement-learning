@@ -8,7 +8,7 @@
 //            red    out of reach
 //   gate     ready | out_of_reach | off_aim | charging  (HELD: ... = the click would be held by the Smart Swing Gate)
 
-const { swingGate, SWING_GATE_DEFAULTS } = require('./mechanics');
+const { swingGate, effectiveCone, effectiveMinCharge, SWING_GATE_DEFAULTS } = require('./mechanics');
 
 const RAD2DEG = 180 / Math.PI;
 const GATE_LABELS = {
@@ -44,7 +44,8 @@ function perceptionOf(feat, combat = {}, state = null) {
   const yawDeg = num(feat.yaw_err, 0) * RAD2DEG;
   const pitchDeg = num(feat.pitch_err, 0) * RAD2DEG;
   const charge = Math.min(1, Math.max(0, num(feat.cooldown, 1)));
-  const gateState = state || { dist, leadDist: dist, yawErrDeg: yawDeg, pitchErrDeg: pitchDeg, charge, shieldBreak: false };
+  const gateState = state || { dist, leadDist: dist, yawErrDeg: yawDeg, pitchErrDeg: pitchDeg, charge, shieldBreak: false, onTargetTicks: feat.ray_on_hitbox ? 2 : 0 };
+  const gateDist = num(gateState.dist, dist);
   // the verdict is shown even with combat.smart_swing_gate off (gate_on tells the page the real click is not held then)
   const verdict = swingGate(gateState, { ...c, smart_swing_gate: true });
   const reason = verdict.allow ? 'ready' : verdict.reason;
@@ -63,8 +64,9 @@ function perceptionOf(feat, combat = {}, state = null) {
     ray: !!feat.ray_on_hitbox,
     in_reach: Number.isFinite(dist) && dist <= reach,
     reach,
-    cone,
-    min_charge: minCharge,
+    cone: r(effectiveCone(cone, gateDist), 10), // the cone the gate allows at this distance (widens point-blank)
+    base_cone: cone,
+    min_charge: effectiveMinCharge(minCharge, gateDist, num(gateState.onTargetTicks, 0)),
     gate: reason,
     gate_label: GATE_LABELS[reason],
     gate_on: c.smart_swing_gate !== false,

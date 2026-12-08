@@ -22,7 +22,9 @@ class TapeTracker {
 
   /** Begin a new run (kind 'match' | 'gauntlet'). A run that is still open is dropped. */
   start(kind, meta = {}) {
-    const side = () => ({ swings: 0, hits: 0, crits: 0, max_combo: 0, wins: 0, losses: 0 });
+    // held_*: clicks the Smart Swing Gate held (off_aim / out_of_reach / charging), close_off_aim: off-aim holds inside 2.2 blocks,
+    // immune: clicks into the enemy's hurtTime (no damage) - the inputs of the per-fighter diagnosis (bot/coach.js tapeDiagnosis)
+    const side = () => ({ swings: 0, hits: 0, crits: 0, max_combo: 0, wins: 0, losses: 0, held_off_aim: 0, held_reach: 0, held_charging: 0, close_off_aim: 0, immune: 0 });
     this.cur = { id: ++this.seq, kind, started_at: Date.now(), rounds: 0, draws: 0, meta: { ...meta }, red: side(), blue: side() };
     return this.cur;
   }
@@ -43,6 +45,12 @@ class TapeTracker {
         for (const bot of r[side] || []) {
           const ev = (bot && bot.events) || {};
           if (ev.swing) t.swings += 1;
+          if (ev.held === 'off_aim') {
+            t.held_off_aim += 1;
+            if (Number.isFinite(ev.dist) && ev.dist < 2.2) t.close_off_aim += 1;
+          } else if (ev.held === 'out_of_reach') t.held_reach += 1;
+          else if (ev.held === 'charging') t.held_charging += 1;
+          if (ev.immune_hit) t.immune += 1;
           if (ev.hit) {
             t.hits += 1;
             if (ev.crit) t.crits += 1;
@@ -87,6 +95,7 @@ class TapeTracker {
         crit_pct: pct(t.crits, t.hits),
         win_rate: pct(t.wins, c.rounds),
         wins: t.wins, losses: t.losses, swings: t.swings, hits: t.hits, crits: t.crits,
+        held_off_aim: t.held_off_aim || 0, held_reach: t.held_reach || 0, held_charging: t.held_charging || 0, close_off_aim: t.close_off_aim || 0, immune: t.immune || 0,
       };
     };
     return {

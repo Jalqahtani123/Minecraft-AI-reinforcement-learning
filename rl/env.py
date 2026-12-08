@@ -61,6 +61,8 @@ class ArenaVecEnv(VecEnv):
         self.opponents = None  # OpponentPool when Team B is driven by the policy
         self.league = None  # rl.league.League in the Pro League stages (LEARN 6/6): per-arena PFSP opponents
         self.arena_opp = ["latest"] * self.n_arenas
+        self.opp_lag = [0] * self.n_arenas  # League Mix: per-arena reaction latency (ticks) of the neural opponent this round
+        self._prev_blue = None  # last tick's Blue actions (a lagged opponent repeats them)
         self.spar = [None] * self.n_arenas  # pinned pro archetype / blended stage controller per arena (None = the stage's own)
         self.selfplay = False
         self._actions = None
@@ -101,6 +103,7 @@ class ArenaVecEnv(VecEnv):
         """Turn the Pro League on (a League) or off (None); every arena gets a fresh opponent from its next tick."""
         self.league = league
         self.arena_opp = league.assign(self.n_arenas) if league is not None else ["latest"] * self.n_arenas
+        self.opp_lag = [league.latency_ticks(k) for k in self.arena_opp] if league is not None else [0] * self.n_arenas
 
     def set_sparring(self, plan) -> None:
         """Pinned pro sparring / stage blending (rl/stability.py sparring_plan); a running round keeps its opponent's
@@ -160,6 +163,7 @@ class ArenaVecEnv(VecEnv):
             w = r.get("winner")
             self.league.record(opp, "win" if w == "red" else "loss" if w == "blue" else "draw")
             self.arena_opp[i] = self.league.pick()
+            self.opp_lag[i] = self.league.latency_ticks(self.arena_opp[i])
         self.league.set_facing(self.arena_opp)
         return ratings
 
@@ -174,7 +178,18 @@ class ArenaVecEnv(VecEnv):
             acts = np.stack([np.random.randint(0, d, self.num_envs) for d in self.action_dims], axis=1)
         else:
             acts = self.opponents.act(self._blue_obs, groups, self.action_dims)
-        return acts.reshape(self.n_arenas, self.team_size, -1).tolist()
+        acts = acts.reshape(self.n_arenas, self.team_size, -1)
+        if self.league is not None and any(self.opp_lag):  # League Mix: a lagged neural opponent acts one tick late
+            prev = self._prev_blue
+            fresh = acts.copy()
+            if prev is not None and prev.shape == acts.shape:
+                for i, lag in enumerate(self.opp_lag[: self.n_arenas]):
+                    if lag:
+                        acts[i] = prev[i]
+            self._prev_blue = fresh
+        else:
+            self._prev_blue = None
+        return acts.tolist()
 
     def _push_blue(self, blue_obs, fresh_rows=()):
         rows = np.asarray(list(fresh_rows), dtype=np.int64)

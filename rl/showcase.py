@@ -5,6 +5,7 @@
     python -m rl.showcase throughput [--arenas 1,20,60] [--steps 60]
     python -m rl.showcase screen [--frames 120]          (MCPVP_FAKE_SCREEN=1 on Linux / macOS: no key or mouse is sent)
     python -m rl.showcase roam                           (Roam / Hunter search, instant cancel, anti-snap, static blocks)
+    python -m rl.showcase unfreeze                       (close-range gate, reward guardrails, League Mix share / latency)
 
 Each prints ONE JSON line: {"checks": [{"name", "ok", "detail"}], ...measurements}. Everything is written to a temp folder (a
 throw-away models/ store for the PPO run): the repository's models/, config/ and the external vault are never touched. The
@@ -383,9 +384,54 @@ def run_roam() -> dict:
     return {"checks": out, "roam": {k: info[k] for k in ("searches", "cancel_ms", "startup_ms", "warm_ms", "static_rejected")}}
 
 
+def run_unfreeze() -> dict:
+    """Close-range "0 swings" fix, Python half: the gate mirror (adaptive cone, capsule, charge grace), the 1v1 Match native
+    reaction delay, the crosshair-lock round cap and the mutual-passivity breaker, League Mix neural share + latency."""
+    import random
+
+    from rl.league import League, ckpt_key
+    from rl.match import match_delay_ticks
+    from rl.rewards import RewardCalculator
+    from rl.swing_gate import capsule_aim, effective_cone, swing_gate
+
+    out: list = []
+    combat = shipped_settings()["combat"]
+    check(out, "gate: 20 degree cone at >= 2.2 blocks widening to 36 at 0.6", effective_cone(20, 2.5) == 20 and abs(effective_cone(20, 0.6) - 36) < 1e-9,
+          f"{effective_cone(20, 2.5)} / {effective_cone(20, 1.4):.1f} / {effective_cone(20, 0.6):.1f}")
+    close = swing_gate({"dist": 1.0, "yawErrDeg": 30, "charge": 1}, combat)
+    far = swing_gate({"dist": 2.8, "yawErrDeg": 30, "charge": 1}, combat)
+    check(out, "gate: a 30 degree close strafe swings at 1 block, is held at 2.8", close == (True, None) and far == (False, "off_aim"), f"{close} / {far}")
+    level = capsule_aim((0, 100, 0), 0.0, 0.0, (0, 100, -0.8))
+    check(out, "capsule: a level crosshair on an enemy 0.8 blocks away is on aim", level == (0.0, 0.0), str(level))
+    graced = swing_gate({"dist": 1.5, "charge": 0.86, "onTargetTicks": 2}, combat)
+    check(out, "charge grace: 0.85 inside 2.0 blocks after 2 ticks on target", graced == (True, None), str(graced))
+    check(out, "1v1 Match reacts at native tick speed (0) unless overridden",
+          match_delay_ticks({}, shipped_settings()) == 0 and match_delay_ticks({"reaction_delay_ticks": 2}, {}) == 2, "0 / 2")
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "rewards.json"
+        f.write_text("{}")
+        calc = RewardCalculator(f)
+        for i in range(400):
+            calc.compute({"ray_on_hitbox": True, "angle_deg": 5, "dist": 4.0, "hit": i % 50 == 0}, 0)
+        lock = calc._round[0].get("crosshair_lock", 0.0)
+        check(out, "crosshair lock capped at 3.0 per round", abs(lock - 3.0) < 1e-6, f"{lock:.2f}")
+        calc2 = RewardCalculator(f)
+        pays = [calc2.compute({"angle_deg": 10, "dist": 2.0}, 1) for _ in range(90)]
+        check(out, "mutual passivity: free for 50 ticks, then escalating from -0.02", all(p == 0 for p in pays[:50]) and abs(pays[50] + 0.02) < 1e-9 and pays[-1] < pays[50],
+              f"tick 51 {pays[50]:.3f}, tick 90 {pays[-1]:.3f}")
+    lg = League({"mix": True}, rng=random.Random(3))
+    lg.add_checkpoint("last_good", 1500.0)
+    picks = [lg.pick() for _ in range(4000)]
+    share = sum(p.startswith("ckpt:") for p in picks) / len(picks)
+    lags = [lg.latency_ticks(ckpt_key("last_good")) for _ in range(2000)]
+    check(out, "League Mix: >= 35 % neural milestones with 0-60 ms latency", lg.shares()[2] >= 0.35 and share >= 0.32 and set(lags) == {0, 1},
+          f"share {100 * lg.shares()[2]:.0f} % ({100 * share:.1f} % of 4000 picks), mean latency {50 * sum(lags) / len(lags):.0f} ms")
+    return {"checks": out}
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="python -m rl.showcase")
-    p.add_argument("cmd", choices=["categories", "ppo", "throughput", "screen", "roam"])
+    p.add_argument("cmd", choices=["categories", "ppo", "throughput", "screen", "roam", "unfreeze"])
     p.add_argument("--settings")
     p.add_argument("--rewards")
     p.add_argument("--steps", type=int)
@@ -402,6 +448,8 @@ def main(argv=None) -> None:
             res = run_throughput(tuple(int(x) for x in (a.arenas or "1,20,60").split(",")), a.steps or 60)
         elif a.cmd == "roam":
             res = run_roam()
+        elif a.cmd == "unfreeze":
+            res = run_unfreeze()
         else:
             res = run_screen(a.frames)
     except Exception as exc:  # report, never hang the Node runner

@@ -231,7 +231,7 @@ const RELENTLESS_RUSH = {
   about: 'Anti-miss inside-reach pressure: swing the moment the enemy steps into 3.15 blocks within a 20 degree cone at 90 % charge, an ideal band of 2.35-2.95 blocks, a crosshair locked on the hitbox (+0.04 a tick) and on-target hits (+0.85), clean misses -0.12.',
   rewards: {
     hit_landed: 1.6, forward_pressure_bonus: 0.8, close_engagement_bonus: 0.06, missed_swing_penalty: -0.12, early_swing_penalty: -0.15, spacing_min: 2.35, spacing_max: 2.95,
-    facing_away_angle_deg: 25, empty_jump_penalty: -0.02, falling_crit_bonus: 1.0, jump_reset_bonus: 0.75, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85,
+    facing_away_angle_deg: 40, empty_jump_penalty: -0.02, falling_crit_bonus: 1.0, jump_reset_bonus: 0.75, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85,
   },
   combat: { 'combat.smart_swing_gate': true, 'combat.max_swing_reach': 3.15, 'combat.swing_aim_cone_deg': 20, 'combat.min_attack_charge': 0.9, 'combat.crit_timing_assist': false },
 };
@@ -352,7 +352,29 @@ function writeRewardsAtomic(file, values) {
   return ordered;
 }
 
+/**
+ * Poisoned tuning: custom reward values known to freeze 1v1 combat (the brain stops jumping, stares instead of fighting, or is
+ * punished for point-blank strafes). The dashboard shows a banner in Control Hub > Tuning and on the training bar with a 1-click
+ * Restore Best Optimization (POST /api/tuning/best) while any of these holds.
+ */
+const POISON_RULES = [
+  { key: 'empty_jump_penalty', op: '<', limit: -0.15, why: 'every jump is punished: no crits, no jump-resets, frozen feet' },
+  { key: 'crosshair_lock_per_tick', op: '>', limit: 0.06, why: 'staring at the hitbox out-pays swinging' },
+  { key: 'facing_away_angle_deg', op: '<', limit: 30, why: 'point-blank strafes count as looking away' },
+];
+/** The POISON_RULES a reward set breaks: [{key, value, limit, op, why}] (empty = safe). */
+function poisonedRewards(values = {}) {
+  const out = [];
+  for (const r of POISON_RULES) {
+    const v = Number((values || {})[r.key]);
+    if (!Number.isFinite(v)) continue;
+    if (r.op === '<' ? v < r.limit : v > r.limit) out.push({ ...r, value: v });
+  }
+  return out;
+}
+
 module.exports = {
+  POISON_RULES, poisonedRewards,
   CANONICAL_REWARDS, loadDefaultRewards, DEFAULT_REWARDS, REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_HELP, EVENT_REWARD, COMBO_KEYS, rewardFlashes, mergeRewards, readRewards, writeRewardsAtomic,
   REWARD_CATEGORIES, CATEGORY_IDS, CATEGORY_OF, normalizeCategories, categoryBlocked, mergeCategories, RELENTLESS_RUSH, FEED_LABELS, rewardFeedEntries,
 };

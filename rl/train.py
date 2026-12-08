@@ -204,6 +204,7 @@ class Session:
         when League Mix is turned off. Its weights are never written here."""
         if self.league is None or self.snaps is None:
             return
+        self.league.cfg["mix"] = bool(self.league_cfg().get("mix"))  # neural share + latency variation follow the toggle live
         key = ckpt_key(LAST_GOOD_ID)
         have = key in self.league.members
         if bool(self.league_cfg().get("mix")) and not have:
@@ -355,6 +356,7 @@ class Session:
         sps = self.dash.sps if self.dash else None
         self.bridge.notify({
             "type": "hud", "elo": round(self.stats.elo), "stage": self.stage, "win_rate": self.stats.win_rate,
+            "timesteps": int(self.model.num_timesteps),
             "curriculum": {"stage": self.cur.stage, "index": self.cur.index + 1, "of": len(self.cur.stages),
                            "auto": bool(self.cur.enabled and not self.fixed), "fixed": bool(self.fixed)},
             "sps": sps, "deterministic": self.deterministic, "paused": self.paused,

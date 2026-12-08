@@ -123,6 +123,7 @@ class Agent extends EventEmitter {
     this.lastHurtAt = -Infinity;
     this.lastMissAt = -Infinity;
     this.lastRayHit = false;
+    this.onTargetTicks = 0; // consecutive observations with the crosshair on the enemy hitbox (close-range charge grace)
     this.pingQueue = []; // combat.simulated_ping_ms: decoded controls waiting to reach the server (oldest first)
     this.lastGate = null; // why the Smart Swing Gate held the last click (out_of_reach | off_aim | charging), null = it swung
     this.blocking = false;
@@ -680,9 +681,13 @@ class Agent extends EventEmitter {
     }
   }
 
-  /** What the Smart Swing Gate looks at: distance now and one tick ahead (both velocities), aim error to the chest, charge. */
+  /**
+   * What the Smart Swing Gate looks at: distance now and one tick ahead (both velocities), the aim error to the nearest edge
+   * of the enemy's hit capsule (yaw and pitch, so a level crosshair on a point-blank enemy is on aim), the charge and how many
+   * consecutive ticks the crosshair has been on the hitbox (close-range charge grace).
+   */
   _gateState(me, target, dist, charge, blocked) {
-    const st = { dist, leadDist: dist, yawErrDeg: 0, pitchErrDeg: 0, charge, shieldBreak: false };
+    const st = { dist, leadDist: dist, yawErrDeg: 0, pitchErrDeg: 0, charge, shieldBreak: false, onTargetTicks: this.onTargetTicks || 0 };
     if (!me || !target || !target.position) return st;
     const mv = me.velocity || { x: 0, y: 0, z: 0 };
     const tv = target.velocity || { x: 0, y: 0, z: 0 };
@@ -690,11 +695,19 @@ class Agent extends EventEmitter {
     const dy = target.position.y + (tv.y || 0) - (me.position.y + (mv.y || 0));
     const dz = target.position.z + (tv.z || 0) - (me.position.z + (mv.z || 0));
     st.leadDist = Math.hypot(dx, dy, dz);
-    const geo = O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
-    st.yawErrDeg = geo.relYaw * O.RAD2DEG;
-    st.pitchErrDeg = geo.pitchErr * O.RAD2DEG;
+    const aim = O.capsuleAim({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
+    st.yawErrDeg = aim.yawErr * O.RAD2DEG;
+    st.pitchErrDeg = aim.pitchErr * O.RAD2DEG;
     st.shieldBreak = !!(blocked && (this.heldKind() === 'axe' || this.cfg.combat.auto_axe) && this.hasRealAxe());
     return st;
+  }
+
+  /** The eye ray against the enemy: the 0.6 x 1.8 AABB (+ hitbox_margin) or the hit capsule; the hit distance or null. */
+  _rayOnTarget(me, target, reach) {
+    const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
+    const dir = O.lookDir(me.yaw, me.pitch);
+    const box = O.rayHitsAabb(eye, dir, target.position, reach, this.cfg.combat.hitbox_margin);
+    return box !== null ? box : O.rayHitsCapsule(eye, dir, target.position, reach);
   }
 
   /** Swing; the attack packet is only sent when the eye ray actually hits the enemy hitbox in reach. */
@@ -729,8 +742,7 @@ class Agent extends EventEmitter {
     this.pending.swing = true;
     if (!me.onGround && me.velocity && me.velocity.y > 0) this.pending.rising_swing = true;
     this.mech.onSwing(now);
-    const eye = { x: me.position.x, y: me.position.y + O.EYE_HEIGHT, z: me.position.z };
-    const hit = target && target.position ? O.rayHitsAabb(eye, O.lookDir(me.yaw, me.pitch), target.position, c.reach, c.hitbox_margin) : null;
+    const hit = target && target.position ? this._rayOnTarget(me, target, c.reach) : null;
     this.lastRayHit = hit !== null;
     if (hit !== null) {
       const vy = me.velocity ? me.velocity.y : 0;
@@ -797,8 +809,9 @@ class Agent extends EventEmitter {
     }
     this.track.set(target.id, { pos: target.position.clone(), at: now, yaw: br.yaw, pitch: br.pitch });
     const tv = O.localVelocity(tvel, me.yaw);
-    const ray = O.rayHitsAabb(eye, O.lookDir(me.yaw, me.pitch), target.position, this.cfg.combat.reach, this.cfg.combat.hitbox_margin);
+    const ray = this._rayOnTarget(me, target, this.cfg.combat.reach);
     this.lastRayHit = ray !== null;
+    this.onTargetTicks = ray !== null ? (this.onTargetTicks || 0) + 1 : 0;
     const back = O.bearing(target.position, me.position);
     const facing = typeof target.yaw === 'number' ? Math.cos(O.wrapPi(back.yaw - target.yaw)) : 0;
     const vel = me.velocity || { x: 0, y: 0, z: 0 };

@@ -43,6 +43,10 @@ ARCHETYPE_LABELS = {
 }
 MIX_STAGES = ("parallel_selfplay", "team_selfplay")  # League Mix: every self-play stage
 LAST_GOOD_ID = "last_good"  # the anti-forgetting checkpoint joins the pool as ckpt:last_good while League Mix is on
+# League Mix: at least this share of the arenas spar against the neural milestones (last_good + league checkpoints) instead of
+# the frozen latest copy, and every neural opponent of a mixed league plays with a random 0-MIX_LATENCY_MS reaction latency.
+MIX_CHECKPOINT_SHARE = 0.35
+MIX_LATENCY_MS = 60
 DEFAULTS = {
     "enabled": True,
     "mix": False,
@@ -134,10 +138,21 @@ class League:
         weights = [self.weight(m) for m in group]
         return self.rng.choices(group, weights=weights, k=1)[0].key
 
+    def shares(self) -> tuple[float, float, float]:
+        """(self-play, archetype, checkpoint) shares of the rounds. League Mix raises the checkpoint share to at least
+        MIX_CHECKPOINT_SHARE (taken from self-play first), so >= 35 % of the arenas spar against neural milestones."""
+        sp, ap = float(self.cfg["self_play_share"]), float(self.cfg["archetype_share"])
+        cp = max(0.0, 1.0 - sp - ap)
+        if self.cfg.get("mix") and cp < MIX_CHECKPOINT_SHARE:
+            cp = MIX_CHECKPOINT_SHARE
+            sp = max(0.0, 1.0 - ap - cp)
+            ap = 1.0 - sp - cp
+        return sp, ap, cp
+
     def pick(self) -> str:
         """The opponent of one arena's next round."""
         r = self.rng.random()
-        sp, ap = float(self.cfg["self_play_share"]), float(self.cfg["archetype_share"])
+        sp, ap, _cp = self.shares()
         archs, ckpts = self.of_kind("archetype"), self.of_kind("checkpoint")
         if r < sp:
             return "latest"
@@ -156,6 +171,16 @@ class League:
         self.facing = {}
         for k in assignment:
             self.facing[k] = self.facing.get(k, 0) + 1
+
+    def latency_ticks(self, key: str) -> int:
+        """Reaction latency (whole ticks) of a neural opponent for its next round: 0-MIX_LATENCY_MS drawn at random while League
+        Mix is on (a draw of d ms becomes floor(d / 50) ticks plus one more with probability (d mod 50) / 50, so 0-60 ms
+        about 29 ms on average, at most one tick), 0 otherwise and for the scripted archetypes (their controllers run in Node)."""
+        if not self.cfg.get("mix") or key.startswith("arch:"):
+            return 0
+        ms = self.rng.uniform(0.0, float(MIX_LATENCY_MS))
+        ticks = int(ms // 50)
+        return min(1, ticks + (1 if self.rng.random() < (ms % 50) / 50.0 else 0))  # the env holds an opponent at most one tick
 
     def record(self, key: str, outcome: str) -> None:
         """One finished round against `key`, from the learner's side: 'win', 'loss' or 'draw' (timeout / stalemate)."""
@@ -183,15 +208,15 @@ class League:
     def table(self) -> list[dict]:
         groups = {"archetype": self.of_kind("archetype"), "checkpoint": self.of_kind("checkpoint")}
         totals = {k: sum(self.weight(m) for m in v) or 1.0 for k, v in groups.items()}
-        share = {"archetype": float(self.cfg["archetype_share"]),
-                 "checkpoint": max(0.0, 1.0 - float(self.cfg["self_play_share"]) - float(self.cfg["archetype_share"]))}
+        sp, ap, cp = self.shares()
+        share = {"archetype": ap, "checkpoint": cp}
         if not groups["checkpoint"]:
             share["checkpoint"] = 0.0
         rows = []
         for m in self.members.values():
             pct = lambda q: None if not q else round(100.0 * sum(q) / len(q), 1)
             if m.kind == "self":
-                p = float(self.cfg["self_play_share"]) + (0.0 if groups["checkpoint"] else max(0.0, 1.0 - float(self.cfg["self_play_share"]) - float(self.cfg["archetype_share"])))
+                p = sp + (0.0 if groups["checkpoint"] else cp)
             else:
                 p = share[m.kind] * self.weight(m) / totals[m.kind]
             rows.append({"id": m.key, "kind": m.kind, "label": m.label, "elo": None if m.elo is None else round(m.elo),

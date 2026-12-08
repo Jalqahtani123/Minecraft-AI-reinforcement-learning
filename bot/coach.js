@@ -429,4 +429,71 @@ function stabilityRollback(stab, cfg = {}) {
   };
 }
 
-module.exports = { Coach, antiOverfit, stabilityRollback, pruneFix, critConversion, lowHitPct, comboLocked, EMPTY_JUMP_FLOOR, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };
+// ---- Tale of the Tape: one-line root cause per fighter after a 1v1 Match ------------------------------------------------
+// tapeDiagnosis(row, ctx): row = a Tale of the Tape side (bot/tape.js card().sides[i]); ctx = {rewards (current), combat (current
+// flat {'combat.x': v}), best: {rewards, combat} (Best Optimization), poisoned ([POISON_RULES hits])}. Returns
+// {code, text, keys, fix} or null when nothing stands out. `fix` is only set when a tuning MISMATCH explains it (a current value
+// that differs from Best Optimization on the keys behind that cause): {label, rewards?, settings?} restoring the Best values.
+const TAPE_KEYS = {
+  reward_stall: [],
+  off_cone_close: ['combat.swing_aim_cone_deg', 'facing_away_angle_deg'],
+  off_cone: ['combat.swing_aim_cone_deg', 'crosshair_lock_per_tick'],
+  out_of_reach: ['combat.max_swing_reach', 'spacing_max'],
+  charge_hold: ['combat.min_attack_charge'],
+  hurt_time: ['missed_swing_penalty', 'w_tap_combo_bonus'],
+  missing: ['combat.swing_aim_cone_deg', 'combat.max_swing_reach', 'missed_swing_penalty'],
+  passive: ['empty_jump_penalty', 'passive_stall_per_s', 'forward_pressure_bonus'],
+};
+
+function mismatchFix(keys, ctx, label) {
+  const rewards = {};
+  const settings = {};
+  for (const k of keys) {
+    if (k.startsWith('combat.')) {
+      const want = ((ctx.best || {}).combat || {})[k];
+      const have = (ctx.combat || {})[k];
+      if (want === undefined || sameValue(have, want)) continue;
+      settings.combat = { ...(settings.combat || {}), [k.slice(7)]: want };
+    } else {
+      const want = ((ctx.best || {}).rewards || {})[k];
+      const have = (ctx.rewards || {})[k];
+      if (want === undefined || sameValue(have, want)) continue;
+      rewards[k] = want;
+    }
+  }
+  const fix = { label };
+  if (Object.keys(rewards).length) fix.rewards = rewards;
+  if (Object.keys(settings).length) fix.settings = settings;
+  return fix.rewards || fix.settings ? fix : null;
+}
+
+function tapeDiagnosis(row, ctx = {}) {
+  if (!row) return null;
+  const swings = row.swings | 0;
+  const held = { off: row.held_off_aim | 0, reach: row.held_reach | 0, charge: row.held_charging | 0 };
+  const poisoned = Array.isArray(ctx.poisoned) ? ctx.poisoned : [];
+  const weak = swings === 0 || (row.hit_pct !== null && row.hit_pct !== undefined && row.hit_pct < LIMITS.low_hit);
+  const out = (code, text) => {
+    const keys = code === 'reward_stall' ? poisoned.map((p) => p.key) : TAPE_KEYS[code] || [];
+    return { code, text, keys, fix: mismatchFix(keys, ctx, 'Restore the Best Optimization values behind it') };
+  };
+  if (weak && poisoned.length) return out('reward_stall', 'Reward stall: Custom tuning overrides Best Optimization');
+  if (swings === 0) {
+    const total = held.off + held.reach + held.charge;
+    if (!total) return out('passive', '0 swings: the brain never clicked (passive policy)');
+    if (held.off >= held.reach && held.off >= held.charge) {
+      return (row.close_off_aim | 0) * 2 >= held.off
+        ? out('off_cone_close', '0 swings: off-cone close strafe')
+        : out('off_cone', '0 swings: crosshair off the hitbox (off-cone)');
+    }
+    if (held.reach >= held.charge) return out('out_of_reach', '0 swings: never inside swing reach');
+    return out('charge_hold', '0 swings: stuck holding for charge');
+  }
+  if (swings >= 5 && row.hit_pct !== null && row.hit_pct < LIMITS.low_hit) {
+    if ((row.immune | 0) * 3 >= swings) return out('hurt_time', 'Low Hit %: swinging into hurtTime');
+    return out('missing', 'Low Hit %: swings miss the hitbox');
+  }
+  return null;
+}
+
+module.exports = { tapeDiagnosis, TAPE_KEYS, Coach, antiOverfit, stabilityRollback, pruneFix, critConversion, lowHitPct, comboLocked, EMPTY_JUMP_FLOOR, COACH_LIMITS: LIMITS, COACH_WINDOW: WINDOW, COACH_RECENT: RECENT };

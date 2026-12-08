@@ -5,6 +5,9 @@
 //   SparPartner     LEARN 1/6 warm-up: faces and approaches the learner but never attacks.
 //   ScriptedFighter imperfect fighter (stage 3) that already uses some human techniques (strafe switching, W-taps
 //                   after hits, shield blocks, low-HP apples).
+//   SparringNoise   anti-overfitting layer over the stage 3-6 scripted sparring bots (jump dummy, ScriptedFighter, pinned pro
+//                   archetypes): randomized micro-strafes, variable sprint-reset timing, periodic hops and sudden direction
+//                   reversals, so the learner cannot memorise one fixed rhythm.
 
 const { geometry, clamp, neutralControls, RAD2DEG } = require('./obs');
 
@@ -111,4 +114,88 @@ class SparPartner {
 }
 const SPAR_RANGE = 2.6;
 
-module.exports = { Mannequin, ScriptedFighter, SparPartner, VARIANTS, ARENA_VARIANTS };
+/**
+ * Anti-overfitting movement noise, laid over a scripted controller's controls for one tick (`apply` mutates and returns them).
+ *   micro-strafe   a 1-3 tick A or D tap every 8-30 ticks (0.4-1.5 s)
+ *   sprint reset   after a swing, W (and sprint) is released for a random 1-4 ticks (70 % of hits), not a fixed 2
+ *   hop            a jump every 24-70 ticks (1.2-3.5 s)
+ *   reversal       every 40-140 ticks the strafe direction flips and forward becomes a short back-step, for 3-6 ticks
+ * Aim and clicks are left alone. `rng` (default Math.random) makes it repeatable in tests. Off for the Pro Gauntlet, the
+ * Tournament and the fixed-seed stability benchmark (Manager sets Arena.sparringNoise per step).
+ */
+class SparringNoise {
+  constructor(rng = Math.random) {
+    this.rng = rng;
+    this.reset();
+  }
+
+  int(a, b) {
+    return a + Math.floor(this.rng() * (b - a + 1));
+  }
+
+  reset() {
+    this.micro = 0;
+    this.microDir = 'left';
+    this.nextMicro = this.int(8, 30);
+    this.nextHop = this.int(24, 70);
+    this.reverse = 0;
+    this.nextReverse = this.int(40, 140);
+    this.wtap = 0;
+    this.stats = { micro: 0, hop: 0, reverse: 0, wtap: 0 };
+  }
+
+  apply(c) {
+    if (!c) return c;
+    if (this.wtap > 0) { // variable sprint reset after the last swing
+      this.wtap--;
+      c.forward = false;
+      c.sprint = false;
+    }
+    if (c.attack && this.rng() < 0.7) {
+      this.wtap = this.int(1, 4);
+      this.stats.wtap++;
+    }
+    if (this.micro <= 0 && --this.nextMicro <= 0) {
+      this.micro = this.int(1, 3);
+      this.microDir = this.rng() < 0.5 ? 'left' : 'right';
+      this.nextMicro = this.int(8, 30);
+      this.stats.micro++;
+    }
+    if (this.micro > 0) {
+      this.micro--;
+      c.left = this.microDir === 'left';
+      c.right = this.microDir === 'right';
+    }
+    if (this.reverse <= 0 && --this.nextReverse <= 0) {
+      this.reverse = this.int(3, 6);
+      this.nextReverse = this.int(40, 140);
+      this.stats.reverse++;
+    }
+    if (this.reverse > 0) {
+      this.reverse--;
+      const left = c.left;
+      c.left = !!c.right;
+      c.right = !!left;
+      if (!c.left && !c.right) c[this.rng() < 0.5 ? 'left' : 'right'] = true;
+      if (c.forward) {
+        c.forward = false;
+        c.sprint = false;
+        c.back = true;
+      }
+    }
+    if (--this.nextHop <= 0) {
+      c.jump = true;
+      this.nextHop = this.int(24, 70);
+      this.stats.hop++;
+    }
+    return c;
+  }
+}
+
+/** Blue controllers that get SparringNoise: the stage 3-6 scripted sparring bots (never the LEARN 1/6 partner or stage 2). */
+function noisyController(mode, variant, blueCtrl) {
+  if (blueCtrl) return blueCtrl.startsWith('Pro_') || blueCtrl === 'scripted' || blueCtrl === 'mannequin:jump';
+  return (mode === 'scripted' && variant !== 'spar') || (mode === 'mannequin' && variant === 'jump');
+}
+
+module.exports = { Mannequin, ScriptedFighter, SparPartner, SparringNoise, noisyController, VARIANTS, ARENA_VARIANTS };

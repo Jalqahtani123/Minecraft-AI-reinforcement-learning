@@ -192,12 +192,32 @@ function isEarlySwing(cooldownProgress, minCooldown = MIN_SWING_CHARGE) {
  * keeps its full charge for the tick the enemy steps into reach instead of being reset by an air swing 5-12 blocks away.
  *   out_of_reach  the enemy is farther than combat.max_swing_reach (3.15 blocks), measured now and one tick ahead (both
  *                 players' velocity: a sprinting closer is allowed to swing on the tick it arrives)
- *   off_aim       the crosshair is more than combat.swing_aim_cone_deg (20) off the enemy, sideways or up / down
- *   charging      the attack charge is below combat.min_attack_charge (0.90), unless the swing breaks a raised shield with an axe
+ *   off_aim       the crosshair is more than the effective cone off the enemy's hitbox capsule, sideways or up / down. The cone
+ *                 is combat.swing_aim_cone_deg (20) at >= 2.2 blocks and widens linearly to cone + 16 (36) at 0.6 blocks
+ *                 (`effectiveCone`): two brains circle-strafing at point-blank range cross 20 degrees in a single tick.
+ *   charging      the attack charge is below combat.min_attack_charge (0.90), unless the swing breaks a raised shield with an axe,
+ *                 or (close-range charge grace) the enemy is closer than 2.0 blocks and the crosshair has been on its hitbox
+ *                 for >= 2 consecutive ticks: then 0.85 is enough, so point-blank trades never freeze in a charge-hold loop.
  * Inside reach, on aim and charged, every click swings at once: a full-charge sword hit every ~0.625 s, chained with the
- * W-tap sprint reset. state: {dist, leadDist, yawErrDeg, pitchErrDeg, charge, shieldBreak}. Pure: unit-tested.
+ * W-tap sprint reset. state: {dist, leadDist, yawErrDeg, pitchErrDeg, charge, shieldBreak, onTargetTicks}. Pure: unit-tested,
+ * mirrored by rl/swing_gate.py (a parity test keeps them equal).
  */
 const SWING_GATE_DEFAULTS = { max_swing_reach: 3.15, swing_aim_cone_deg: 20, min_attack_charge: 0.9 }; // Anti-Miss Relentless Rush (config/settings.default.json)
+const CLOSE_RANGE = { far: 2.2, near: 0.6, extra_deg: 16, grace_dist: 2.0, grace_ticks: 2, grace_charge: 0.85 };
+
+/** The aim cone (degrees) the gate allows at `dist` blocks: `cone` at >= 2.2 blocks, + up to 16 degrees as it closes to 0.6. */
+function effectiveCone(cone, dist) {
+  const d = Number(dist);
+  if (!Number.isFinite(d) || d >= CLOSE_RANGE.far) return cone;
+  const t = Math.min(1, Math.max(0, (CLOSE_RANGE.far - d) / (CLOSE_RANGE.far - CLOSE_RANGE.near)));
+  return cone + CLOSE_RANGE.extra_deg * t;
+}
+
+/** The minimum charge at this distance: combat.min_attack_charge, or 0.85 under the close-range charge grace. */
+function effectiveMinCharge(minCharge, dist, onTargetTicks) {
+  const graced = Number(dist) < CLOSE_RANGE.grace_dist && Number(onTargetTicks) >= CLOSE_RANGE.grace_ticks;
+  return graced ? Math.min(minCharge, CLOSE_RANGE.grace_charge) : minCharge;
+}
 
 function swingGate(state, combat = {}) {
   if (!combat || combat.smart_swing_gate === false) return { allow: true, reason: null };
@@ -207,10 +227,11 @@ function swingGate(state, combat = {}) {
   const minCharge = num(combat.min_attack_charge, SWING_GATE_DEFAULTS.min_attack_charge);
   const dist = Math.min(num(state.dist, Infinity), num(state.leadDist, Infinity));
   if (!(dist <= reach)) return { allow: false, reason: 'out_of_reach' };
+  const now = num(state.dist, dist); // the cone and the grace follow the distance of this tick
   const off = Math.max(Math.abs(num(state.yawErrDeg, 0)), Math.abs(num(state.pitchErrDeg, 0)));
-  if (off > cone) return { allow: false, reason: 'off_aim' };
+  if (off > effectiveCone(cone, now)) return { allow: false, reason: 'off_aim' };
   const charge = num(state.charge, 1);
-  if (charge < minCharge && !state.shieldBreak) return { allow: false, reason: 'charging' };
+  if (charge < effectiveMinCharge(minCharge, now, num(state.onTargetTicks, 0)) && !state.shieldBreak) return { allow: false, reason: 'charging' };
   return { allow: true, reason: null };
 }
 
@@ -223,4 +244,4 @@ function pingDelayTicks(ms) {
   return Math.round(Math.min(PING_LIMITS.max, v) / 50);
 }
 
-module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, SWING_GATE_DEFAULTS, MIN_SWING_CHARGE, pingDelayTicks, PING_LIMITS };
+module.exports = { Mechanics, isCrit, shouldHoldForCrit, isEarlySwing, swingGate, effectiveCone, effectiveMinCharge, CLOSE_RANGE, SWING_GATE_DEFAULTS, MIN_SWING_CHARGE, pingDelayTicks, PING_LIMITS };

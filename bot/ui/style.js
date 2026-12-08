@@ -828,6 +828,11 @@ button.pill.access b { font-size: 12px; }
 .cat-switch small { color: var(--dim); font: 10.5px var(--mono); }
 .cat-switch.off { border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .08); }
 .cat-switch.off span { color: #fde68a; text-decoration: line-through; }
+.poison-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 8px; padding: 6px 10px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(251, 191, 36, .12); color: #fde68a; font-size: 12px; min-width: 0; }
+.poison-warn[hidden] { display: none; }
+.poison-warn > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.poison-warn small { display: block; color: #fcd34d; opacity: .85; }
+.poison-warn button { flex: 0 0 auto; padding: 4px 10px; font-size: 12px; }
 .cat-warning { margin: 6px 0 8px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(251, 191, 36, .12); color: #fde68a; font-size: 12px; }
 .rw.frozen { opacity: .5; }
 .rw.frozen span::after { content: " (frozen)"; color: var(--amber); font-size: 10.5px; }
@@ -1120,6 +1125,12 @@ body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cq
 .tape-table th.red { color: var(--red); } .tape-table th.blue { color: var(--blue); }
 .tape-table tbody th { text-align: left; color: var(--dim); font-weight: 600; }
 .tape-table td.lead { color: #2ed573; font-weight: 700; }
+.tape-diag { display: grid; gap: 6px; margin: 4px 0 8px; }
+.tape-diag[hidden] { display: none; }
+.td-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; min-width: 0; }
+.td-row b.red { color: var(--red); } .td-row b.blue { color: var(--blue); }
+.td-row span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.td-row button { flex: 0 0 auto; padding: 3px 10px; font-size: 12px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* Phones: portrait <= 768 px and landscape <= 960 x 520. The Split PiP / Radar boxes are stacked directly under the arena

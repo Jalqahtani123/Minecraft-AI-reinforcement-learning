@@ -1,7 +1,7 @@
 'use strict';
 
 const { Agent } = require('./agent');
-const { Mannequin, ScriptedFighter, SparPartner } = require('./opponents');
+const { Mannequin, ScriptedFighter, SparPartner, SparringNoise, noisyController } = require('./opponents');
 const { createArchetype, isArchetype } = require('./archetypes');
 
 /** Blue controllers that can play in any arena mode: a pro archetype id (bot/archetypes.js) or a curriculum stage's own
@@ -100,6 +100,8 @@ class Arena {
     this.mannequins = this.blue.map(() => new Mannequin('stand'));
     this.scripted = this.blue.map(() => new ScriptedFighter());
     this.spar = this.blue.map(() => new SparPartner());
+    this.noise = this.blue.map(() => new SparringNoise()); // anti-overfitting movement noise (stage 3-6 scripted sparring)
+    this.sparringNoise = false; // set by the Manager every step: training only (never the gauntlet / benchmark / tournament)
     this.parked = false; // Auto Arena Optimizer: connected but idle (no steps, no resets) until unparked
     this.parkNotice = false;
     this.resetSince = null;
@@ -257,6 +259,7 @@ class Arena {
       }
       this.mannequins.forEach((m) => m.reset());
       this.scripted.forEach((s) => s.reset());
+      this.noise.forEach((s) => s.reset());
       this.archCtrls.forEach((s) => s.reset && s.reset());
       this.prevNearest.clear();
       this.lastRetreat.clear();
@@ -382,6 +385,7 @@ class Arena {
       else if (this.mode === 'mannequin') controls = this.mannequins[k].next();
       else if (this.mode === 'scripted') controls = (this.variant === 'spar' ? this.spar[k] : this.scripted[k]).next(a, target);
       else controls = decodeAction(blueActs && blueActs[k], env);
+      if (this.sparringNoise && this.noise[k] && noisyController(this.mode, this.variant, this.blueCtrl)) controls = this.noise[k].apply(controls);
       a.act(controls, target);
     });
   }

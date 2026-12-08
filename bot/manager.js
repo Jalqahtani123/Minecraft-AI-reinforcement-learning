@@ -629,6 +629,9 @@ class Manager {
     if (gap > 0) this.arenas.forEach((a) => a.shiftClock(gap));
     if (Array.isArray(ctrl)) this.arenas.forEach((a, i) => a.setBlueController(ctrl[i] || null, this.ctrlSeed === null || this.ctrlSeed === undefined ? null : this.ctrlSeed + 101 * i));
     if (Array.isArray(redCtrl) || redCtrl === null) this.arenas.forEach((a, i) => a.setRedController && a.setRedController(Array.isArray(redCtrl) ? redCtrl[i] || null : null)); // Tournament: archetype vs archetype
+    // Anti-overfitting movement noise on the stage 3-6 scripted sparring bots: training only (curriculum.sparring_noise)
+    const noise = !this.evaluating && (this.ctrlSeed === null || this.ctrlSeed === undefined) && ((this.cfg.curriculum || {}).sparring_noise !== false) && !['match', 'play'].includes(this.mode);
+    this.arenas.forEach((a) => { a.sparringNoise = noise; });
     const live = this.arenas.map((a) => !a.parked && a.isReady());
     this.arenas.forEach((a, i) => {
       if (live[i]) a.applyActions(red && red[i], blue && blue[i]);

@@ -108,18 +108,18 @@ test('/api/start match: Red / Blue brains and the server target are saved in con
     assert.strictEqual(m.localStarts, 0, 'Connect to Server: the local PaperMC is not started');
     assert.deepStrictEqual(pushed.at(-1), { type: 'mode', mode: 'match', target: 'server', host: 'play.example.net', port: 25570, team_size: 2, red_brain: 'Useless', blue_brain: 'pro', kit: 'sword', source: 'dashboard' });
     let saved = JSON.parse(fs.readFileSync(settingsFile));
-    assert.deepStrictEqual(saved.match, { target: 'server', host: 'play.example.net', port: 25570, team_size: 2, red_brain: 'Useless', blue_brain: 'pro' });
+    assert.deepStrictEqual(saved.match, { target: 'server', host: 'play.example.net', port: 25570, team_size: 2, red_brain: 'Useless', blue_brain: 'pro', reaction_delay_ticks: 0 }, 'the 1v1 Match native reaction delay (0 ticks) is kept');
     assert.strictEqual(saved.parallel_arenas, 33, 'the rest of your settings are kept');
 
     r = await post({ mode: 'match', target: 'local', red_brain: 'pro', blue_brain: 'standing_dummy' });
     assert.match(r.message, /1v1 match on localhost .*Red pro vs Blue standing_dummy/);
     assert.strictEqual(m.localStarts, 1, 'Localhost Only starts the local PaperMC on demand');
     saved = JSON.parse(fs.readFileSync(settingsFile));
-    assert.deepStrictEqual(saved.match, { target: 'local', host: 'play.example.net', port: 25570, team_size: 1, red_brain: 'pro', blue_brain: 'standing_dummy' }, 'the server host stays saved for next time');
+    assert.deepStrictEqual(saved.match, { target: 'local', host: 'play.example.net', port: 25570, team_size: 1, red_brain: 'pro', blue_brain: 'standing_dummy', reaction_delay_ticks: 0 }, 'the server host stays saved for next time');
 
     await assert.rejects(post({ mode: 'match', red_brain: 'ghost' }), /not in models/);
     assert.deepStrictEqual(snapshot(modelsDir), before, 'starting a match never touches a brain on disk');
-    assert.deepStrictEqual(CANONICAL_SETTINGS.match, { target: 'local', host: '', port: 25565, team_size: 1, red_brain: '', blue_brain: 'standing_dummy' });
+    assert.deepStrictEqual(CANONICAL_SETTINGS.match, { target: 'local', host: '', port: 25565, team_size: 1, red_brain: '', blue_brain: 'standing_dummy', reaction_delay_ticks: 0 });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

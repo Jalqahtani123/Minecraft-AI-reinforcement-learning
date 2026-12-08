@@ -95,7 +95,7 @@ class GatingTests(unittest.TestCase):
 
 class DefaultsTests(unittest.TestCase):
     def test_anti_pacifist_defaults_agree_everywhere(self):
-        expected = {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing_penalty": -0.12, "early_swing_penalty": -0.15}
+        expected = {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.04, "missed_swing_penalty": -0.12, "early_swing_penalty": -0.15}
         shipped = json.loads((Path(__file__).resolve().parents[2] / "config" / "rewards.default.json").read_text())
         for key, value in expected.items():
             self.assertEqual(shipped[key], value)
@@ -126,13 +126,13 @@ class RewardTests(unittest.TestCase):
 
         shipped = json.loads((CONFIG_DIR / "rewards.default.json").read_text())
         self.assertEqual(DEFAULTS, shipped)
-        for k, v in {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.05, "missed_swing_penalty": -0.12, "early_swing_penalty": -0.15}.items():
+        for k, v in {"optimal_spacing_per_tick": 0.03, "facing_away_per_tick": -0.04, "missed_swing_penalty": -0.12, "early_swing_penalty": -0.15}.items():
             self.assertEqual(DEFAULTS[k], v)
 
     def test_each_tick_rule_is_applied(self):
         c = self.calc()
         self.assertAlmostEqual(c.compute({"angle_deg": 10, "dist": 2.9}), 0.03)
-        self.assertAlmostEqual(c.compute({"angle_deg": 90, "dist": 2.9}), -0.05)
+        self.assertAlmostEqual(c.compute({"angle_deg": 90, "dist": 2.9}), -0.04)
         self.assertAlmostEqual(c.compute({"miss": True}), -0.12)
         self.assertAlmostEqual(c.compute({"early_swing": True}), -0.15)
 

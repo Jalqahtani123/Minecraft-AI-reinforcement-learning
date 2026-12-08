@@ -732,7 +732,26 @@ function renderTape(t) {
   const win = { Elo: best((r) => r.elo), 'Hit %': best((r) => r.hit_pct), 'Max Combo': best((r) => r.max_combo), 'Crit %': best((r) => r.crit_pct), 'Win Rate': best((r) => r.win_rate) };
   $('tape-table').querySelector('tbody').innerHTML = TAPE_ROWS.map(([label, fn]) =>
     `<tr><th scope="row">${esc(label)}</th><td class="${win[label] === 'a' ? 'lead' : ''}">${esc(fn(a))}</td><td class="${win[label] === 'b' ? 'lead' : ''}">${esc(fn(b))}</td></tr>`).join('');
+  // per-fighter root cause (bot/coach.js tapeDiagnosis) with a 1-click Apply Fix when a tuning mismatch explains it
+  const diags = t.sides.filter((r) => r.diag);
+  $('tape-diag').hidden = !diags.length;
+  $('tape-diag').innerHTML = diags.map((r) => `<div class="td-row" data-side="${esc(r.side)}"><b class="${esc(r.side)}">${esc(r.label)}</b><span>${esc(r.diag.text)}</span>${
+    r.diag.fix ? `<button type="button" class="primary tape-fix" data-side="${esc(r.side)}" data-control title="Restores the Best Optimization values behind this result (config/rewards.json / config/settings.json only)">Apply Fix</button>` : ''}</div>`).join('');
 }
+$('tape-diag').addEventListener('click', async (e) => {
+  const b = e.target.closest('.tape-fix');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await post('/api/tape/fix', { side: b.dataset.side });
+    b.textContent = 'Applied';
+    status('quick-status', r.message, 'ok');
+    if (typeof loadTuning === 'function') loadTuning().catch(() => {});
+  } catch (err) {
+    b.disabled = false;
+    status('quick-status', err.message, 'err');
+  }
+});
 function showTape(t) {
   tapeData = t || null;
   $('tape-open').hidden = !tapeData;
@@ -3590,8 +3609,37 @@ function refreshTuningState() {
   }
   syncPresetSelect();
   refreshRush();
+  refreshPoison();
   applyStudioFilter();
 }
+/** Poisoned tuning banner (Tuning + training bar): saved rewards that freeze 1v1 combat (bot/rewards.js POISON_RULES). */
+let poisonRules = [];
+function poisonedOf(values) {
+  return poisonRules.filter((r) => {
+    const v = Number((values || {})[r.key]);
+    return Number.isFinite(v) && (r.op === '<' ? v < r.limit : v > r.limit);
+  }).map((r) => ({ ...r, value: Number(values[r.key]) }));
+}
+function refreshPoison() {
+  const bad = poisonedOf(saved.rewards);
+  const why = bad.map((r) => `${r.key} ${r.value} (${r.op === '<' ? 'below' : 'above'} ${r.limit}: ${r.why})`).join('; ');
+  for (const id of ['poison-warn', 'poison-bar']) {
+    const el = $(id);
+    if (!el) continue;
+    el.hidden = !bad.length;
+    el.querySelector('.poison-why').textContent = why;
+  }
+}
+document.querySelectorAll('.poison-fix').forEach((b) => b.addEventListener('click', async () => {
+  b.disabled = true;
+  try {
+    await applyBest(b.closest('#poison-bar') ? 'quick-status' : 'rewards-status');
+  } catch (e) {
+    status('rewards-status', e.message, 'err');
+  }
+  b.disabled = false;
+  refreshTuningState();
+}));
 function fillPresetSelect() {
   const sel = $('preset-select');
   const custom = new Option('Custom (edited in Tuning)', '');
@@ -3674,6 +3722,7 @@ async function loadTuning() {
   }
   bestCombatValues = cb.best || {};
   rushPreset = rw.rush || null;
+  poisonRules = Array.isArray(rw.poison_rules) ? rw.poison_rules : poisonRules;
   if (rw.categories && rw.categories.meta) rewardCats = rw.categories;
   renderRewards(rw.values, rw.meta, rw.presets, rw.groups);
   renderCombat(cb.values, cb.meta, cb.presets);

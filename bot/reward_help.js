@@ -13,10 +13,10 @@ const h = (description, recommended, tooLow, tooHigh) => ({ description, recomme
 const REWARD_HELP = {
   // ---- Aim & Crosshair -------------------------------------------------------------------------------------------------
   crosshair_lock_per_tick: h(
-    'Paid every tick (20 per second) the crosshair ray is on the enemy hitbox while the fight is live. The round total is capped at 40 % of |dying| (4.0 at the defaults = 100 locked ticks).',
+    'Paid every tick (20 per second) the crosshair ray is on the enemy hitbox while the fight is live. The round total is capped at 3.0 (75 locked ticks), never more than 40 % of |dying|.',
     '0.04 (Kadambi aim): teaches tight tracking of a strafing target without out-paying a hit or a win.',
     'Too low (0): the bot only aims when it is about to swing, so the first swing after a strafe misses.',
-    'Too high (> 0.1): the bot stares at the enemy hitbox instead of moving, pearling or healing.'),
+    'Too high (> 0.06): the bot stares at the enemy hitbox instead of moving, pearling or healing, and 1v1 combat can freeze.'),
   on_target_hit_bonus: h(
     'Extra reward for a landed hit whose crosshair ray was on the hitbox (a clean, centred hit, not an edge-of-cone lucky hit).',
     '0.85 (Kadambi aim): about half a hit, so centred aim is clearly worth it.',
@@ -24,13 +24,13 @@ const REWARD_HELP = {
     'Too high (> hit_landed): the bot waits for the perfect centred shot and lets the enemy swing first.'),
   facing_away_per_tick: h(
     'Small cost every tick (20 per second) the bot looks more than the "looking away" angle off the enemy. Teaches it to keep the crosshair on the target.',
-    '-0.05: enough to make tracking the enemy the default, capped per round so it never costs more than 40 % of dying.',
+    '-0.04: enough to make tracking the enemy the default, capped per round so it never costs more than 40 % of dying.',
     'Too weak (near 0): the bot wanders with its crosshair, loses track of strafing enemies and swings into air.',
     'Too harsh (far below 0): the bot stares at the enemy instead of turning to escape, pearl or heal, and stops using utility.'),
   facing_away_angle_deg: h(
     'The angle (degrees off the enemy) where "looking away" starts to cost. Inside it, aiming is considered on target.',
-    '25 (Anti-Miss): about two hitbox widths at sword range, so only real tracking counts as on target.',
-    'Too low (< 15): normal strafing already counts as looking away, so the bot is punished for good movement.',
+    '40: point-blank circle-strafes swing the view 25-35 degrees off the enemy every tick, so 40 keeps close fighting free while real wandering still costs.',
+    'Too low (< 30): close strafing already counts as looking away, so the bot is punished for fighting and 1v1 combat can freeze.',
     'Too high (> 90): the bot can look sideways at the enemy for free and never learns tight aim.'),
   close_engagement_bonus: h(
     'Paid every tick the bot faces the enemy AND closes the gap inside 1.8-3.2 blocks. It hunts instead of backing up. Stops after 5 s without a hit so it cannot be farmed.',
@@ -110,7 +110,7 @@ const REWARD_HELP = {
     'Cost of a jump that was not a jump-reset, a falling crit setup within 0.65 s or a gap close.',
     '-0.02 (Anti-Miss): a hint only, so jump-resets and crit setups are never scared away.',
     'Too weak (0): the bot bunny-hops everywhere and gets hit-selected.',
-    'Too harsh (< -0.4): the bot never jumps, losing crits and jump-resets.'),
+    'Too harsh (< -0.15): the bot never jumps, losing crits and jump-resets, and 1v1 combat can freeze.'),
   optimal_spacing_per_tick: h(
     'Paid every tick the bot faces the enemy inside the ideal distance band (Ideal distance: closest / farthest). Stops after 10 s without a hit.',
     '0.03: steady pull into the band without being farmable.',

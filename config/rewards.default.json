@@ -31,9 +31,9 @@
   "close_engagement_bonus": 0.06,
   "crosshair_lock_per_tick": 0.04,
   "on_target_hit_bonus": 0.85,
-  "facing_away_per_tick": -0.05,
+  "facing_away_per_tick": -0.04,
   "spacing_min": 2.35,
   "spacing_max": 2.95,
-  "facing_away_angle_deg": 25,
+  "facing_away_angle_deg": 40,
   "stall_grace_s": 2.5
 }

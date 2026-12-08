@@ -29,7 +29,7 @@ const BEST_REWARDS = {
   smart_heal_bonus: 0.8, wasted_heal_penalty: -0.5, outnumbered_retreat_bonus: 0.1, kill_win: 15, death_loss: -10, damage_taken: -0.8,
   ring_out_penalty: -22, missed_swing_penalty: -0.12, early_swing_penalty: -0.15, empty_jump_penalty: -0.02, passive_stall_per_s: -0.15,
   optimal_spacing_per_tick: 0.03, close_engagement_bonus: 0.06, crosshair_lock_per_tick: 0.04, on_target_hit_bonus: 0.85,
-  facing_away_per_tick: -0.05, spacing_min: 2.35, spacing_max: 2.95, facing_away_angle_deg: 25, stall_grace_s: 2.5,
+  facing_away_per_tick: -0.04, spacing_min: 2.35, spacing_max: 2.95, facing_away_angle_deg: 40, stall_grace_s: 2.5,
 };
 const N_REWARDS = 37;
 const BEST_COMBAT = {
@@ -52,10 +52,10 @@ test('the shipped defaults are the Best Optimization values (file, built-in copy
   assert.strictEqual(s.combat.axe_cooldown_ticks, 22.22, 'vanilla iron axe: 0.9 attacks/s = 20 / 0.9 ticks');
   assert.strictEqual(s.kit.preset, 'utility');
   assert.strictEqual(s.parallel_arenas, 20);
-  // Anti-Miss Calibration (Relentless Rush): a clean miss -0.12, spam-clicking -0.15 (always worse), 25 degree facing line,
+  // Anti-Miss Calibration (Relentless Rush): a clean miss -0.12, spam-clicking -0.15 (always worse), 40 degree facing line at -0.04,
   // crosshair lock 0.04 / tick and on-target hits 0.85; gate 3.15 blocks / 20 degrees / 0.90 charge, crit timing assist off
-  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing_penalty, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.12, -0.05, -0.15]);
-  assert.deepStrictEqual([BEST_REWARDS.facing_away_angle_deg, BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.falling_crit_bonus, BEST_REWARDS.jump_reset_bonus, BEST_REWARDS.crosshair_lock_per_tick, BEST_REWARDS.on_target_hit_bonus], [25, -0.02, 1, 0.75, 0.04, 0.85]);
+  assert.deepStrictEqual([BEST_REWARDS.optimal_spacing_per_tick, BEST_REWARDS.missed_swing_penalty, BEST_REWARDS.facing_away_per_tick, BEST_REWARDS.early_swing_penalty], [0.03, -0.12, -0.04, -0.15]);
+  assert.deepStrictEqual([BEST_REWARDS.facing_away_angle_deg, BEST_REWARDS.empty_jump_penalty, BEST_REWARDS.falling_crit_bonus, BEST_REWARDS.jump_reset_bonus, BEST_REWARDS.crosshair_lock_per_tick, BEST_REWARDS.on_target_hit_bonus], [40, -0.02, 1, 0.75, 0.04, 0.85]);
   assert.deepStrictEqual([BEST_COMBAT['combat.max_swing_reach'], BEST_COMBAT['combat.swing_aim_cone_deg'], BEST_COMBAT['combat.min_attack_charge'], BEST_COMBAT['combat.crit_timing_assist']], [3.15, 20, 0.9, false]);
   // relentless continuous pressure: the combo chain, pressure, close engagement and the 2.35-2.95 band
   assert.deepStrictEqual([BEST_REWARDS.combo_2_bonus, BEST_REWARDS.combo_3_bonus, BEST_REWARDS.combo_4_bonus, BEST_REWARDS.forward_pressure_bonus, BEST_REWARDS.close_engagement_bonus], [0.85, 1.35, 1.85, 0.8, 0.06]);

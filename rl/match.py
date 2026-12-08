@@ -21,7 +21,6 @@ import numpy as np
 from rl.xray import XrayStreamer
 from rl.bridge import BridgeError
 from rl.brains import build_inference_model, ensure_brains
-from rl.config import DEFAULT_REACTION_DELAY_TICKS
 from rl.delay import FrameStacker, ObsDelay
 
 BASELINES = ("standing_dummy", "random")
@@ -174,6 +173,21 @@ def hud_match(teams: dict, score: dict, target: str, where: str, size: int) -> d
             **{side: {"brain": t.policy.name, "kind": t.policy.kind, "elo": t.policy.elo} for side, t in teams.items()}}
 
 
+def match_delay_ticks(request: dict, settings: dict) -> int:
+    """Reaction delay of a 1v1 Match: native tick responsiveness (0 ticks) unless explicitly overridden, by the request's
+    ``reaction_delay_ticks`` or ``match.reaction_delay_ticks`` in config/settings.json (0-3). The training delay
+    (top-level ``reaction_delay_ticks``, 1) is a training-time robustness margin and does not apply here."""
+    for source in (request or {}, (settings or {}).get("match") or {}):
+        value = source.get("reaction_delay_ticks")
+        if value is None or value == "":
+            continue
+        try:
+            return max(0, min(3, int(value)))
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def run_match(bridge, settings, device, request=None, terminal=None, store_factory=None) -> dict:
     """Mode request {"mode": "match", "target": "local"|"server", "host", "port", "team_size", "red_brain", "blue_brain", "kit"}
     (or {"mode": "gauntlet", "brain"}: the 50-Match Pro Gauntlet, rl/gauntlet.py)."""
@@ -213,7 +227,7 @@ def run_match(bridge, settings, device, request=None, terminal=None, store_facto
             raise
         return _fail(bridge, f"Could not start the match on {where}: {exc}. Back to the menu.")
     size = int(ack.get("team_size") or size)
-    delay_ticks = int(settings.get("reaction_delay_ticks", DEFAULT_REACTION_DELAY_TICKS))
+    delay_ticks = match_delay_ticks(request, settings)
     teams = {side: Team(policies[side], size, delay_ticks) for side in SIDES}
     for side, team in teams.items():  # Brain X-Ray: the critic + action heads of each side's first bot (4 Hz per side)
         team.side = side

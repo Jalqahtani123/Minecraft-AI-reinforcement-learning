@@ -86,7 +86,7 @@ const round = (v, p = 100) => (Number.isFinite(v) ? Math.round(v * p) / p : null
 
 /**
  * The same "What the AI sees" model as the arena POV, computed from the live geometry (a human driving, Auto-Hunt walking,
- * no fresh observation): distance, yaw / pitch error to the enemy's chest, the crosshair ray on the hitbox, the charge and the
+ * no fresh observation): distance, yaw / pitch error to the enemy's chest (the gate uses the hit capsule), the crosshair ray on the hitbox, the charge and the
  * enemy velocity along the bot's forward / right axes.
  */
 function liveSee({ me, target, charge = 1, combat = {} }) {
@@ -95,7 +95,9 @@ function liveSee({ me, target, charge = 1, combat = {} }) {
   const g = O.geometry({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
   const dir = O.lookDir(me.yaw, me.pitch);
   const reach = Number.isFinite(Number(combat.max_swing_reach)) ? Number(combat.max_swing_reach) : 3.15;
-  const ray = O.rayHitsAabb(eye, dir, target.position, Math.max(reach, 3), combat.hitbox_margin ?? 0.1);
+  const box = O.rayHitsAabb(eye, dir, target.position, Math.max(reach, 3), combat.hitbox_margin ?? 0.1);
+  const ray = box !== null ? box : O.rayHitsCapsule(eye, dir, target.position, Math.max(reach, 3));
+  const aim = O.capsuleAim({ pos: me.position, yaw: me.yaw, pitch: me.pitch }, target.position);
   const v = target.velocity || { x: 0, y: 0, z: 0 };
   const lv = O.localVelocity ? O.localVelocity(v, me.yaw) : { forward: 0, right: 0 };
   const feat = {
@@ -108,7 +110,7 @@ function liveSee({ me, target, charge = 1, combat = {} }) {
     t_vy: v.y || 0,
     ray_on_hitbox: ray !== null,
   };
-  const state = { dist: g.dist3d, leadDist: g.dist3d, yawErrDeg: Math.abs(g.relYaw) * RAD2DEG, pitchErrDeg: Math.abs(g.pitchErr) * RAD2DEG, charge, shieldBreak: false };
+  const state = { dist: g.dist3d, leadDist: g.dist3d, yawErrDeg: Math.abs(aim.yawErr) * RAD2DEG, pitchErrDeg: Math.abs(aim.pitchErr) * RAD2DEG, charge, shieldBreak: false, onTargetTicks: ray !== null ? 2 : 0 };
   return perceptionOf(feat, combat, state);
 }
 
