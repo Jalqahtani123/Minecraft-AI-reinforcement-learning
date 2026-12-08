@@ -117,7 +117,7 @@ test('pov.js: the live feature strip (Distance, Yaw Err, Pitch Err, Charge %, En
   assert.strictEqual(P.featureStrip(perceptionOf({ ...base, yaw_err: 0.6 }, {})).gate.text, 'HELD: OFF CONE');
   assert.strictEqual(P.featureStrip(perceptionOf({ ...base, yaw_err: 0.6 }, {})).gate.tone, 'warn');
   assert.strictEqual(P.featureStrip(perceptionOf({ ...base, cooldown: 0.5 }, {})).gate.text, 'HELD: CHARGING');
-  assert.strictEqual(P.featureStrip(null).gate.text, 'NO TARGET YET');
+  assert.strictEqual(P.featureStrip(null).gate.text, 'Waiting for match...', 'no fighters: no number is made up');
   assert.strictEqual(P.featureStrip(null).chips.length, 0);
   assert.match(P.featureStrip(perceptionOf(base, { smart_swing_gate: false })).gate.text, /\(gate off\)$/);
 });

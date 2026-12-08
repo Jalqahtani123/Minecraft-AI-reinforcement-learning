@@ -39,7 +39,7 @@ const { ROOT, persistRequireNameplate, updateSettings, readSettings } = require(
 const { pinCoachValues } = require('./defaults');
 const { validateCount, validateTeamSize, MAX_ARENAS } = require('./counts');
 const { presetName } = require('./kit');
-const { proPresetList, kitStyleList, resolvePro } = require('./pro_presets');
+const { proPresetList, kitStyleList, resolvePro, activeKitStyle, stylePreset } = require('./pro_presets');
 const { TapeTracker } = require('./tape');
 const { runPython } = require('./python');
 const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = require('./arena_layout');
@@ -56,6 +56,19 @@ const { REWARD_META, REWARD_GROUPS, REWARD_PRESETS, REWARD_CATEGORIES, RELENTLES
 const { RewardFeed } = require('./reward_feed');
 const { suggestions: adviseFindings } = require('./advisor');
 const log = require('./log');
+const { SWING_GATE_DEFAULTS } = require('./mechanics');
+
+/** The Smart Swing Gate config of a frame: the page computes the POV HUD from the frame's own positions with it. */
+function gateOf(c = {}) {
+  const n = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
+  return {
+    on: c.smart_swing_gate !== false,
+    reach: n(c.max_swing_reach, SWING_GATE_DEFAULTS.max_swing_reach),
+    cone: n(c.swing_aim_cone_deg, SWING_GATE_DEFAULTS.swing_aim_cone_deg),
+    min_charge: n(c.min_attack_charge, SWING_GATE_DEFAULTS.min_attack_charge),
+    margin: n(c.hitbox_margin, 0.1),
+  };
+}
 
 const SCREEN_PROFILES = { tournament: 'Tournament Pro (50ms / 1-tick)', human: 'Human-Like Pro (65-85ms + GCD mouse curve)' }; // rl/screen_control.py PROFILES
 const SCREEN_FPS = [30, 60, 120, 144, 240]; // rl/screen_vision.py FPS_CHOICES (screen.fps)
@@ -381,6 +394,32 @@ class Viewer {
     return this._rw.values;
   }
 
+  /** The active KIT style (bot/pro_presets.js activeKitStyle) of the saved rewards + settings: re-checked only when either file
+   *  changed, at most every 2 s, so a frame never pays for it. {id, preset} or null (a custom tuning). */
+  kitStyle(force = false) {
+    const now = Date.now();
+    if (!force && this._ks && now - this._ks.at < 2000) return this._ks.value;
+    let sig = '';
+    try {
+      sig = `${fs.statSync(this.rewardsFile).mtimeMs}|${fs.statSync(this.settingsFile).mtimeMs}`;
+    } catch (_) {
+      /* a missing file = the defaults */
+    }
+    if (!force && this._ks && this._ks.sig === sig) {
+      this._ks.at = now;
+      return this._ks.value;
+    }
+    let value = null;
+    try {
+      const id = activeKitStyle({ rewards: readRewards(this.rewardsFile), combat: combat.readCombat(this.settingsFile) }, this.bestTuning());
+      value = id ? { id, preset: stylePreset(id) } : null;
+    } catch (_) {
+      value = null; // the badge never breaks a frame
+    }
+    this._ks = { at: now, sig, value };
+    return value;
+  }
+
   /** Resolves once both listeners are up (ports: viewer.port / viewer.ws_port; 0 = any free port). */
   start() {
     if (!this.v.enabled || this.server) return Promise.resolve();
@@ -634,9 +673,11 @@ class Viewer {
       sys: this.sys(),
       team_size: m.teamSize,
       kit: m.kit,
+      kit_style: this.kitStyle(), // the active KIT style (top-bar KIT selector + Tuning badge), null = custom tuning
       radius: arena ? arena.radius : arenaGeometry(this.cfg.arenas).radius,
       arena_geo: arena && arena.geo ? arena.geo : arenaGeometry(this.cfg.arenas),
       reach: this.cfg.combat.reach,
+      gate: gateOf(this.cfg.combat), // the Smart Swing Gate config the page's frame-accurate POV HUD uses (bot/ui/pov.js frameSee)
       center,
       info: this.info,
       xray: this.xrayNow(),
@@ -784,7 +825,7 @@ class Viewer {
   /** Tunable combat / episode / aim settings with their bounds, for the Live Reward & Combat Tuning panel (`best` = the
    *  Best Optimization values the panel compares against). */
   combatState() {
-    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList(), kit_styles: kitStyleList() };
+    return { values: combat.readCombat(this.settingsFile), meta: combat.SPEC, presets: combat.AIM_PRESETS, best: combat.bestCombat(path.dirname(this.settingsFile)), pro: proPresetList(), kit_styles: kitStyleList(), kit_style: this.kitStyle(true) };
   }
 
   /** The Tale of the Tape card with a one-line root-cause diagnosis per fighter once a 1v1 Match is over (bot/coach.js
@@ -993,7 +1034,9 @@ class Viewer {
     }
     try {
       const body = await readBody(req);
-      return send(res, 200, { ok: true, ...(await this._post(p, body, req)) });
+      const out = await this._post(p, body, req);
+      this._ks = null; // a POST may have changed rewards / settings: the next frame re-checks the active KIT style
+      return send(res, 200, { ok: true, ...out });
     } catch (e) {
       return send(res, e.status || 400, { error: e.message });
     }

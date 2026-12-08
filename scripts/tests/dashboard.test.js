@@ -141,7 +141,7 @@ test('dashboard has the connection badge, offline help, core skill row, save chi
   for (const id of ['conn', 'conn-text', 'offline', 'core-skills', 'save-chip', 'confirm-dialog']) assert.match(html, new RegExp(`id="${id}"`), id);
   assert.doesNotMatch(html, /file:|file-splash/, 'no file:// hand-off: the page only exists inside the server');
   assert.match(js, /Backend offline/);
-  assert.match(js, /Connected - /);
+  assert.match(js, /Connected · \$\{connScope\(location\.hostname\)\}/, 'a compact Connected · Local / LAN badge, host:port in the tooltip');
   assert.match(js, /\/api\/ping/);
   assert.match(js, /sword_pvp.*axe_pvp.*shield_pvp/);
   assert.doesNotMatch(js, /\bconfirm\(/, 'native confirm() replaced by the styled dialog');

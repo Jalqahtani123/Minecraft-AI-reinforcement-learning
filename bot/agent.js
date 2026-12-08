@@ -943,6 +943,7 @@ class Agent extends EventEmitter {
       item: this.drawing ? 'bow' : this.eating ? 'golden_apple' : this.intent ? this.intent.kind : this.heldKind(),
       blocking: this.isBlocking(),
       cooldown: this.cooldownProgress(),
+      on_target: this.onTargetTicks || 0, // consecutive ticks with the eye ray on the enemy (the close-range charge grace)
       rayHit: this.lastRayHit,
       eliminated: this.eliminated,
       keys: this.keyState(now),

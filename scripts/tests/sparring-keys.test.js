@@ -34,9 +34,11 @@ test('arena routes the scripted/spar mode to the sparring partner', () => {
   assert.match(src, /this\.variant === 'spar' \? this\.spar\[k\]/);
 });
 
-test('live key HUD has a Red_01 | Blue_01 toggle and stays visible on phones', () => {
-  assert.match(PAGE, /data-keys-for="red"[^>]*>Red_01<\/button><button[^>]*data-keys-for="blue"[^>]*>Blue_01/);
+test('live key HUD follows the ONE fighter switcher (toolbar Red_01 | Blue_01 / fighter boxes) and stays visible on phones', () => {
+  assert.doesNotMatch(PAGE, /data-keys-for=|keys-pick/, 'no second Red_01 / Blue_01 toggle inside the keys card');
+  assert.match(PAGE, /data-pov-eye="red"[^>]*>Red_01<\/button><button[^>]*data-pov-eye="blue"[^>]*>Blue_01/);
   assert.match(app, /function keysFighter/);
+  assert.match(app, /const v = pov\.eye && fighters\.get\(pov\.eye\);/, 'the keys show the same fighter as the 1st-Person POV');
   assert.match(app, /TeamB/);
   assert.ok(!/#keys \{ display: none; \}/.test(STYLE), 'the key HUD is no longer hidden on narrow screens');
 });

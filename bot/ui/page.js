@@ -94,8 +94,23 @@ module.exports = String.raw`<!doctype html>
     </div>
   </section>
 
-  <!-- row 3: arena selector strip (40px) -->
-  <nav id="arenas" aria-label="Arena selector"></nav>
+  <!-- row 3: the stage toolbar, the ONE place for the watched arena, the camera (Orbit | 1st-Person POV | Split PiP), the fighter
+       (Red_01 | Blue_01: the live keys AND the 1st-Person POV follow it; a TEAM A / TEAM B box picks it too) and Theater (Esc leaves).
+       One row on desktop, a tight 2-row grid on phones; docked above the arena view, never floating over it. -->
+  <nav id="arenas" class="stagebar" aria-label="Stage toolbar">
+    <label class="sb-arena" id="sb-arena" title="The arena the 3D view, the keys, the POV and the reward log follow. Ready: pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar">
+      <span class="sb-label">Arena</span><select id="arena-pick" aria-label="Watched arena"><option value="" disabled selected>Ready</option></select></label>
+    <div id="pov-switch" class="pov-switch" role="group" aria-label="Camera">
+      <span class="pov-label">Camera:</span>
+      <button type="button" data-pov-mode="orbit" class="on" aria-pressed="true" title="The orbit spectator view (drag to rotate, wheel to zoom)">Orbit</button>
+      <button type="button" data-pov-mode="pov" aria-pressed="false" title="Lock the camera into the selected fighter's eyes (eye height 1.62, the exact yaw / pitch the neural network acts on)">1st-Person POV</button>
+      <button type="button" data-pov-mode="pip" aria-pressed="false" title="The selected fighter's first-person view as a picture-in-picture next to the orbit spectator view">Split PiP</button>
+    </div>
+    <span class="pov-eyes" id="pov-eyes" role="group" aria-label="Fighter: the live keys and the 1st-Person POV follow it">
+      <button type="button" data-pov-eye="red" class="on" aria-pressed="true" title="Follow TEAM A's first bot: keys + 1st-Person POV">Red_01</button><button type="button" data-pov-eye="blue" aria-pressed="false" title="Follow TEAM B's first bot: keys + 1st-Person POV">Blue_01</button>
+    </span>
+    <button type="button" id="theater-btn" class="pov-tool" aria-pressed="false" title="Theater: hides the KPI cards, the controls, the Control Hub and the reward log so Orbit or the 1st-Person POV fills the screen (Esc leaves it)"><span aria-hidden="true">&#9974;</span> Theater</button>
+  </nav>
 
   <!-- row 4: 3D view with its overlays -->
   <main id="stage-area">
@@ -103,18 +118,6 @@ module.exports = String.raw`<!doctype html>
     <div id="labels"></div>
     <div id="flashes"></div>
 
-    <!-- Bot Eye View: Camera Orbit | 1st-Person POV | Split PiP (clicking a fighter box also locks the camera into that bot's eyes) -->
-    <div id="pov-switch" class="pov-switch" role="group" aria-label="Camera">
-      <span class="pov-label">Camera:</span>
-      <button type="button" data-pov-mode="orbit" class="on" aria-pressed="true" title="The orbit spectator view (drag to rotate, wheel to zoom)">Orbit</button>
-      <button type="button" data-pov-mode="pov" aria-pressed="false" title="Lock the camera into the bot's eyes (eye height 1.62, the exact yaw / pitch the neural network acts on). Click Red_01 / Blue_01 or a fighter box to switch eyes.">1st-Person POV</button>
-      <button type="button" data-pov-mode="pip" aria-pressed="false" title="The bot's first-person view as a picture-in-picture next to the orbit spectator view">Split PiP</button>
-      <span class="pov-eyes" id="pov-eyes" role="group" aria-label="Whose eyes" hidden>
-        <button type="button" data-pov-eye="red" class="on" aria-pressed="true">Red_01</button><button type="button" data-pov-eye="blue" aria-pressed="false">Blue_01</button>
-      </span>
-      <button type="button" id="theater-btn" class="pov-tool" aria-pressed="false" title="Theater Mode: hides the KPI cards, the controls and the reward log so Orbit or the 1st-Person Bot Eye View fills the screen at 100% zoom (Esc leaves it)"><span aria-hidden="true">&#9974;</span> Theater</button>
-      <button type="button" id="clean-btn" class="pov-tool" aria-pressed="false" title="Clean Stage: a distraction-free 16:9 view without the fighter boxes, keys, labels or reward log (Esc leaves it)">16:9 Clean</button>
-    </div>
     <div id="pov-frame" data-reticle="red" hidden>
       <div id="pov-view">
         <canvas id="pov-mirror" aria-hidden="true"></canvas>
@@ -130,8 +133,8 @@ module.exports = String.raw`<!doctype html>
         <div id="pov-eyename" class="pov-eyename"></div>
       </div>
       <div id="pov-strip" class="pov-strip" role="status" aria-label="Live features the policy reacts to">
-        <span id="pov-chips" class="pov-chips"></span><b id="pov-gate" class="pov-gate" data-tone="idle">NO TARGET YET</b>
-        <span id="pov-pill" class="pov-pill" data-tone="idle">NO TARGET YET</span>
+        <span id="pov-chips" class="pov-chips"></span><b id="pov-gate" class="pov-gate" data-tone="idle">Waiting for match...</b>
+        <span id="pov-pill" class="pov-pill" data-tone="idle">Waiting for match...</span>
         <button type="button" id="xray-btn" class="xr-btn" aria-pressed="true" title="Brain X-Ray: the policy's Win-Confidence (its critic's value estimate) and the most likely choice of each action head (Move, Strafe, Sprint, Jump, Attack, Use/Shield)">X-Ray</button>
         <div id="pov-xray" class="xray" hidden></div>
       </div>
@@ -438,9 +441,6 @@ module.exports = String.raw`<!doctype html>
         <div class="row"><kbd data-key="a">A</kbd><kbd data-key="s">S</kbd><kbd data-key="d">D</kbd></div>
         <div class="row"><kbd data-key="sprint" class="wide">SPRINT</kbd><kbd data-key="jump" class="wide">JUMP</kbd></div>
         <div class="row"><kbd data-key="lmb" class="wide">LMB</kbd><kbd data-key="rmb" class="wide">RMB</kbd></div>
-        <div class="seg keys-pick" role="group" aria-label="Whose inputs">
-          <button type="button" data-keys-for="red" class="on">Red_01</button><button type="button" data-keys-for="blue">Blue_01</button>
-        </div>
         <small id="keys-who">--</small>
       </div>
       <!-- 2-column Live Reward & Penalty Feed: what the trainer pays each team's first bot, newest first, with rolling counts -->
@@ -586,7 +586,8 @@ module.exports = String.raw`<!doctype html>
           </div>
           <p id="cat-warning" class="cat-warning" role="alert" hidden><b>Survival &amp; Match is OFF.</b> Winning, dying, damage taken, ring-outs and team retreats pay 0, so the bot gets no terminal win / loss signal while it trains. Turn it back on for normal training.</p>
           <p class="hint" id="cat-about">Switch a category off to freeze its rewards and penalties at 0 from the next rollout; your slider values stay saved. Press <b>?</b> beside any slider for what it does, the recommended value and what happens when it is too low or too high.</p>
-          <div class="tune-row"><span class="tune-label">Pro Kit &amp; Balance</span><div class="buttons" id="pro-presets"></div></div>
+          <div class="tune-row"><span class="tune-label">Pro Kit &amp; Balance</span><div class="buttons" id="pro-presets"></div>
+            <span id="kit-badge" class="kit-badge" role="status" data-state="custom" title="The KIT style the saved kit, rewards and combat values match: always the same as the top-bar KIT selector (applying a style in either place shows it in both)">Kit: --</span></div>
           <p class="hint" id="pro-about">One click sets a format's kit, reward balance and combat values together and saves them (your brain is never touched).</p>
           <div class="tune-row"><span class="tune-label">Reward style</span><div class="buttons" id="presets"></div></div>
           <p class="hint" id="preset-about">Green = the bot wants more of it, red = the bot avoids it. Press <b>?</b> beside a slider for what it does.</p>
@@ -746,19 +747,26 @@ module.exports = String.raw`<!doctype html>
     </aside>
   </main>
 
-  <!-- Slow-Motion Highlight Scrubber (docked below the arena view, never over it): the last ~90 s of the live view or a recorded replay,
-       0.25x / 0.5x / 1x, in Orbit and in the 1st-Person Bot Eye View; bookmarks: 5+ hit combos, falling-crit kills, low-HP clutches, deaths -->
+  <!-- Slow-Motion Highlight Scrubber (docked below the arena view, never over it): ONE row - the status pill (LIVE / PAUSED -0:12 /
+       REPLAY -0:12, a click returns to live), play / pause, the timeline with its highlight ticks (combos, falling-crit kills, low-HP
+       clutches, deaths) and the 0:12 / 1:30 time, the speed pill (1x -> 0.5x -> 0.25x) and a compact menu holding the source (the
+       last 90 s or a recorded 1v1 Match / Fight Bot replay) and the previous / next highlight. Orbit and 1st-Person POV alike. -->
   <div id="dvr" class="dvr" role="group" aria-label="Slow-motion highlight scrubber">
-    <button type="button" id="dvr-live" class="dvr-live on" aria-pressed="true" title="Back to the live view"><i aria-hidden="true">&#9679;</i> LIVE</button>
-    <span class="dvr-btns">
-      <button type="button" id="dvr-prev" class="ghost" title="Previous bookmark" aria-label="Previous bookmark">&#9664;&#9664;</button>
-      <button type="button" id="dvr-play" class="ghost" title="Pause / play from here" aria-label="Pause or play">&#10074;&#10074;</button>
-      <button type="button" id="dvr-next" class="ghost" title="Next bookmark" aria-label="Next bookmark">&#9654;&#9654;</button>
-    </span>
-    <span class="dvr-time" id="dvr-time">LIVE</span>
-    <span class="seg dvr-speed" id="dvr-speed" role="group" aria-label="Playback speed"><button type="button" data-dvr-speed="0.25" title="Slow motion: a quarter of real time">0.25x</button><button type="button" data-dvr-speed="0.5">0.5x</button><button type="button" data-dvr-speed="1" class="on">1x</button></span>
-    <select id="dvr-source" class="dvr-source" aria-label="What to scrub" title="The live view (last 90 s) or one of your recorded 1v1 Match / Fight Bot replays"><option value="live">Live (last 90 s)</option></select>
+    <button type="button" id="dvr-live" class="dvr-live on" data-tone="live" aria-pressed="true" title="Back to the live view"><i aria-hidden="true">&#9679;</i> <span id="dvr-state">LIVE</span></button>
+    <button type="button" id="dvr-play" class="ghost dvr-icon" title="Pause the live view here" aria-label="Pause the live view here">&#9208;&#65038;</button>
     <div class="dvr-track"><input type="range" id="dvr-scrub" min="0" max="1000" value="1000" step="1" aria-label="Timeline"><span id="dvr-marks" class="dvr-marks"></span></div>
+    <span class="dvr-time" id="dvr-time" aria-label="Playhead / length">0:00 / 0:00</span>
+    <button type="button" id="dvr-speed" class="dvr-speed" data-rate="1" title="Playback speed: click to cycle 1x, 0.5x, 0.25x (slow motion)" aria-label="Playback speed 1x">1x</button>
+    <details id="dvr-menu" class="dvr-menu">
+      <summary title="What to scrub (the live view or a recorded replay) and jumping between highlights" aria-label="Scrubber source and highlights">&#8943;</summary>
+      <div class="dvr-pop">
+        <label class="dvr-src">Source <select id="dvr-source" class="dvr-source" aria-label="What to scrub" title="The live view (last 90 s) or one of your recorded 1v1 Match / Fight Bot replays"><option value="live">Live (last 90 s)</option></select></label>
+        <span class="dvr-btns">
+          <button type="button" id="dvr-prev" class="ghost" title="Previous highlight">&#9664;&#9664; Previous highlight</button>
+          <button type="button" id="dvr-next" class="ghost" title="Next highlight">Next highlight &#9654;&#9654;</button>
+        </span>
+      </div>
+    </details>
   </div>
 </div>
 

@@ -41,12 +41,15 @@ body.spectator [data-control], body:not(.thispc) [data-thispc] { display: none !
 .pill.live.off { color: var(--red); border-color: var(--red); }
 .actions { display: flex; gap: 5px; margin-left: auto; flex: none; align-items: center; }
 
-/* row 2: arena strip */
-#arenas { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 12px; overflow-x: auto; overflow-y: hidden;
+/* row 3: the stage toolbar (Arena | Camera | Fighter | Theater): one row, docked above the arena view */
+#arenas { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; overflow-x: auto; overflow-y: hidden; white-space: nowrap;
   background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #2a3a55 transparent;
   overscroll-behavior-x: contain; position: relative; z-index: var(--z-hud); }
-#arenas button { flex: none; padding: 3px 10px; font: 12px var(--mono); }
-#arenas .none { color: var(--dim); font-size: 12px; }
+#arenas > * { flex: none; }
+.sb-arena { display: inline-flex; align-items: center; gap: 5px; }
+.sb-label { color: var(--dim); font-size: 11px; }
+#arena-pick { font: 12px var(--mono); padding: 3px 6px; field-sizing: content; min-width: 6.5em; }
+#arena-pick:disabled { opacity: .85; }
 
 /* row 3: 3D view and overlays */
 #stage-area { position: relative; min-height: 0; overflow: hidden; }
@@ -365,6 +368,8 @@ body.match-view #scene, body.match-view #labels, body.match-view #flashes, body.
 body.takeover-view #scene, body.takeover-view #labels, body.takeover-view #flashes, body.takeover-view #hud-left,
 body.guide-view #scene, body.guide-view #labels, body.guide-view #flashes, body.guide-view #hud-left { display: none; }
 body.screen-view #pov-switch, body.match-view #pov-switch, body.takeover-view #pov-switch, body.guide-view #pov-switch,
+body.screen-view #pov-eyes, body.match-view #pov-eyes, body.takeover-view #pov-eyes, body.guide-view #pov-eyes,
+body.screen-view #theater-btn, body.match-view #theater-btn, body.takeover-view #theater-btn, body.guide-view #theater-btn,
 body.screen-view #pov-frame, body.match-view #pov-frame, body.takeover-view #pov-frame, body.guide-view #pov-frame { display: none; }
 .stage-panel { position: absolute; inset: 0; z-index: var(--z-hud); overflow-y: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px;
   background: radial-gradient(1200px 500px at 50% -10%, rgba(56, 214, 240, .06), transparent 60%), var(--bg); }
@@ -503,8 +508,6 @@ body.spectator .tab[data-locked] > .view-only { display: block; }
 @media (max-width: 360px) { #topbar { gap: 4px; padding: 6px 4px; } .pill { padding: 2px 6px; } .modeswitch button { padding: 6px 7px; } }
 
 /* Live key HUD owner toggle + reward breakdown */
-.keys-pick { pointer-events: auto; }
-.keys-pick button { padding: 2px 8px; font-size: 11px; }
 .rbreak { width: 100%; border-collapse: collapse; font: 11px var(--mono); }
 .rbreak th { text-align: right; color: var(--dim); font-weight: 400; padding: 2px 4px; }
 .rbreak th:first-child, .rbreak td:first-child { text-align: left; }
@@ -949,12 +952,12 @@ button.pill.access b { font-size: 12px; }
 @media (max-width: 900px) { .tk-spec { grid-template-columns: minmax(0, 1fr); } }
 
 /* Bot Eye View: Camera Orbit | 1st-Person POV | Split PiP, the "What the AI sees" reticle and the live feature strip */
-.pov-switch { position: absolute; top: 8px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: calc(100% - 20px);
-  z-index: calc(var(--z-hud) + 2); padding: 3px 6px; background: rgba(13, 20, 34, .82); border: 1px solid var(--line); border-radius: 8px; box-sizing: border-box; }
+.pov-switch { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding-left: 8px; border-left: 1px solid var(--line); }
 .pov-switch .pov-label { color: var(--dim); font-size: 11px; margin-right: 2px; }
 .pov-switch button { padding: 3px 9px; font-size: 11.5px; }
 .pov-switch button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
-.pov-eyes { display: inline-flex; gap: 0; margin-left: 4px; }
+.pov-eyes { display: inline-flex; gap: 0; padding-left: 8px; border-left: 1px solid var(--line); }
+.pov-eyes button { padding: 3px 9px; font-size: 11.5px; }
 .pov-eyes[hidden], #pov-frame[hidden] { display: none; }
 .pov-eyes button:first-child { border-radius: 6px 0 0 6px; }
 .pov-eyes button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
@@ -994,7 +997,6 @@ button.pill.access b { font-size: 12px; }
 .pov-gate[data-tone="idle"] { color: var(--dim); }
 body.pov-mode #labels, body.pov-mode #flashes { display: none; }
 @media (max-width: 768px) {
-  .pov-switch { top: 6px; left: 6px; max-width: calc(100% - 12px); }
   .pov-switch button { padding: 3px 6px; font-size: 11px; }
   #pov-frame.pip { right: 6px; width: clamp(150px, 46%, 200px); }
   #pov-frame.pip .pov-strip { font-size: 9.5px; gap: 2px 3px; padding: 3px 4px; }
@@ -1057,22 +1059,24 @@ body.pov-mode #labels, body.pov-mode #flashes { display: none; }
 #app { grid-template-columns: minmax(0, 1fr); }
 #topbar { grid-row: 1; } #hero { grid-row: 2; } #arenas { grid-row: 3; } #stage-area { grid-row: 4; } #dvr { grid-row: 5; }
 
-/* docked scrubber: below the arena view, never over it */
-.dvr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 10px; background: var(--panel); border-top: 1px solid var(--line);
+/* docked scrubber: below the arena view, never over it. ONE row: status pill | play / pause | timeline + ticks | time | speed | menu */
+.dvr { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 4px 10px; background: var(--panel); border-top: 1px solid var(--line);
   box-sizing: border-box; min-width: 0; position: relative; z-index: var(--z-hud); }
+.dvr > * { flex: none; }
 .dvr button, .dvr select { font-size: 11.5px; padding: 3px 8px; min-width: 0; }
-.dvr-live { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; letter-spacing: .06em; }
+.dvr-live { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; letter-spacing: .04em; border-radius: 999px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dvr-live i { color: var(--dim); font-style: normal; font-size: 10px; }
-.dvr-live.on { border-color: #ff4757; color: #ff4757; }
+.dvr-live.on, .dvr-live[data-tone="live"] { border-color: #ff4757; color: #ff4757; }
 .dvr-live.on i { color: #ff4757; animation: dvr-pulse 1.4s ease-in-out infinite; }
+.dvr-live[data-tone="paused"] { border-color: var(--amber, #ffb020); color: var(--amber, #ffb020); }
+.dvr-live[data-tone="replay"] { border-color: var(--cyan); color: var(--cyan); }
 @keyframes dvr-pulse { 50% { opacity: .35; } }
-.dvr-btns { display: inline-flex; gap: 3px; }
-.dvr-time { font: 11px var(--mono); color: var(--dim); min-width: 5.5em; text-align: center; }
+.dvr-icon { width: 32px; padding: 2px 0 !important; text-align: center; font-size: 15px !important; line-height: 1.1; }
+.dvr-time { font: 11px var(--mono); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dvr.scrub .dvr-time { color: var(--amber, #ffb020); }
-.dvr-speed button { padding: 3px 7px; }
-.dvr-speed button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
-.dvr-source { max-width: 180px; }
-.dvr-track { position: relative; flex: 1 1 200px; min-width: 120px; height: 26px; }
+.dvr-speed { min-width: 44px; border-radius: 999px; font: 700 11px var(--mono) !important; }
+.dvr-speed:not([data-rate="1"]) { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+.dvr-track { position: relative; flex: 1 1 auto !important; min-width: 60px; height: 26px; }
 .dvr-track input[type="range"] { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 16px; margin: 0; accent-color: var(--cyan); }
 .dvr-marks { position: absolute; left: 7px; right: 7px; top: 0; height: 10px; pointer-events: none; }
 .dvr-mark { position: absolute; top: 0; width: 8px; height: 10px; padding: 0 !important; transform: translateX(-50%); border-radius: 2px; border: 1px solid #000; pointer-events: auto; cursor: pointer; background: #22d3ee; }
@@ -1081,6 +1085,17 @@ body.pov-mode #labels, body.pov-mode #flashes { display: none; }
 .dvr-mark.clutch { background: #2ed573; }
 .dvr-mark.death { background: #ff4757; }
 .dvr-mark:hover, .dvr-mark:focus-visible { outline: 2px solid #fff; z-index: 2; }
+/* the compact source / highlights menu: opens upwards, over the scrubber's own row (never over the arena's HUD) */
+.dvr-menu { position: relative; }
+.dvr-menu > summary { list-style: none; cursor: pointer; padding: 2px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 14px; line-height: 1.2; user-select: none; }
+.dvr-menu > summary::-webkit-details-marker { display: none; }
+.dvr-menu[open] > summary { border-color: var(--cyan); color: var(--cyan); }
+.dvr-pop { position: absolute; right: 0; bottom: calc(100% + 6px); display: grid; gap: 6px; padding: 8px; min-width: 220px; max-width: min(320px, calc(100vw - 16px));
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); z-index: calc(var(--z-hud) + 3); }
+.dvr-src { display: grid; gap: 3px; font-size: 11px; color: var(--dim); }
+.dvr-source { width: 100%; max-width: 100%; }
+.dvr-btns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.dvr-btns button { white-space: nowrap; text-align: left; }
 
 /* Brain X-Ray (docked in the feature strip) */
 .xr-btn { padding: 1px 8px; font-size: 11px; pointer-events: auto; }
@@ -1101,21 +1116,20 @@ body.pov-mode #labels, body.pov-mode #flashes { display: none; }
 #pov-mirror { display: none; }
 #tk-eye-xray { margin-top: 4px; }
 
-/* layout tools next to the Camera switch */
+/* Tuning: the active KIT style badge (same source as the top-bar KIT selector) + the highlighted Pro Kit & Balance button */
+.kit-badge { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+.kit-badge[data-state="style"] { color: var(--cyan); border-color: var(--cyan); background: rgba(34, 211, 238, .12); }
+#pro-presets button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
+/* Theater, at the end of the stage toolbar */
 .pov-tool { padding: 3px 8px; font-size: 11.5px; }
 .pov-tool.on, .pov-tool[aria-pressed="true"] { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
 .ctl-toggle { display: none; }
 .league-ctl button.on { background: rgba(34, 211, 238, .16); border-color: var(--cyan); color: var(--cyan); }
 
-/* Theater Mode: no KPI cards, no reward log, the view fills the screen */
-body.theater #hero, body.theater #reward-feed { display: none; }
+/* Theater (the one distraction-free view; Esc leaves): no KPI cards / controls, no Control Hub drawer, no reward log, no floating
+   reward labels; the stage toolbar stays so the camera and the fighter can still be switched */
+body.theater #hero, body.theater #reward-feed, body.theater #drawer, body.theater #flashes { display: none; }
 body.theater #app { grid-template-rows: auto 0 40px minmax(0, 1fr) auto; }
-/* Clean Stage: a 16:9 view and nothing else (Esc leaves) */
-body.clean #hero, body.clean #arenas, body.clean #hud-left, body.clean #labels, body.clean #flashes { display: none; }
-body.clean .pov-switch > :not(#theater-btn):not(#clean-btn) { display: none; }
-body.clean #app { grid-template-rows: auto 0 0 minmax(0, 1fr) auto; }
-body.clean #stage-area { container-type: size; display: grid; place-items: center; background: #000; }
-body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cqh); height: auto; aspect-ratio: 16 / 9; }
 
 /* Tale of the Tape */
 .tape { max-width: 420px; }
@@ -1146,10 +1160,16 @@ body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cq
   .ctl-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 11.5px; flex: 0 0 auto; }
   body:not(.ctl-open) .ctl-fold, body:not(.ctl-open) #arena-ctl, body:not(.ctl-open) #hero .coreline { display: none !important; }
   body.ctl-open #hero { max-height: 46vh; overflow-y: auto; }
-  #arenas { height: 30px; }
-  #app { grid-template-rows: auto auto 30px minmax(0, 1fr) auto; }
-  body.theater #app { grid-template-rows: auto 0 30px minmax(0, 1fr) auto; }
-  body.clean #app { grid-template-rows: auto 0 0 minmax(0, 1fr) auto; }
+  /* the stage toolbar: a tight 2-row grid (Arena + Theater, then Camera + Fighter), nothing clipped, no sideways scroll */
+  #arenas { height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "arena theater" "cam eyes";
+    gap: 4px 6px; padding: 4px 8px; overflow: visible; white-space: normal; }
+  .sb-arena { grid-area: arena; min-width: 0; }
+  #theater-btn { grid-area: theater; }
+  #pov-switch { grid-area: cam; min-width: 0; padding-left: 0; border-left: 0; }
+  #pov-eyes { grid-area: eyes; padding-left: 0; border-left: 0; }
+  #pov-eyes button { padding: 3px 6px; font-size: 11px; }
+  #app { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+  body.theater #app { grid-template-rows: auto 0 auto minmax(0, 1fr) auto; }
 
   #stage-area { display: flex; flex-direction: column; }
   #scene { position: relative; inset: auto; flex: 1 1 auto; min-height: 150px; width: 100%; order: 0; }
@@ -1163,8 +1183,6 @@ body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cq
   #keys { transform: none; max-width: 100%; box-sizing: border-box; padding: 3px; gap: 2px; }
   #keys kbd { min-width: 18px; padding: 2px 3px; font-size: 10px; }
   #keys kbd.wide { min-width: 0; }
-  #keys .keys-pick button { padding: 2px 5px; font-size: 10px; }
-  .pov-switch { max-width: calc(100% - 12px); }
   .pov-switch .pov-label { display: none; }
   .pov-switch button { padding: 3px 6px; font-size: 11px; }
 
@@ -1187,10 +1205,11 @@ body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cq
   .xr-bar { width: 44px; }
   .xr-head i { font-size: 9px; margin-right: 2px; }
   .xr-head { padding: 1px 4px; }
-  .dvr { padding: 3px 6px; gap: 3px 5px; }
-  .dvr-source { max-width: 36vw; }
-  .dvr-track { flex: 1 1 90px; }
-  .dvr-time { min-width: 4em; }
+  .dvr { padding: 3px 6px; gap: 4px; }
+  .dvr button { padding: 3px 6px; }
+  .dvr-time { font-size: 10px; }
+  .dvr-speed { min-width: 38px; }
+  .dvr-btns { grid-template-columns: minmax(0, 1fr); }
 
   /* the Server Bot's radar / eye split: one column, each card full width under the other */
   .tk-spec { grid-template-columns: minmax(0, 1fr); }
@@ -1212,7 +1231,5 @@ body.clean #scene { position: relative; inset: auto; width: min(100cqw, 177.78cq
   #teams { flex-direction: column; }
   .team { flex: none; }
   #reward-feed { display: none; }
-  body.clean #stage-area { display: grid; grid-template-columns: minmax(0, 1fr); }
-  body.clean #scene { grid-column: 1; grid-row: 1; width: min(100cqw, 177.78cqh); height: auto; }
 }
 `;

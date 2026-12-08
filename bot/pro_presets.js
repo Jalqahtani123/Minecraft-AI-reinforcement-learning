@@ -74,4 +74,27 @@ function kitStyleList() {
   return KIT_STYLES.map((k) => ({ ...k, kit: PRO_PRESETS[k.preset].combat['kit.preset'] }));
 }
 
-module.exports = { PRO_PRESETS, KIT_STYLES, proPresetList, kitStyleList, resolvePro };
+/**
+ * The ONE source of truth for "which KIT style is active": the style whose kit, reward weights and combat values the saved
+ * config/rewards.json + config/settings.json still carry exactly (|a - b| < 1e-6 for numbers). Both the top-bar KIT selector
+ * and the Tuning panel's active kit badge show this, so applying a style from either place lights up the other; editing any of
+ * its values afterwards makes it a custom tuning (null). `current` / `best` = {rewards, combat} (combat keyed 'kit.preset', ...).
+ */
+function activeKitStyle(current, best) {
+  if (!current || !best) return null;
+  const same = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-6 : a === b);
+  const cr = current.rewards || {};
+  const cc = current.combat || {};
+  for (const k of KIT_STYLES) {
+    const want = resolvePro(k.id, best);
+    const rewardsOk = Object.entries(want.rewards).every(([key, v]) => v === undefined || same(Number(cr[key]), Number(v)));
+    const combatOk = Object.entries(want.combat).every(([key, v]) => v === undefined || v === null || same(cc[key], v));
+    if (rewardsOk && combatOk) return k.id;
+  }
+  return null;
+}
+
+/** The Pro preset id a KIT style applies ('sword_classic' -> 'sword_pure'); null for anything else. */
+const stylePreset = (id) => (KIT_STYLES.find((k) => k.id === id) || {}).preset || null;
+
+module.exports = { PRO_PRESETS, KIT_STYLES, proPresetList, kitStyleList, resolvePro, activeKitStyle, stylePreset };

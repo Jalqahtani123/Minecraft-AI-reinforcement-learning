@@ -106,12 +106,12 @@ const fmt = (v, f) => (finite(v) ? f(v) : '--');
  */
 export function featureStrip(see) {
   if (!see) {
-    return { chips: [], gate: { gate: null, text: 'NO TARGET YET', tone: 'idle' }, reticle: 'red' };
+    return { chips: [], gate: { gate: null, text: WAITING_TEXT, tone: 'idle' }, reticle: 'red' };
   }
   const gate = see.gate in GATE_TEXT ? see.gate : 'out_of_reach';
   return {
     chips: [
-      { key: 'dist', label: 'Distance', text: fmt(see.dist, (v) => `${v.toFixed(2)} b`), title: `Distance to the enemy's chest (reach ${see.reach})` },
+      { key: 'dist', label: 'Distance', text: fmt(see.dist, (v) => `${v.toFixed(2)} b`), title: `Distance to the enemy, feet to feet: what the Smart Swing Gate measures (reach ${see.reach})` },
       { key: 'yaw', label: 'Yaw Err', text: fmt(see.yaw_err_deg, (v) => `${sign(v)}°`), title: 'Horizontal angle between the crosshair and the enemy (policy input yaw_err)' },
       { key: 'pitch', label: 'Pitch Err', text: fmt(see.pitch_err_deg, (v) => `${sign(v)}°`), title: 'Vertical angle between the crosshair and the enemy (policy input pitch_err)' },
       { key: 'charge', label: 'Charge', text: fmt(see.charge, (v) => `${Math.round(v * 100)}%`), title: `Attack charge (the gate swings from ${Math.round((see.min_charge || 0.9) * 100)}%)` },
@@ -122,12 +122,180 @@ export function featureStrip(see) {
   };
 }
 
+// ---- Frame-accurate "What the AI sees" ------------------------------------------------------------------------------------------
+// The POV HUD is computed from the SAME telemetry frame the Orbit view draws (both fighters' positions, yaw / pitch, velocity and
+// attack charge), so Orbit and 1st-Person POV can never disagree and there is never a stale or made-up number. A pure port of
+// bot/mechanics.js swingGate / effectiveCone / effectiveMinCharge and bot/obs.js geometry / capsuleAim / rayHitsAabb /
+// rayHitsCapsule; scripts/tests/ui-unify.test.js keeps the two in parity.
+export const GATE_DEFAULTS = { on: true, reach: 3.15, cone: 20, min_charge: 0.9, margin: 0.1 };
+export const WAITING_TEXT = 'Waiting for match...';
+const CHEST = 0.9;
+const CAPSULE = { lo: 0.25, hi: 1.75, r: 0.38 };
+const CLOSE = { far: 2.2, near: 0.6, extra_deg: 16, grace_dist: 2.0, grace_ticks: 2, grace_charge: 0.85 };
+const R2D = 180 / Math.PI;
+const wrapPi = (a) => {
+  let x = (a + Math.PI) % (2 * Math.PI);
+  if (x < 0) x += 2 * Math.PI;
+  return x - Math.PI;
+};
+const lookDir = (yaw, pitch) => ({ x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) });
+
+/** bot/mechanics.js effectiveCone: the cone widens by up to 16 degrees between 2.2 and 0.6 blocks. */
+export function gateCone(cone, dist) {
+  if (!finite(dist) || dist >= CLOSE.far) return cone;
+  return cone + CLOSE.extra_deg * clamp((CLOSE.far - dist) / (CLOSE.far - CLOSE.near), 0, 1);
+}
+/** bot/mechanics.js effectiveMinCharge: 0.85 inside 2.0 blocks after 2 ticks on target. */
+export const gateMinCharge = (minCharge, dist, onTicks) => (dist < CLOSE.grace_dist && onTicks >= CLOSE.grace_ticks ? Math.min(minCharge, CLOSE.grace_charge) : minCharge);
+
+function rayAabb(eye, dir, feet, maxDist, margin) {
+  const half = 0.3 + margin;
+  const min = { x: feet.x - half, y: feet.y - margin, z: feet.z - half };
+  const max = { x: feet.x + half, y: feet.y + 1.8 + margin, z: feet.z + half };
+  let tmin = 0;
+  let tmax = maxDist;
+  for (const ax of ['x', 'y', 'z']) {
+    if (Math.abs(dir[ax]) < 1e-9) {
+      if (eye[ax] < min[ax] || eye[ax] > max[ax]) return null;
+      continue;
+    }
+    let t1 = (min[ax] - eye[ax]) / dir[ax];
+    let t2 = (max[ax] - eye[ax]) / dir[ax];
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return null;
+  }
+  return tmin;
+}
+function rayCapsule(eye, dir, feet, maxDist) {
+  const a0 = { x: feet.x, y: feet.y + CAPSULE.lo, z: feet.z };
+  const len = CAPSULE.hi - CAPSULE.lo;
+  const wx = eye.x - a0.x;
+  const wy = eye.y - a0.y;
+  const wz = eye.z - a0.z;
+  const b = dir.y;
+  const d = dir.x * wx + dir.y * wy + dir.z * wz;
+  const denom = 1 - b * b;
+  let t = denom > 1e-9 ? (b * wy - d) / denom : 0;
+  t = clamp(t, 0, maxDist);
+  let s = clamp(wy + t * b, 0, len);
+  t = clamp(b * s - d, 0, maxDist);
+  s = clamp(wy + t * b, 0, len);
+  const px = eye.x + dir.x * t - a0.x;
+  const py = eye.y + dir.y * t - (a0.y + s);
+  const pz = eye.z + dir.z * t - a0.z;
+  return px * px + py * py + pz * pz <= CAPSULE.r * CAPSULE.r ? t : null;
+}
+/** bot/obs.js capsuleAim: signed yaw / pitch error (radians) to the nearest edge of the hit capsule. */
+export function capsuleErr(me, t) {
+  const eyeY = me.y + EYE_HEIGHT;
+  const dx = t.x - me.x;
+  const dz = t.z - me.z;
+  const hd = Math.hypot(dx, dz);
+  const rel = wrapPi(Math.atan2(-dx, -dz) - me.yaw);
+  const halfYaw = hd <= CAPSULE.r ? Math.PI : Math.asin(CAPSULE.r / hd);
+  const yawErr = Math.abs(rel) <= halfYaw ? 0 : rel - Math.sign(rel) * halfYaw;
+  const end = (y) => {
+    const dy = y - eyeY;
+    const dist = Math.hypot(hd, dy);
+    return { ang: Math.atan2(dy, hd), pad: dist <= CAPSULE.r ? Math.PI / 2 : Math.asin(CAPSULE.r / dist) };
+  };
+  const lo = end(t.y + CAPSULE.lo);
+  const hi = end(t.y + CAPSULE.hi);
+  const low = Math.max(-Math.PI / 2, lo.ang - lo.pad);
+  const high = Math.min(Math.PI / 2, hi.ang + hi.pad);
+  const pitchErr = me.pitch < low ? low - me.pitch : me.pitch > high ? high - me.pitch : 0;
+  return { yawErr, pitchErr };
+}
+
+/** The gate config of a frame (`frame.gate` from bot/viewer.js; older recordings fall back to the shipped defaults). */
+export function gateConfig(g) {
+  const o = g && typeof g === 'object' ? g : {};
+  const n = (v, d) => (finite(v) ? v : d);
+  return { on: o.on !== false, reach: n(o.reach, GATE_DEFAULTS.reach), cone: n(o.cone, GATE_DEFAULTS.cone), min_charge: n(o.min_charge, GATE_DEFAULTS.min_charge), margin: n(o.margin, GATE_DEFAULTS.margin) };
+}
+
+/** The opponent the eye fighter is looking for: the nearest living fighter of the other team. */
+export function frameTarget(eye, fighters) {
+  if (!eye) return null;
+  let best = null;
+  let bestD = Infinity;
+  for (const f of fighters || []) {
+    if (!f || f === eye || f.name === eye.name || f.team === eye.team || f.eliminated || !finite(f.x)) continue;
+    const d = Math.hypot(f.x - eye.x, (f.y || 0) - (eye.y || 0), f.z - eye.z);
+    if (d < bestD) {
+      bestD = d;
+      best = f;
+    }
+  }
+  return best;
+}
+
+/**
+ * The POV HUD model (same shape as bot/perception.js perceptionOf) computed from ONE telemetry frame: `eye` and its nearest
+ * enemy in `fighters`, `gate` = frame.gate. null when there is no eye fighter or no living opponent (the HUD then says
+ * "Waiting for match..."). Distance is feet to feet (what the Smart Swing Gate measures); Yaw / Pitch Err are the policy's
+ * chest-signed inputs; the verdict uses the hit capsule, the one-tick velocity lead and the close-range cone / charge grace.
+ */
+export function frameSee(eye, fighters, gate = null) {
+  const t = frameTarget(eye, fighters);
+  if (!eye || !t || !finite(eye.x) || !finite(eye.z)) return null;
+  const g = gateConfig(gate);
+  const me = { x: eye.x, y: eye.y || 0, z: eye.z, yaw: eye.yaw || 0, pitch: clamp(eye.pitch || 0, -Math.PI / 2, Math.PI / 2) };
+  const tp = { x: t.x, y: t.y || 0, z: t.z };
+  const dx = tp.x - me.x;
+  const dz = tp.z - me.z;
+  const dist = Math.hypot(dx, tp.y - me.y, dz);
+  const lead = Math.hypot(dx + (t.vx || 0) - (eye.vx || 0), tp.y + (t.vy || 0) - me.y - (eye.vy || 0), dz + (t.vz || 0) - (eye.vz || 0));
+  const yawErr = wrapPi(Math.atan2(-dx, -dz) - me.yaw);
+  const pitchErr = Math.atan2(tp.y + CHEST - (me.y + EYE_HEIGHT), Math.hypot(dx, dz)) - me.pitch;
+  const aim = capsuleErr(me, tp);
+  const eyePos = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
+  const dir = lookDir(me.yaw, me.pitch);
+  const ray = rayAabb(eyePos, dir, tp, g.reach, g.margin) !== null || rayCapsule(eyePos, dir, tp, g.reach) !== null;
+  const charge = clamp(finite(eye.cooldown) ? eye.cooldown : 1, 0, 1);
+  const onTicks = finite(eye.on_target) ? eye.on_target : ray ? CLOSE.grace_ticks : 0;
+  const cone = gateCone(g.cone, dist);
+  const minCharge = gateMinCharge(g.min_charge, dist, onTicks);
+  const off = Math.max(Math.abs(aim.yawErr), Math.abs(aim.pitchErr)) * R2D;
+  const gateV = !(Math.min(dist, lead) <= g.reach) ? 'out_of_reach' : off > cone ? 'off_aim' : charge < minCharge && !eye.shield_break ? 'charging' : 'ready';
+  const tv = { x: (t.vx || 0) * 20, z: (t.vz || 0) * 20 };
+  const vf = -tv.x * Math.sin(me.yaw) - tv.z * Math.cos(me.yaw);
+  const vr = tv.x * Math.cos(me.yaw) - tv.z * Math.sin(me.yaw);
+  const r2 = (v, p = 100) => Math.round(v * p) / p;
+  const inReach = dist <= g.reach;
+  return {
+    target: t.name || null,
+    dist: r2(dist),
+    yaw_err_deg: r2(yawErr * R2D, 10),
+    pitch_err_deg: r2(pitchErr * R2D, 10),
+    charge: r2(charge),
+    t_speed: r2(Math.hypot(vf, vr), 10),
+    t_vf: r2(vf, 10),
+    t_vr: r2(vr, 10),
+    t_vy: r2((t.vy || 0) * 20, 10),
+    ray,
+    in_reach: inReach,
+    reach: g.reach,
+    cone: r2(cone, 10),
+    base_cone: g.cone,
+    min_charge: minCharge,
+    gate: gateV,
+    gate_label: GATE_TEXT[gateV],
+    gate_on: g.on,
+    reticle: !inReach ? 'red' : ray ? 'green' : 'amber',
+    hp: finite(eye.hp) ? r2(eye.hp, 10) : null,
+    t_hp: finite(t.hp) ? r2(t.hp, 10) : null,
+  };
+}
+
 /** Eye-view button label: "Red_01" style names are shown as they are, an empty side says what is missing. */
 export const eyeLabel = (name, side) => name || (side === 'blue' ? 'Blue' : 'Red');
 
-/** The single-line status pill of phones (<= 768 px): "2.40m · +1.2° · 100% · SWING READY" (distance, yaw error, charge, gate). */
+/** The single-line status pill of phones (<= 768 px): distance · yaw error · charge · gate verdict, all from the live frame. */
 export function pillText(see) {
-  if (!see) return 'NO TARGET YET';
+  if (!see) return WAITING_TEXT;
   const gate = see.gate in GATE_TEXT ? see.gate : 'out_of_reach';
   const num = (v, f) => (finite(v) ? f(v) : '--');
   const sg = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}°`;

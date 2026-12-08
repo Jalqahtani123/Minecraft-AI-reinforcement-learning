@@ -29,6 +29,42 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /** Next speed of the 0.25x / 0.5x / 1x switch (anything unknown = 1x). */
 export const speedOf = (v) => (SPEEDS.includes(Number(v)) ? Number(v) : 1);
 
+/** The cycling speed pill: 1x -> 0.5x -> 0.25x -> 1x. */
+export const nextSpeed = (v) => ({ 1: 0.5, 0.5: 0.25, 0.25: 1 })[speedOf(v)];
+
+/** m:ss of a duration in ms (never negative): 0 -> "0:00", 90000 -> "1:30". */
+export function clockText(ms) {
+  const s = Math.max(0, Math.round((finite(ms) ? ms : 0) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const PLAY_ICON = '▶'; // ▶ shown only while paused
+export const PAUSE_ICON = '⏸︎'; // ⏸ (text style) whenever the view is live or playing
+
+/**
+ * The single-row scrubber's state, one model for every element so they can never disagree:
+ *   pill  "LIVE" | "PAUSED -0:12" | "REPLAY -0:12" (the live buffer: time behind live) | "PAUSED 0:12" / "REPLAY 0:12" (a recording)
+ *   icon  PAUSE_ICON while live or playing, PLAY_ICON only when paused
+ *   time  "0:12 / 1:30" (playhead / length of what is scrubbed; live = its full length)
+ * `s` = {live, playing, src ('live' or a replay id), pos, start, end} (ms on the buffer's clock).
+ */
+export function dvrStatus(s) {
+  const start = finite(s.start) ? s.start : 0;
+  const end = finite(s.end) ? Math.max(start, s.end) : start;
+  const span = end - start;
+  if (s.live) return { tone: 'live', pill: 'LIVE', icon: PAUSE_ICON, iconLabel: 'Pause the live view here', time: `${clockText(span)} / ${clockText(span)}` };
+  const pos = clamp(finite(s.pos) ? s.pos : end, start, end);
+  const at = s.src === 'live' ? `-${clockText(end - pos)}` : clockText(pos - start);
+  const playing = !!s.playing;
+  return {
+    tone: playing ? 'replay' : 'paused',
+    pill: `${playing ? 'REPLAY' : 'PAUSED'} ${at}`,
+    icon: playing ? PAUSE_ICON : PLAY_ICON,
+    iconLabel: playing ? 'Pause' : 'Play',
+    time: `${clockText(pos - start)} / ${clockText(span)}`,
+  };
+}
+
 // ---- bookmarks -----------------------------------------------------------------------------------------------------------
 const nearestEnemy = (me, list) => {
   let best = null;

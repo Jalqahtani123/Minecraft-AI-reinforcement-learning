@@ -119,7 +119,7 @@ test('live DOM: on 320-768 px screens nothing in the header or the drawer tabs i
       await page.evaluate(() => {
         document.body.dataset.ui = 'advanced';
         document.getElementById('drawer').classList.remove('closed');
-        document.getElementById('conn-text').textContent = 'Connected - localhost:3001';
+        document.getElementById('conn-text').textContent = 'Connected · Local';
       });
       await page.waitForTimeout(400); // the drawer slides in over 180 ms
       const bad = await page.evaluate((w) => {

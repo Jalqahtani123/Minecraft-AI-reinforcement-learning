@@ -2,9 +2,9 @@
 // Every fighter is an articulated wireframe rig (head + visor, tapered torso, shoulder-pivot arms, hip-pivot legs).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
-import { translateError, describeNotice } from '/errors.js';
-import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel, pillText, xrayView } from '/pov.js';
-import { SPEEDS, LiveBuffer, speedOf, advancePlayhead, bookmarkJump, replayFrames, KINDS as DVR_KINDS } from '/dvr.js';
+import { translateError, describeNotice, connScope } from '/errors.js';
+import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel, pillText, xrayView, frameSee } from '/pov.js';
+import { LiveBuffer, speedOf, nextSpeed, dvrStatus, advancePlayhead, bookmarkJump, replayFrames, KINDS as DVR_KINDS } from '/dvr.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -303,6 +303,22 @@ function clearArenaView() {
 let shownArena = null; // arena index the scene currently shows
 let wantArena = null; // arena the user just clicked; frames of other arenas are ignored until it arrives
 let wantTimer = null;
+/** The toolbar's Arena select (Arena 01..N): the one arena picker. Rebuilt only when the arena count changes. */
+function syncArenaPick(fr) {
+  const sel = $('arena-pick');
+  const n = Number(fr.arenas) || 0;
+  if (sel.dataset.n !== String(n)) {
+    sel.dataset.n = String(n);
+    sel.replaceChildren(...(n ? Array.from({ length: n }, (_, k) => new Option(`Arena ${String(k + 1).padStart(2, '0')}`, String(k + 1))) : [new Option(fr.mode === 'idle' ? 'Ready' : 'Live', '', true, true)]));
+    sel.disabled = n <= 1;
+  }
+  if (n && document.activeElement !== sel && (wantArena === null || wantArena === fr.arena)) sel.value = String(fr.arena || 1);
+}
+$('arena-pick').addEventListener('change', () => {
+  const n = Number($('arena-pick').value);
+  if (n >= 1) selectArena(n);
+});
+
 function selectArena(n) {
   wantArena = n;
   clearArenaView(); // immediately, not on the next telemetry frame
@@ -414,7 +430,11 @@ function dvrArenaChanged() {
   if (dvr.src === 'live' && !dvr.live) dvrGoLive(false);
 }
 function dvrSpeedUi() {
-  document.querySelectorAll('#dvr-speed [data-dvr-speed]').forEach((b) => b.classList.toggle('on', Number(b.dataset.dvrSpeed) === dvr.speed));
+  const b = $('dvr-speed');
+  const t = `${dvr.speed}x`;
+  if (b.textContent !== t) b.textContent = t;
+  b.dataset.rate = String(dvr.speed); // data-rate, never data-speed: that attribute belongs to the server Speed buttons
+  b.setAttribute('aria-label', `Playback speed ${t} (click for ${nextSpeed(dvr.speed)}x)`);
 }
 function dvrGoLive(redraw = true) {
   const wasScrub = !dvr.live;
@@ -454,6 +474,7 @@ function dvrSeek(pos, play = false) {
   }
   dvr.playing = !!play;
   dvr.last = performance.now();
+  dvrSync(); // the pill / icon / time follow at once, not at the next 250 ms refresh
   dvrShow();
   dvrSync();
 }
@@ -475,13 +496,22 @@ function dvrSync() {
   const end = n ? b.frames[n - 1].t : 0;
   const span = Math.max(1, end - start);
   const live = dvr.live;
-  $('dvr-live').classList.toggle('on', live);
-  $('dvr-live').setAttribute('aria-pressed', String(live));
-  $('dvr-play').innerHTML = live || !dvr.playing ? '&#9654;' : '&#10074;&#10074;';
-  $('dvr-play').title = live ? 'Pause the live view here' : dvr.playing ? 'Pause' : 'Play';
+  // one model for the pill, the play / pause icon and the time: they can never disagree
+  const st = dvrStatus({ live, playing: dvr.playing, src: dvr.src, pos: dvr.pos, start, end });
+  const pill = $('dvr-live');
+  pill.classList.toggle('on', live);
+  pill.dataset.tone = st.tone;
+  pill.setAttribute('aria-pressed', String(live));
+  pill.title = live ? 'Watching live' : 'Back to the live view';
+  if ($('dvr-state').textContent !== st.pill) $('dvr-state').textContent = st.pill;
+  const play = $('dvr-play');
+  if (play.textContent !== st.icon) play.textContent = st.icon;
+  play.title = st.iconLabel;
+  play.setAttribute('aria-label', st.iconLabel);
   $('dvr-scrub').value = String(live ? 1000 : Math.round(((dvr.pos - start) / span) * 1000));
   $('dvr').classList.toggle('scrub', !live);
-  $('dvr-time').textContent = live ? 'LIVE' : dvr.src === 'live' ? `-${Math.max(0, (end - dvr.pos) / 1000).toFixed(1)} s` : `${((dvr.pos - start) / 1000).toFixed(1)} / ${(span / 1000).toFixed(1)} s`;
+  if ($('dvr-time').textContent !== st.time) $('dvr-time').textContent = st.time;
+  dvrSpeedUi();
   document.body.dataset.dvrSpeed = String(dvr.speed);
   dvrMarks();
 }
@@ -604,12 +634,16 @@ function dvrStep(dir) {
     else if (dvr.src === 'live') dvrGoLive();
   }
 }
-$('dvr-prev').addEventListener('click', () => dvrStep(-1));
-$('dvr-next').addEventListener('click', () => dvrStep(1));
-$('dvr-speed').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-dvr-speed]');
-  if (!btn) return;
-  dvrSetSpeed(btn.dataset.dvrSpeed);
+$('dvr-prev').addEventListener('click', () => {
+  $('dvr-menu').open = false;
+  dvrStep(-1);
+});
+$('dvr-next').addEventListener('click', () => {
+  $('dvr-menu').open = false;
+  dvrStep(1);
+});
+$('dvr-speed').addEventListener('click', () => {
+  dvrSetSpeed(nextSpeed(dvr.speed)); // the speed pill cycles 1x -> 0.5x -> 0.25x -> 1x
   const b = dvrBuf();
   if (dvr.live && dvr.speed < 1 && b && b.frames.length > 1) dvrSeek(b.frames[b.frames.length - 1].t - 3000, true); // slow motion of the moment that just happened
   else if (!dvr.live) {
@@ -627,10 +661,16 @@ $('dvr-marks').addEventListener('click', (e) => {
   dvrSetSpeed(0.25); // a bookmark replays at 0.25x
   dvrSeek(bookmarkJump(ev, b.frames[0].t), true);
 });
-$('dvr-source').addEventListener('mousedown', () => dvrLoadReplays());
+$('dvr-menu').addEventListener('toggle', () => {
+  if ($('dvr-menu').open) dvrLoadReplays();
+});
+document.addEventListener('pointerdown', (e) => {
+  if ($('dvr-menu').open && !$('dvr-menu').contains(e.target)) $('dvr-menu').open = false; // the menu closes like a menu
+});
 $('dvr-source').addEventListener('focus', () => dvrLoadReplays());
 $('dvr-source').addEventListener('change', async () => {
   const v = $('dvr-source').value;
+  $('dvr-menu').open = false;
   if (v === 'live') {
     dvrGoLive();
     return;
@@ -645,7 +685,7 @@ $('dvr-source').addEventListener('change', async () => {
 dvrSpeedUi();
 dvrLoadReplays();
 
-// ---- Theater Mode, Clean Stage, the Controls fold (phones) -------------------------------------------------------------------
+// ---- Theater (the one distraction-free view), the Controls fold (phones) -------------------------------------------------------------------
 function setLayoutFlag(cls, on, btnId) {
   document.body.classList.toggle(cls, !!on);
   const b = $(btnId);
@@ -656,20 +696,16 @@ function setLayoutFlag(cls, on, btnId) {
     povLayout();
   });
 }
+/** Theater: the ONE distraction-free view (it replaces the old separate Clean Stage): no KPI cards / controls, no Control Hub drawer,
+ *  no reward log; the stage toolbar stays so the camera and the fighter can still be switched. Esc leaves it. */
 const setTheater = (on) => {
-  if (on) setLayoutFlag('clean', false, 'clean-btn');
+  if (on && !$('drawer').classList.contains('closed')) setDrawer(false);
   setLayoutFlag('theater', on, 'theater-btn');
 };
-const setClean = (on) => {
-  if (on) setLayoutFlag('theater', false, 'theater-btn');
-  setLayoutFlag('clean', on, 'clean-btn');
-};
 $('theater-btn').addEventListener('click', () => setTheater(!document.body.classList.contains('theater')));
-$('clean-btn').addEventListener('click', () => setClean(!document.body.classList.contains('clean')));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('.modal:not([hidden])')) return;
   if (document.body.classList.contains('theater')) setTheater(false);
-  else if (document.body.classList.contains('clean')) setClean(false);
 });
 // Controls (phones, <= 768 px): Speed / Arenas / Stage / League / Brain / Behavior / Kit fold into one thin bar. Closed by default
 // while spectating a running mode, open while idle; the first tap on the toggle wins from then on.
@@ -921,7 +957,7 @@ function followTarget() {
 const povCam = new THREE.PerspectiveCamera(POV_FOV, 1.6, 0.05, 500);
 povCam.rotation.order = 'YXZ'; // yaw about Y, then pitch about X: the mineflayer convention the policy acts in
 scene.add(povCam);
-const pov = { mode: 'orbit', eye: null, side: 'red', yaw: 0, pitch: 0, init: false, vig: 0, hit: false, last: null, fighters: [], hudKey: '', rect: null, vw: 0, vh: 0 };
+const pov = { see: null, mode: 'orbit', eye: null, side: 'red', yaw: 0, pitch: 0, init: false, vig: 0, hit: false, last: null, fighters: [], hudKey: '', rect: null, vw: 0, vh: 0 };
 
 // held-weapon viewmodel (child of the eye camera, only visible during the eye pass)
 const vmMat = new THREE.LineBasicMaterial({ color: 0xff4757, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
@@ -968,7 +1004,6 @@ function setPovMode(mode) {
   fr.hidden = pov.mode === 'orbit';
   fr.classList.toggle('pov', pov.mode === 'pov');
   fr.classList.toggle('pip', pov.mode === 'pip');
-  $('pov-eyes').hidden = pov.mode === 'orbit';
   controls.enabled = pov.mode !== 'pov'; // the eye camera is not draggable
   pov.init = false;
   pov.hudKey = '';
@@ -986,7 +1021,10 @@ function setPovEye(name, side) {
   pov.hudKey = '';
   povSyncBoxes();
   const f = pov.fighters.find((x) => x.name === name);
-  if (f) povHud(f);
+  if (f) {
+    pov.see = frameSee(f, pov.fighters, lastFrame && lastFrame.gate);
+    povHud(f);
+  }
 }
 
 /** Highlight the team box / row / eye button of the bot whose eyes the camera is in. */
@@ -1016,6 +1054,8 @@ function povFrame(fr) {
   if (!f) {
     pov.eye = null;
     pov.last = null;
+    pov.see = null;
+    if (pov.mode !== 'orbit') povHud(null); // "Waiting for match...": no fighters, so nothing to measure
     return;
   }
   if (f.name !== pov.eye) {
@@ -1028,6 +1068,7 @@ function povFrame(fr) {
   }
   if (tookDamage(pov.last, f)) pov.hit = true;
   pov.last = f;
+  pov.see = frameSee(f, list, fr.gate); // the HUD numbers come from THIS frame's positions / angles, the same the Orbit view draws
   if (pov.mode !== 'orbit') povHud(f);
 }
 
@@ -1066,7 +1107,7 @@ function drawStrip(chipsEl, gateEl, see, hostEl, memo, pillEl = null) {
     gateEl.dataset.gate = strip.gate.gate || '';
     hostEl.dataset.reticle = strip.reticle;
     if (pillEl) {
-      pillEl.textContent = pill; // one compact line on phones: 2.40m · +1.2° · 100% · SWING READY
+      pillEl.textContent = pill; // one compact line on phones: distance · yaw error · charge · verdict (live from the frame)
       pillEl.dataset.tone = strip.gate.tone;
     }
   }
@@ -1111,7 +1152,7 @@ function setXray(on) {
 
 /** The reticle, the feature strip and the Smart Swing Gate verdict of the arena POV. */
 function povHud(f) {
-  const see = f && f.see ? f.see : null;
+  const see = f ? pov.see : null;
   const memo = { key: pov.hudKey };
   drawStrip($('pov-chips'), $('pov-gate'), see, $('pov-frame'), memo, $('pov-pill'));
   pov.hudKey = memo.key;
@@ -1128,8 +1169,7 @@ function povLayout() {
   pov.rect = { x: r.left - s.left, y: r.top - s.top, w: Math.max(1, r.width), h: Math.max(1, r.height) };
   pov.vw = pov.rect.w;
   pov.vh = pov.rect.h;
-  const sw = $('pov-switch');
-  $('pov-frame').style.setProperty('--pov-top', `${Math.round(sw.offsetHeight + sw.offsetTop + 6)}px`);
+  $('pov-frame').style.setProperty('--pov-top', '8px'); // the camera switch is docked in the stage toolbar above the view
   return pov.rect;
 }
 
@@ -1155,7 +1195,7 @@ function povUpdate(dt) {
   }
   // the reach ring on the floor takes the reticle colour and the Smart Swing Gate's reach
   const ringE = v.mats.find((m) => m.m === v.ring.material);
-  const see = f.see;
+  const see = f.name === pov.eye ? pov.see : null;
   if (ringE && see) {
     ringE.base = parseInt((RETICLE_COLORS[see.reticle] || RETICLE_COLORS.red).slice(1), 16);
     ringE.opacity = 0.9;
@@ -1259,7 +1299,7 @@ $('teams').addEventListener('keydown', (e) => {
   }
 });
 new ResizeObserver(() => povLayout()).observe($('pov-view'));
-new ResizeObserver(() => povLayout()).observe($('pov-switch'));
+new ResizeObserver(() => povLayout()).observe($('arenas'));
 povReady = true;
 
 document.querySelectorAll('[data-layer]').forEach((cb) => {
@@ -1372,22 +1412,16 @@ function gpuText(i) {
   return i.gpu_warning ? 'CPU (fallback)' : 'CPU';
 }
 let lastGpuWarning = null;
-let keysFor = 'red'; // which bot the live key HUD shows: Red_01 (Team A) or Blue_01 (Team B)
+/** The live key HUD shows the ONE selected fighter (the toolbar's Red_01 / Blue_01 buttons or a TEAM A / TEAM B box): the same
+ *  bot the 1st-Person POV looks through, so the keys and the eye view never show two different fighters. */
 function keysFighter() {
-  const team = keysFor === 'blue' ? 'TeamB' : 'TeamA';
-  const mine = [...fighters.values()].filter((v) => v.data && v.data.team === team).sort((a, b) => (a.data.name < b.data.name ? -1 : 1));
+  const v = pov.eye && fighters.get(pov.eye);
+  if (v && v.data) return v;
+  const team = pov.side === 'blue' ? 'TeamB' : 'TeamA';
+  const mine = [...fighters.values()].filter((x) => x.data && x.data.team === team).sort((a, b) => (a.data.name < b.data.name ? -1 : 1));
   return mine[0] || followed();
 }
-document.querySelectorAll('[data-keys-for]').forEach((b) => b.addEventListener('click', () => {
-  keysFor = b.dataset.keysFor;
-  document.querySelectorAll('[data-keys-for]').forEach((x) => x.classList.toggle('on', x === b));
-}));
 function updateKeys(fr) {
-  for (const [side, team] of [['red', 'TeamA'], ['blue', 'TeamB']]) {
-    const first = [...fighters.values()].filter((v) => v.data && v.data.team === team).map((v) => v.data.name).sort()[0];
-    const btn = document.querySelector(`[data-keys-for="${side}"]`);
-    if (first && btn.textContent !== first) btn.textContent = first; // Red_01 | Blue_01 normally, Red_02 | Blue_02 when watching arena 2
-  }
   const i = fr.info || {};
   let keys = null;
   let who = '--';
@@ -1446,7 +1480,7 @@ function updateHud(fr) {
   $('btn-duel').textContent = i.deterministic ? 'Train Mode' : 'Duel Mode';
   $('btn-duel').dataset.cmd = i.deterministic ? 'train' : 'duel';
   if (document.activeElement !== $('team-select')) $('team-select').value = String(fr.team_size);
-  if (document.activeElement !== $('kit-select') && fr.kit) $('kit-select').value = Object.keys(KITS).includes(fr.kit) ? fr.kit : 'sword';
+  showKitStyle(fr.kit_style, fr.kit);
   updateHero(fr);
   updateTelemetry(fr);
   updateKeys(fr);
@@ -1455,19 +1489,7 @@ function updateHud(fr) {
   showLeagueMix(fr.league_mix);
   showTape(fr.tape);
 
-  const nav = $('arenas');
-  if (nav.dataset.n !== String(fr.arenas)) {
-    nav.dataset.n = String(fr.arenas);
-    nav.innerHTML = '';
-    if (!fr.arenas) nav.innerHTML = '<span class="none">Ready: pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar</span>';
-    for (let n = 1; n <= fr.arenas; n++) {
-      const b = document.createElement('button');
-      b.textContent = `Arena ${String(n).padStart(2, '0')}`;
-      b.addEventListener('click', () => selectArena(n));
-      nav.appendChild(b);
-    }
-  }
-  [...nav.querySelectorAll('button')].forEach((b, k) => b.classList.toggle('on', k + 1 === fr.arena));
+  syncArenaPick(fr);
 
   if (!fr.hud && dvr.live) renderTeams(fr);
 }
@@ -1682,6 +1704,35 @@ const kitValue = () => {
   return o || 'sword';
 };
 const KIT_STYLE_KITS = { sword_classic: 'sword', axe_shield: 'axe_shield', mace_wind: 'mace', potpvp: 'potpvp' };
+const KIT_STYLE_LABELS = { sword_classic: 'Sword Classic', axe_shield: 'Axe & Shield', mace_wind: 'Mace + Wind Charge', potpvp: 'PotPvP' };
+/**
+ * KIT sync, both directions: the server's `kit_style` (bot/pro_presets.js activeKitStyle of the saved values) is the one source of
+ * truth for the top-bar KIT selector AND the Tuning panel's active kit badge + highlighted Pro Kit & Balance button. Applying a
+ * style from either place saves the values; the next frame / loadTuning then shows it in both.
+ */
+const kitSync = { style: null, kit: null };
+function showKitStyle(ks, kit) {
+  const style = ks && ks.id ? ks : null;
+  if (kit) kitSync.kit = kit;
+  kitSync.style = style;
+  const sel = $('kit-select');
+  if (document.activeElement !== sel) {
+    const plain = Object.keys(KITS).includes(kitSync.kit) ? kitSync.kit : 'sword';
+    const want = style ? `style:${style.id}` : plain;
+    if (sel.value !== want) sel.value = want;
+  }
+  const badge = $('kit-badge');
+  if (badge) {
+    const text = style ? `Active kit: ${KIT_STYLE_LABELS[style.id] || style.id}` : `Kit: ${KITS[kitSync.kit] || kitSync.kit || '--'} (custom tuning)`;
+    if (badge.textContent !== text) badge.textContent = text;
+    badge.dataset.state = style ? 'style' : 'custom';
+  }
+  document.querySelectorAll('#pro-presets [data-id]').forEach((b) => {
+    const on = !!(style && b.dataset.id === style.preset);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
 $('kit-select').addEventListener('change', async () => {
   const sel = $('kit-select');
   const v = sel.value;
@@ -1691,17 +1742,18 @@ $('kit-select').addEventListener('change', async () => {
       const id = v.slice(6);
       const label = sel.selectedOptions[0].textContent;
       if (!(await confirmDialog(`${label} sets the kit (hotbar loadout), the reward weights and the combat values together and saves them; your brain is not changed. Your current reward values are replaced by the style's.`, `Apply ${label}`, `Apply ${label}?`))) {
-        sel.value = KIT_STYLE_KITS[id] || 'sword';
+        showKitStyle(kitSync.style, kitSync.kit); // cancelled: back to what is really active
         return;
       }
       const r = await post('/api/tuning/pro', { id });
-      if (typeof loadTuning === 'function') await loadTuning();
-      sel.value = KIT_STYLE_KITS[id] || 'sword';
+      showKitStyle({ id, preset: null }, KIT_STYLE_KITS[id] || 'sword');
+      if (typeof loadTuning === 'function') await loadTuning(); // the Tuning badge + Pro Kit button light up from the saved values
       status('quick-status', `${label} applied: kit, rewards and combat saved (from the next round)`, 'ok');
       return r;
     }
     const r = await post('/api/combat', { 'kit.preset': v }); // saved to config/settings.json, applied live, trainer told
     adoptSaved('combat', r.values || {});
+    showKitStyle(null, v);
     status('quick-status', `Kit set to ${KITS[v] || v} (from the next round)`, 'ok');
   } catch (e) {
     status('quick-status', e.message, 'err');
@@ -3022,6 +3074,7 @@ $('btn-stop').addEventListener('click', async () => {
 // ---- drawer, quick commands ----------------------------------------------------------------------
 /** The one collapsible right-hand panel (Control Hub): Brains, Skills and the Advanced tabs. Nothing floats over the 3D view. */
 function setDrawer(open) {
+  if (open && document.body.classList.contains('theater')) setTheater(false); // opening the Control Hub leaves Theater
   $('drawer').classList.toggle('closed', !open);
   $('btn-drawer').setAttribute('aria-expanded', String(open));
   drawCharts();
@@ -3728,6 +3781,7 @@ async function loadTuning() {
   renderCombat(cb.values, cb.meta, cb.presets);
   renderStudio();
   renderPro(cb.pro);
+  showKitStyle(cb.kit_style, cb.values && cb.values['kit.preset']);
   renderCategories(rw.categories);
   $('tuning-save').disabled = $('tuning-revert').disabled = true;
   fillPresetSelect();
@@ -4212,7 +4266,7 @@ function renderConn() {
   if (pingOk === null) return setConn('connecting', 'Connecting...', `Contacting ${ORIGIN}`);
   if (!pingOk) return setConn('offline', 'Backend offline', `${ORIGIN} does not answer. Start START.bat / ./start.sh; the dashboard reconnects by itself.`);
   if (!wsUp) return setConn('connecting', 'Backend up - live feed starting', `${ORIGIN} answers; waiting for the live telemetry socket`);
-  setConn('connected', `Connected - ${location.host}`, `Live telemetry from ${ORIGIN}`);
+  setConn('connected', `Connected · ${connScope(location.hostname)}`, `Connected to ${location.host} (${ORIGIN}): live telemetry`);
 }
 async function pingLoop() {
   const ctl = new AbortController();

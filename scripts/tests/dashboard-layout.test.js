@@ -28,7 +28,7 @@ test('compact HUD rules: top-aligned grid hero (no centred KPI band), 8 px gaps,
   assert.match(compact, /#app \{ grid-template-rows: auto auto 34px minmax\(0, 1fr\); \}/);
   assert.match(compact, /@media \(min-width: 761px\) and \(max-width: 1180px\) \{\s*#hero \{ grid-template-columns: minmax\(0, 1fr\); grid-template-areas: "kpis" "quick" "core"; \}/);
   for (const id of ['kpi-elo', 'kpi-hit', 'kpi-sps', 'kpi-arenas']) assert.match(html, new RegExp(`id="${id}"`));
-  assert.match(html, /<section id="hero"[\s\S]*<div class="kpis">[\s\S]*<div class="quick"[\s\S]*<div class="coreline"[\s\S]*<\/section>\s*<!-- row 3: arena selector strip/);
+  assert.match(html, /<section id="hero"[\s\S]*<div class="kpis">[\s\S]*<div class="quick"[\s\S]*<div class="coreline"[\s\S]*<\/section>\s*<!-- row 3: the stage toolbar/);
 });
 
 /** The page as the user sees it while training: long brain / behavior names, 3 skills, 5 arenas, Advanced mode. */
@@ -47,7 +47,7 @@ async function trainingPage(browser, width, height, scale) {
     $('mode').textContent = 'LEARN 1/6';
     $('gpu').textContent = 'CPU';
     $('win').textContent = '0';
-    $('conn-text').textContent = 'Connected - localhost:3001';
+    $('conn-text').textContent = 'Connected · Local';
     $('btn-stop').hidden = false;
     $('btn-run').textContent = 'Pause';
     $('kpi-elo').textContent = '928';

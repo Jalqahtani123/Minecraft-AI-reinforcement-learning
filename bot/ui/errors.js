@@ -135,3 +135,15 @@ export function describeNotice(text, level = 'error') {
   }
   return { ...translateError(raw), tone: 'error' };
 }
+
+/**
+ * The compact connection badge of the top bar: "Local" for this PC (localhost, 127.x, ::1), "LAN" for a private network address
+ * (10.x, 172.16-31.x, 192.168.x, 169.254.x, *.local, fc00::/7, fe80::), "Remote" for anything else (a shared tunnel link). The
+ * full host:port goes into the badge's hover tooltip, so the text is never truncated.
+ */
+export function connScope(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\./.test(h) || h === '0.0.0.0') return 'Local';
+  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h.endsWith('.local') || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return 'LAN';
+  return 'Remote';
+}

@@ -36,7 +36,7 @@ test('X-Ray: the phone pill is one line: distance, yaw error, charge, Smart Swin
   const see = { dist: 2.4, yaw_err_deg: 1.2, charge: 1, gate: 'ready' };
   assert.strictEqual(pillText(see), '2.40m · +1.2° · 100% · SWING READY');
   assert.strictEqual(pillText({ ...see, yaw_err_deg: -7.5, charge: 0.5, gate: 'charging' }), '2.40m · -7.5° · 50% · HELD: CHARGING');
-  assert.strictEqual(pillText(null), 'NO TARGET YET');
+  assert.strictEqual(pillText(null), 'Waiting for match...');
 });
 
 test('X-Ray backend: rl/xray.py streams over the bridge, the viewer keeps it fresh for 1.5 s and the frame carries it', () => {
@@ -142,8 +142,17 @@ test('scrubber: the docked timeline is wired below the arena view (not over it),
   const app = read('bot', 'ui', 'app.js');
   const css = read('bot', 'ui', 'style.js');
   assert.match(html, /<\/main>\s*<!--[\s\S]*?-->\s*<div id="dvr" class="dvr"/, '#dvr is a sibling AFTER #stage-area: docked, not an overlay');
-  for (const id of ['dvr-live', 'dvr-prev', 'dvr-play', 'dvr-next', 'dvr-time', 'dvr-speed', 'dvr-source', 'dvr-scrub', 'dvr-marks']) assert.match(html, new RegExp(`id="${id}"`), id);
-  for (const sp of ['0.25', '0.5', '1']) assert.match(html, new RegExp(`data-dvr-speed="${sp}"`));
+  for (const id of ['dvr-live', 'dvr-state', 'dvr-prev', 'dvr-play', 'dvr-next', 'dvr-time', 'dvr-speed', 'dvr-menu', 'dvr-source', 'dvr-scrub', 'dvr-marks']) assert.match(html, new RegExp(`id="${id}"`), id);
+  // one row: pill | play / pause | timeline | time | speed pill | menu; the source + bookmark jumps live inside the compact menu
+  const dvrHtml = html.slice(html.indexOf('<div id="dvr"'), html.indexOf('<!-- Fight Bot dialog'));
+  const order = ['id="dvr-live"', 'id="dvr-play"', 'class="dvr-track"', 'id="dvr-time"', 'id="dvr-speed"', 'id="dvr-menu"'].map((k) => dvrHtml.indexOf(k));
+  assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), `single-row order ${order}`);
+  assert.ok(dvrHtml.indexOf('id="dvr-source"') > dvrHtml.indexOf('id="dvr-menu"'), 'the source selector is inside the menu');
+  assert.doesNotMatch(dvrHtml, /data-dvr-speed=/, 'one cycling speed pill, not three buttons');
+  assert.doesNotMatch(dvrHtml, /class="dvr-time"[^>]*>LIVE</, 'no second LIVE label next to the play button');
+  assert.match(css, /\.dvr \{ display: flex; flex-wrap: nowrap;/, 'never two rows');
+  assert.match(app, /dvrSetSpeed\(nextSpeed\(dvr\.speed\)\)/);
+  assert.match(app, /dvrStatus\(\{ live, playing: dvr\.playing/, 'the pill, the icon and the time come from one model');
   assert.match(css, /#dvr \{ grid-row: 5; \}/, 'the fifth grid row of #app');
   assert.doesNotMatch(css.slice(css.indexOf('.dvr {')), /^\.dvr \{[^}]*position: (absolute|fixed)/m);
   assert.match(app, /function applyScene\(fr\)/, 'live and scrubbed frames share one scene path (Orbit and POV alike)');
@@ -238,7 +247,7 @@ test('Tale of the Tape: the viewer closes it when a match ends / a gauntlet is d
 });
 
 // ---- phone layout -------------------------------------------------------------------------------------------------------------------
-test('phone layout: stacked Split PiP (185 px, relative, under the arena), Controls fold, single-line pill, Theater and Clean Stage', () => {
+test('phone layout: stacked Split PiP (185 px, relative, under the arena), Controls fold, single-line pill, one Theater toggle', () => {
   const css = read('bot', 'ui', 'style.js');
   const html = read('bot', 'ui', 'page.js');
   const phone = css.slice(css.indexOf('/* Phones: portrait <= 768 px'));
@@ -251,13 +260,13 @@ test('phone layout: stacked Split PiP (185 px, relative, under the arena), Contr
   assert.match(phone, /\.pov-pill \{ display: block;/);
   assert.match(phone, /\.tk-spec \{ grid-template-columns: minmax\(0, 1fr\); \}/, 'the Server Bot radar / eye cards stack');
   assert.match(css, /#app \{ grid-template-columns: minmax\(0, 1fr\); \}/, 'a wide child can never stretch the page sideways');
-  assert.match(css, /body\.theater #hero, body\.theater #reward-feed \{ display: none; \}/);
-  assert.match(css, /body\.clean #scene \{[^}]*aspect-ratio: 16 \/ 9;/);
-  for (const id of ['theater-btn', 'clean-btn', 'controls-toggle', 'pov-pill', 'xray-btn', 'pov-xray', 'pov-mirror', 'tk-eye-xray']) assert.match(html, new RegExp(`id="${id}"`), id);
+  assert.match(css, /body\.theater #hero, body\.theater #reward-feed, body\.theater #drawer, body\.theater #flashes \{ display: none; \}/);
+  assert.doesNotMatch(css + html, /body\.clean|clean-btn|16:9 Clean/, 'Theater is the one distraction-free view (16:9 Clean merged into it)');
+  for (const id of ['theater-btn', 'controls-toggle', 'pov-pill', 'xray-btn', 'pov-xray', 'pov-mirror', 'tk-eye-xray']) assert.match(html, new RegExp(`id="${id}"`), id);
   // header controls wrap instead of clipping on landscape phones (844 x 390)
   assert.match(css, /#topbar \{ flex-wrap: wrap; row-gap: 4px;/);
   const app = read('bot/ui/app.js'.split('/').join(path.sep));
   assert.match(app, /const stackedMq = window\.matchMedia\('\(max-width: 768px\), \(max-width: 960px\) and \(max-height: 520px\)'\)/);
   assert.match(app, /function mirrorEye\(w, h\)/);
-  assert.match(app, /e\.key !== 'Escape'/, 'Esc leaves Theater / Clean Stage');
+  assert.match(app, /e\.key !== 'Escape'/, 'Esc leaves Theater');
 });

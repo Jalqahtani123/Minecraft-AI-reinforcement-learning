@@ -22,9 +22,14 @@
  *      390 px with no horizontal overflow; and the Standalone Server Bot's 1st-Person Bot Eye View (Radar | Eye | Both) over a
  *      real TakeoverSession: nearby blocks, opponent hitbox + health bar, hotbar, live crosshair HUD.
  *   I  Phone layout + presets + Brain X-Ray: 390 x 844 portrait and 844 x 390 landscape (zero sideways scroll, no clipped header
- *      buttons, no overlapping boxes in Orbit / stacked Split PiP / POV / Theater / Clean Stage, the single-line pill, the Controls
+ *      buttons, no overlapping boxes in Orbit / stacked Split PiP / POV / Theater, the single-line pill, the Controls
  *      fold), the four KIT style presets (Sword Classic, Axe & Shield, Mace + Wind Charge, PotPvP), the Brain X-Ray meter + action
  *      heads in the Eye View strip, the docked slow-motion scrubber (bookmarks, 0.25x in Orbit and POV), League Mix and Tale of the Tape.
+ *   J  Close-range unfreeze: the point-blank Smart Swing Gate, reward guardrails, the poisoned-tuning banner, the post-match fix.
+ *   K  UI unification in a real browser: the one stage toolbar (Arena | Camera | Red_01 | Blue_01 | Theater: one row on desktop,
+ *      2 rows at 390 px), one fighter switcher for the keys AND the POV, one Theater (Esc leaves), the KIT selector <-> Tuning badge
+ *      sync both ways, the single-row scrubber (LIVE / PAUSED -0:12 / REPLAY pill, play / pause icon, speed pill, source menu),
+ *      the frame-accurate POV HUD ("Waiting for match..." without fighters) and the Connected · Local badge.
  *
  * Everything runs in temp folders: the repository's models/, config/, local_server/ and the external backup vault
  * (MCRL_VAULT=off) are never touched, and a final guard proves models/ is byte-for-byte unchanged and holds no .zip.
@@ -75,6 +80,7 @@ const GROUPS = {
   H: 'Bot Eye View: POV, Split PiP, AI perception HUD, server bot',
   I: 'Phone layout, KIT presets, Brain X-Ray, 0.25x scrubber, League Mix',
   J: 'Close-range unfreeze: gate, guardrails, banner, post-match fix',
+  K: 'UI unification: toolbar, fighter, Theater, KIT sync, scrubber, POV',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -857,20 +863,22 @@ async function testH() {
       return { ok, detail: `${st.chips.join('/')} ${st.gate} ${st.reticle}` };
     });
     await check('H', 'one click on Red_01 switches the eyes: SWING READY, green reticle', async () => {
+      Object.assign(red, { z: 0.6 }); // the HUD is computed from the frame: 2.6 blocks, looking straight at Blue_01
       await page.click('[data-pov-eye="red"]');
       await page.waitForFunction(() => document.getElementById('pov-frame').dataset.eye === 'Red_01' && document.getElementById('pov-gate').textContent === 'SWING READY');
       const st = await state();
       return { ok: st.reticle === 'green' && st.tone === 'ok', detail: `${st.eye} ${st.gate} ${st.reticle}` };
     });
     await check('H', 'amber reticle (in reach, crosshair off the hitbox) + HELD: OFF CONE', async () => {
-      Object.assign(red, { see: seeModel({ dist: 2.8, yaw_err_deg: 40, ray: false, gate: 'off_aim', gate_label: 'HELD: OFF CONE', reticle: 'amber' }) });
+      Object.assign(red, { z: 0.8, yaw: 0.7 }); // 2.8 blocks, turned 40 degrees away: in reach, off the cone
       await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: OFF CONE');
       const st = await state();
-      Object.assign(red, { see: seeModel({ dist: 2.4, charge: 0.4, gate: 'charging', gate_label: 'HELD: CHARGING', reticle: 'green' }) });
+      Object.assign(red, { z: 0.4, yaw: 0, cooldown: 0.4 }); // 2.4 blocks on target, 40 % charge
       await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: CHARGING');
       const st2 = await state();
       return { ok: st.reticle === 'amber' && st2.gate === 'HELD: CHARGING', detail: `${st.gate} ${st.reticle} -> ${st2.gate}` };
     });
+    red.cooldown = 1;
     await check('H', 'damage vignette flashes red when the eye fighter loses HP', async () => {
       red.hp = 16;
       await page.waitForFunction(() => Number(document.getElementById('pov-vignette').style.opacity) > 0.3, null, { timeout: 4000 });
@@ -1002,7 +1010,7 @@ async function testH() {
 // ---- Test I: phone layout (portrait + landscape), KIT style presets, Brain X-Ray, slow-motion scrubber, League Mix --------------
 async function testI() {
   const root = projectRoot('i');
-  const red = eyeFighter('Red_01', 'TeamA', 0, 3, 0, seeModel({}));
+  const red = eyeFighter('Red_01', 'TeamA', 0, 0.6, 0, seeModel({}));
   const blue = eyeFighter('Blue_01', 'TeamB', 0, -2, Math.PI, seeModel({}), { item: 'axe' });
   let blueHp = 20;
   const arena = { telemetry: () => { blue.hp = blueHp; return [red, blue]; }, agents: () => [], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
@@ -1056,7 +1064,7 @@ async function testI() {
     const layout = (page) => page.evaluate(() => {
       const W = document.documentElement.clientWidth;
       const vis = (el) => el && el.offsetParent !== null && el.getBoundingClientRect().width > 0 && !el.hidden;
-      const clipped = [...document.querySelectorAll('#topbar button, #topbar select, #hero button, #hero select, .pov-switch button, #dvr button')]
+      const clipped = [...document.querySelectorAll('#topbar button, #topbar select, #hero button, #hero select, #arenas button, #arenas select, #dvr button')]
         .filter(vis).map((b) => [b, b.getBoundingClientRect()]).filter(([, r]) => r.left < -1 || r.right > W + 1).map(([b]) => b.id || b.textContent.trim().slice(0, 14));
       const hud = document.getElementById('hud-left').getBoundingClientRect();
       const boxes = [['pip', '#pov-frame.pip'], ['team-a', '#teams .team.a'], ['team-b', '#teams .team.b'], ['keys', '#keys'], ['feed', '#reward-feed'], ['dvr', '#dvr']].map(([n, sel]) => {
@@ -1077,7 +1085,7 @@ async function testI() {
       return { scroll: document.documentElement.scrollWidth, W, clipped, overlaps, boxes: boxes.map((b) => b.n).join('+') };
     });
     for (const [label, vp] of [['portrait 390x844', { width: 390, height: 844 }], ['landscape 844x390', { width: 844, height: 390 }]]) {
-      await check('I', `${label}: Orbit / Split PiP / POV / Theater / Clean Stage: no sideways scroll, no clipped buttons, no overlapping boxes`, async () => {
+      await check('I', `${label}: Orbit / Split PiP / POV / Theater: no sideways scroll, no clipped buttons, no overlapping boxes`, async () => {
         const page = await open(vp);
         const bad = [];
         const probe = async (tag) => {
@@ -1108,11 +1116,6 @@ async function testI() {
         if (theater.hero !== 'none' || theater.feed !== 'none') bad.push(`theater keeps ${JSON.stringify(theater)}`);
         await page.keyboard.press('Escape');
         if (await page.evaluate(() => document.body.classList.contains('theater'))) bad.push('Esc does not leave Theater');
-        await page.click('#clean-btn');
-        await probe('clean');
-        const clean = await page.evaluate(() => { const r = document.getElementById('scene').getBoundingClientRect(); return Math.abs(r.width / r.height - 16 / 9) < 0.05; });
-        if (!clean) bad.push('Clean Stage is not 16:9');
-        await page.click('#clean-btn');
         await page.click('#controls-toggle');
         await probe('controls open');
         await page.close();
@@ -1154,21 +1157,23 @@ async function testI() {
       for (const mode of ['orbit', 'pov']) {
         await page.click(`[data-pov-mode="${mode}"]`);
         await page.click('#dvr-live');
-        await page.click('#dvr-speed [data-dvr-speed="0.25"]');
+        await page.click('#dvr-speed'); // the speed pill cycles 1x -> 0.5x -> 0.25x
+        await page.click('#dvr-speed');
         await page.waitForTimeout(450);
-        const st = await page.evaluate(() => ({ time: document.getElementById('dvr-time').textContent, live: document.getElementById('dvr-live').classList.contains('on'), speed: document.body.dataset.dvrSpeed, scrub: document.body.classList.contains('dvr-scrub') }));
-        if (st.live || !st.scrub || st.speed !== '0.25' || !/^-\d/.test(st.time)) bad.push(`${mode}: ${JSON.stringify(st)}`);
+        const st = await page.evaluate(() => ({ pill: document.getElementById('dvr-state').textContent, live: document.getElementById('dvr-live').classList.contains('on'), speed: document.body.dataset.dvrSpeed, scrub: document.body.classList.contains('dvr-scrub') }));
+        if (st.live || !st.scrub || st.speed !== '0.25' || !/^(REPLAY|PAUSED) -\d:\d\d$/.test(st.pill)) bad.push(`${mode}: ${JSON.stringify(st)}`);
         await page.click('.dvr-mark.combo');
         await page.waitForTimeout(300);
         if (await page.evaluate(() => document.getElementById('dvr-live').classList.contains('on'))) bad.push(`${mode}: a bookmark click left the live view`);
         await page.click('#dvr-live');
-        if (!(await page.evaluate(() => document.getElementById('dvr-time').textContent === 'LIVE'))) bad.push(`${mode}: LIVE does not return`);
+        if (!(await page.evaluate(() => document.getElementById('dvr-state').textContent === 'LIVE'))) bad.push(`${mode}: LIVE does not return`);
+        await page.click('#dvr-speed'); // back to 1x
       }
       const docked = await page.evaluate(() => { const a = document.getElementById('dvr').getBoundingClientRect(); const b = document.getElementById('stage-area').getBoundingClientRect(); return a.top >= b.bottom - 1; });
       if (!docked) bad.push('the scrubber overlaps the arena view');
       return { ok: !bad.length, detail: bad.join(' | ') || 'combo + death marks, 0.25x in Orbit and POV, docked below the view' };
     });
-    await check('I', 'League Mix button on the training bar saves league.mix; Clean Stage is 16:9; Tale of the Tape dialog lists the 5 stats', async () => {
+    await check('I', 'League Mix button on the training bar saves league.mix; Tale of the Tape dialog lists the 5 stats', async () => {
       await page.click('#league-mix');
       await page.waitForFunction(() => document.getElementById('league-mix').getAttribute('aria-pressed') === 'true');
       const saved = readJson(d.settingsFile).league.mix === true;
@@ -1295,6 +1300,162 @@ async function testJ() {
   }
 }
 
+// ---- K: UI unification + state sync ------------------------------------------------------------------------------------------
+async function testK() {
+  const root = projectRoot('k');
+  const red = eyeFighter('Red_01', 'TeamA', 0, 0.6, 0, null, { keys: { w: true, lmb: true }, on_target: 3 });
+  const blue = eyeFighter('Blue_01', 'TeamB', 0, -2, Math.PI, null, { keys: { a: true, rmb: true }, item: 'axe' });
+  let present = true;
+  const arena = { telemetry: () => (present ? [red, blue] : []), agents: () => [], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
+  const m = lightManager({ mode: 'selfplay', hasTrainer: () => true, launch: 'train', arenas: [arena], watchIndex: 1, currentArena: () => arena, arenaCount: () => 3, arenaSetting: 3, count: 3 });
+  const d = await startViewer(root, m);
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    await check('K', 'KIT sync over HTTP: a style applied anywhere is the frame / Tuning kit_style; a slider edit makes it custom', async () => {
+      const a = await d.post('/api/tuning/pro', { id: 'axe_shield' });
+      const f1 = d.viewer.frame(false).kit_style;
+      await d.post('/api/rewards', { hit_landed: 1.7 });
+      const f2 = d.viewer.frame(false).kit_style;
+      await d.post('/api/tuning/pro', { id: 'sword_classic' });
+      const cb = await d.get('/api/combat');
+      return { ok: a.status === 200 && f1 && f1.id === 'axe_shield' && f2 === null && cb.json.kit_style && cb.json.kit_style.id === 'sword_classic', detail: `${f1 && f1.id} -> ${f2} -> ${cb.json.kit_style && cb.json.kit_style.id}` };
+    });
+    if (!chromium) {
+      await check('K', 'Playwright not installed (or --no-browser): UI unification browser checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const errors = [];
+    const open = async (viewport) => {
+      const page = await browser.newPage({ viewport });
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+      page.on('response', (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`));
+      await page.addInitScript(() => localStorage.setItem('pvprl.guide', 'hidden'));
+      await page.goto(`http://127.0.0.1:${d.port}/`);
+      await page.waitForFunction(() => document.querySelectorAll('#team-a .hp, #team-b .hp').length >= 2, null, { timeout: 15000 });
+      return page;
+    };
+    // rows of a container's visible children (tops within 4 px = one row) + anything clipped / overflowing
+    const rows = (page, sel) => page.evaluate((q) => {
+      const kids = [...document.querySelector(q).children].filter((e) => e.offsetParent !== null && e.getBoundingClientRect().width > 0);
+      const tops = [];
+      for (const k of kids) { const r = k.getBoundingClientRect(); const t = (r.top + r.bottom) / 2; if (!tops.some((x) => Math.abs(x - t) < 4)) tops.push(t); }
+      const W = document.documentElement.clientWidth;
+      const cut = [...document.querySelectorAll(`${q} button, ${q} select, ${q} summary`)].filter((e) => e.offsetParent !== null)
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.right > W + 0.5 || r.left < -0.5 || e.scrollWidth > e.clientWidth + 1; }).map((e) => e.id || e.textContent.trim());
+      return { rows: tops.length, cut, scroll: document.documentElement.scrollWidth - W };
+    }, sel);
+    const page = await open({ width: 1440, height: 900 });
+    await check('K', 'desktop: Arena | Camera | Red_01 | Blue_01 | Theater in ONE toolbar row above the arena, nothing over the 3D view', async () => {
+      const r = await rows(page, '#arenas');
+      const g = await page.evaluate(() => ({ above: document.getElementById('arenas').getBoundingClientRect().bottom <= document.getElementById('stage-area').getBoundingClientRect().top + 1,
+        arenas: [...document.querySelectorAll('#arena-pick option')].map((o) => o.textContent).join(','), inStage: !!document.querySelector('#stage-area #pov-switch, #stage-area [data-pov-eye]') }));
+      return { ok: r.rows === 1 && !r.cut.length && g.above && !g.inStage && g.arenas === 'Arena 01,Arena 02,Arena 03', detail: `${r.rows} row, ${g.arenas}, cut ${r.cut.join(',') || 'none'}` };
+    });
+    await check('K', 'one fighter switcher: Blue_01 in the toolbar moves the keys AND the POV; TEAM A box moves both back; no keys-card toggle', async () => {
+      await page.click('[data-pov-eye="blue"]');
+      await page.waitForFunction(() => document.getElementById('keys-who').textContent === 'Blue_01');
+      const k1 = await page.evaluate(() => [...document.querySelectorAll('#keys kbd.down')].map((k) => k.dataset.key).join(','));
+      await page.click('[data-pov-mode="pov"]');
+      await page.waitForFunction(() => document.getElementById('pov-frame').dataset.eye === 'Blue_01');
+      await page.click('#teams .team.a');
+      await page.waitForFunction(() => document.getElementById('pov-frame').dataset.eye === 'Red_01' && document.getElementById('keys-who').textContent === 'Red_01');
+      const k2 = await page.evaluate(() => [...document.querySelectorAll('#keys kbd.down')].map((k) => k.dataset.key).join(','));
+      const extra = await page.evaluate(() => document.querySelectorAll('#keys button, [data-keys-for]').length);
+      return { ok: k1 === 'a,rmb' && k2 === 'w,lmb' && extra === 0, detail: `Blue_01 keys ${k1}, Red_01 keys ${k2}` };
+    });
+    await check('K', 'frame-accurate POV: Distance / Yaw Err / Charge / verdict follow the fighters\' positions; no fighters = "Waiting for match..."', async () => {
+      const chip = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#pov-chips .pov-chip')].map((c) => [c.dataset.key, c.textContent.replace(/^[A-Za-z %]+?(?=[-+\d])/, '')])));
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'SWING READY');
+      const a = await chip();
+      Object.assign(red, { z: 4, cooldown: 0.5 });
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'HELD: OUT OF REACH');
+      const b = await chip();
+      present = false;
+      await page.waitForFunction(() => document.getElementById('pov-gate').textContent === 'Waiting for match...');
+      const chips = await page.evaluate(() => document.querySelectorAll('#pov-chips .pov-chip').length);
+      present = true;
+      Object.assign(red, { z: 0.6, cooldown: 1 });
+      return { ok: a.dist === '2.60 b' && a.charge === '100%' && b.dist === '6.00 b' && b.charge === '50%' && chips === 0, detail: `${a.dist}/${a.charge} -> ${b.dist}/${b.charge} -> ${chips} chips` };
+    });
+    await check('K', 'one Theater: hides the KPI cards, the drawer and the reward log; Esc leaves; no 16:9 Clean button left', async () => {
+      await page.click('[data-pov-mode="orbit"]');
+      await page.click('#btn-drawer');
+      await page.click('#theater-btn');
+      const on = await page.evaluate(() => ['hero', 'reward-feed', 'drawer'].map((id) => getComputedStyle(document.getElementById(id)).display));
+      await page.keyboard.press('Escape');
+      const off = await page.evaluate(() => [document.body.classList.contains('theater'), !!document.getElementById('clean-btn'), getComputedStyle(document.getElementById('hero')).display]);
+      return { ok: on.every((v) => v === 'none') && off[0] === false && off[1] === false && off[2] !== 'none', detail: `theater ${on.join('/')}, after Esc ${off.join('/')}` };
+    });
+    await check('K', 'KIT sync in the page: the top-bar Axe & Shield lights up the Tuning badge + Pro button; the Tuning Sword Pure sets the top bar', async () => {
+      await page.click('[data-ui="advanced"]');
+      await page.selectOption('#kit-select', 'style:axe_shield');
+      await page.click('#confirm-ok');
+      await page.click('#btn-drawer');
+      await page.click('[data-tab="tuning"]');
+      await page.waitForFunction(() => document.getElementById('kit-badge').textContent === 'Active kit: Axe & Shield', null, { timeout: 8000 });
+      const btn = await page.evaluate(() => [...document.querySelectorAll('#pro-presets button.on')].map((b) => b.dataset.id).join(','));
+      await page.click('#pro-presets [data-id="sword_pure"]');
+      await page.click('#confirm-ok');
+      await page.waitForFunction(() => document.getElementById('kit-select').value === 'style:sword_classic' && document.getElementById('kit-badge').textContent === 'Active kit: Sword Classic', null, { timeout: 8000 });
+      await page.click('#drawer-close');
+      return { ok: btn === 'axe_shield', detail: `badge Axe & Shield + button ${btn}; Tuning Sword Pure -> top bar Sword Classic` };
+    });
+    await check('K', 'single-row scrubber: LIVE + ⏸, a click pauses (PAUSED -0:0x + ▶), play shows REPLAY + ⏸, speed pill cycles, source in the menu', async () => {
+      await page.waitForTimeout(1500); // a little live buffer
+      const st = () => page.evaluate(() => ({ pill: document.getElementById('dvr-state').textContent, icon: document.getElementById('dvr-play').textContent, time: document.getElementById('dvr-time').textContent,
+        speed: document.getElementById('dvr-speed').textContent, src: document.getElementById('dvr-source').checkVisibility() }));
+      const live = await st();
+      await page.click('#dvr-play');
+      const paused = await st();
+      await page.click('#dvr-play');
+      const playing = await st();
+      const speeds = [];
+      for (let i = 0; i < 3; i++) {
+        await page.click('#dvr-speed');
+        speeds.push(await page.evaluate(() => document.getElementById('dvr-speed').textContent));
+      }
+      await page.click('#dvr-live');
+      await page.click('#dvr-menu summary');
+      const menu = await st();
+      await page.click('#dvr-menu summary');
+      const r = await rows(page, '#dvr');
+      const ok = live.pill === 'LIVE' && live.icon.startsWith('\u23F8') && /^\d:\d\d \/ \d:\d\d$/.test(live.time) && !live.src &&
+        /^PAUSED -\d:\d\d$/.test(paused.pill) && paused.icon === '\u25B6' && /^REPLAY -\d:\d\d$/.test(playing.pill) && playing.icon.startsWith('\u23F8') &&
+        speeds.join(',') === '0.5x,0.25x,1x' && menu.src && r.rows === 1 && !r.cut.length && !(await page.evaluate(() => /LIVE/.test(document.getElementById('dvr-time').textContent)));
+      return { ok, detail: `${live.pill} ${live.icon} ${live.time} src ${live.src} | ${paused.pill} ${paused.icon} | ${playing.pill} | ${speeds.join(' ')} | menu ${menu.src} | ${r.rows} row, cut ${r.cut.join(',') || 'none'}` };
+    });
+    await check('K', 'header: "Connected · Local" badge, the full host:port only in its tooltip', async () => {
+      const c = await page.evaluate(() => ({ text: document.getElementById('conn-text').textContent, title: document.getElementById('conn').title }));
+      return { ok: c.text === 'Connected · Local' && c.title.includes(`127.0.0.1:${d.port}`), detail: `${c.text} | ${c.title}` };
+    });
+    await page.close();
+    await check('K', '390 px: the toolbar is a 2-row grid and the scrubber one row, zero clipped text, zero sideways scroll', async () => {
+      const phone = await open({ width: 390, height: 844 });
+      const bar = await rows(phone, '#arenas');
+      await phone.click('#dvr-play');
+      await phone.waitForTimeout(200);
+      const dvr = await rows(phone, '#dvr');
+      await phone.close();
+      return { ok: bar.rows === 2 && !bar.cut.length && bar.scroll <= 0 && dvr.rows === 1 && !dvr.cut.length && dvr.scroll <= 0, detail: `toolbar ${bar.rows} rows, scrubber ${dvr.rows} row, cut ${[...bar.cut, ...dvr.cut].join(',') || 'none'}` };
+    });
+    await check('K', 'no page errors', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -1305,7 +1466,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI, J: testJ };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI, J: testJ, K: testK };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;
