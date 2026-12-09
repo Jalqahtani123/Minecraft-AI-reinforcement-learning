@@ -3,9 +3,9 @@
 Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
 
 ## 1. Latest pushed commit
-`9373c83` "1v1 Match: Copy button for the external Server Host / IP + Port"
+`399b544` "Replace MIT with the MC-RL-bot Attribution & Derivative Notice License"
 (on `claude/relaxed-mccarthy-1rny88` and `main`; this HANDOFF update sits on top of it).
-Earlier: `dc52508` reviewer subagent, `b0edcfd` 1v1 Match unification.
+Earlier: `9373c83` server Copy button, `dc52508` reviewer subagent, `b0edcfd` 1v1 Match.
 
 ## 2. Completed
 - 1v1 Match: `Me (Human Player)` in the Red and Blue Team Brain selects; the other
@@ -30,21 +30,22 @@ Earlier: `dc52508` reviewer subagent, `b0edcfd` 1v1 Match unification.
 - `#match-copy-server` Copy button beside Server Host / IP + Port copies
   `<host>:<port>` (blank host = 127.0.0.1, port default 25565), same "Copied" feedback.
 
+- Root `LICENSE` is now the owner-requested attribution license (Jassem original creator,
+  co-engineered with Claude; forks must state creator, inspiration, and why they changed it).
+  Tests assert it; MIT is gone everywhere except the three.js credit.
+
 ## 3. Files touched
+399b544: `LICENSE`, `package.json` (author Jassem, license SEE LICENSE IN LICENSE),
+`package-lock.json`, `README.md` (Ownership, Credits & License), `CLAUDE.md`,
+`scripts/tests/launchers.test.js`, `scripts/tests/repo.test.js`.
 9373c83: `bot/ui/match.js` (`serverAddress`), `page.js` (`#match-copy-server`), `app.js`,
 `style.js`, `scripts/tests/match-human.test.js`, `CLAUDE.md`.
 dc52508: `.claude/agents/reviewer.md` (new), `.gitignore` (`.claude/*`, `!.claude/agents/`),
 `scripts/tests/repo.test.js` (`.claude` in allowedDirs), `CLAUDE.md` (root-clean clause).
 b0edcfd (34 files):
-- Docs: `CLAUDE.md`, `README.md`
-- Launchers: `START.bat`, `start.sh`, `scripts/launcher.js`
-- Node: `bot/manager.js`, `bot/play.js`, `bot/takeover.js`, `bot/viewer.js`
-- UI: `bot/ui/app.js`, `errors.js`, `page.js`, `style.js`, `match.js` (new)
-- Python: `rl/demos.py`, `hub.py`, `play.py`, `runner.py`, `screen_control.py`
-- Tests: `scripts/e2e_showcase_test.js` (new Test L), `scripts/tests/match-human.test.js`
-  (new), and selector updates in `best-optimization`, `brain-xray`, `dashboard`,
-  `doctor`, `drawer-tabs`, `human-demos`, `launcher-noprompt`, `launchers`, `match`,
-  `replay-vault`, `repo`, `server-bot`, `takeover` tests.
+- Docs, launchers, `bot/` (manager, play, takeover, viewer, `ui/*`, new `ui/match.js`),
+  `rl/` (demos, hub, play, runner, screen_control), `scripts/e2e_showcase_test.js`
+  (Test L), new `scripts/tests/match-human.test.js` and 13 selector-updated tests.
 - e647ccd: `HANDOFF.md` (new), `scripts/tests/repo.test.js`, `CLAUDE.md`.
 
 ## 4. Single next step
