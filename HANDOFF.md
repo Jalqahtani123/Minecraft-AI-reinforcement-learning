@@ -3,9 +3,9 @@
 Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
 
 ## 1. Latest pushed commit
-`dc52508` "Add read-only reviewer subagent; allowlist .claude/agents"
+`9373c83` "1v1 Match: Copy button for the external Server Host / IP + Port"
 (on `claude/relaxed-mccarthy-1rny88` and `main`; this HANDOFF update sits on top of it).
-Feature commit before it: `b0edcfd` (1v1 Match unification).
+Earlier: `dc52508` reviewer subagent, `b0edcfd` 1v1 Match unification.
 
 ## 2. Completed
 - 1v1 Match: `Me (Human Player)` in the Red and Blue Team Brain selects; the other
@@ -27,7 +27,12 @@ Feature commit before it: `b0edcfd` (1v1 Match unification).
   contract, `.zip` / `models/` changes, root clutter, duplicate UI ids, floating overlays.
   Invoke it before the final `npm test` + push. It passed round 1 on its own change.
 
+- `#match-copy-server` Copy button beside Server Host / IP + Port copies
+  `<host>:<port>` (blank host = 127.0.0.1, port default 25565), same "Copied" feedback.
+
 ## 3. Files touched
+9373c83: `bot/ui/match.js` (`serverAddress`), `page.js` (`#match-copy-server`), `app.js`,
+`style.js`, `scripts/tests/match-human.test.js`, `CLAUDE.md`.
 dc52508: `.claude/agents/reviewer.md` (new), `.gitignore` (`.claude/*`, `!.claude/agents/`),
 `scripts/tests/repo.test.js` (`.claude` in allowedDirs), `CLAUDE.md` (root-clean clause).
 b0edcfd (34 files):
