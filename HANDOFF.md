@@ -3,8 +3,9 @@
 Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
 
 ## 1. Latest pushed commit
-`b0edcfd` "Unify 1v1 Match with server-bot control; remove Fight Bot"
-(on `claude/relaxed-mccarthy-1rny88` and `main`; this HANDOFF commit sits on top of it).
+`dc52508` "Add read-only reviewer subagent; allowlist .claude/agents"
+(on `claude/relaxed-mccarthy-1rny88` and `main`; this HANDOFF update sits on top of it).
+Feature commit before it: `b0edcfd` (1v1 Match unification).
 
 ## 2. Completed
 - 1v1 Match: `Me (Human Player)` in the Red and Blue Team Brain selects; the other
@@ -21,7 +22,15 @@ Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
   `npm run doctor` OK, `test_contract.py` 7 OK, `py_compile rl/*.py` OK, 0 `.zip`
   in `models/`.
 
-## 3. Files touched (b0edcfd, 34 files)
+- Reviewer subagent `.claude/agents/reviewer.md` (`model: opus`, read-only tools
+  `Read, Grep, Glob, Bash`): checks diff / status for regressions, the frozen 172-input
+  contract, `.zip` / `models/` changes, root clutter, duplicate UI ids, floating overlays.
+  Invoke it before the final `npm test` + push. It passed round 1 on its own change.
+
+## 3. Files touched
+dc52508: `.claude/agents/reviewer.md` (new), `.gitignore` (`.claude/*`, `!.claude/agents/`),
+`scripts/tests/repo.test.js` (`.claude` in allowedDirs), `CLAUDE.md` (root-clean clause).
+b0edcfd (34 files):
 - Docs: `CLAUDE.md`, `README.md`
 - Launchers: `START.bat`, `start.sh`, `scripts/launcher.js`
 - Node: `bot/manager.js`, `bot/play.js`, `bot/takeover.js`, `bot/viewer.js`
@@ -31,12 +40,11 @@ Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
   (new), and selector updates in `best-optimization`, `brain-xray`, `dashboard`,
   `doctor`, `drawer-tabs`, `human-demos`, `launcher-noprompt`, `launchers`, `match`,
   `replay-vault`, `repo`, `server-bot`, `takeover` tests.
-- This commit: `HANDOFF.md` (new), `scripts/tests/repo.test.js` (root allowlist),
-  `CLAUDE.md` (root-file note).
+- e647ccd: `HANDOFF.md` (new), `scripts/tests/repo.test.js`, `CLAUDE.md`.
 
 ## 4. Single next step
-No open work. To verify the tree before anything new, run `npm test` and confirm
-exit 0; then start the next feature on `claude/relaxed-mccarthy-1rny88`.
+No open work. Run `npm test` and confirm exit 0, then start the next feature on
+`claude/relaxed-mccarthy-1rny88` (worker: sonnet; reviewer: the `reviewer` agent).
 
 ## Notes
 - Commit on `claude/relaxed-mccarthy-1rny88`, fast-forward `main`, push both, no
