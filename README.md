@@ -16,7 +16,7 @@ Pro PvP game sense, **no Mace**:
 * **Teams:** `TeamA` vs `TeamB` with `friendlyFire false`, 1v1 up to 10v10, all stepped in **one batched call per 50 ms tick**.
 * **Self-contained brains:** every brain is a plain folder `models/<name>/` with `weights.pt`, `metadata.json` and `rewards_snapshot.json`. No `.zip`, no size cap, no folder-count cap. Rollouts and the opponent pool (2 snapshots) stay in RAM.
 
-> **License:** released under the **MIT License**, see [`LICENSE`](LICENSE). **Responsible use:** MC-RL-bot is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
+> **License:** released under the **MC-RL-bot Attribution & Derivative Notice License**, see [`LICENSE`](LICENSE); forks and modified versions must credit Jassem and explain why they changed it (see [Ownership, Credits & License](#ownership-credits--license)). **Responsible use:** MC-RL-bot is built for local arena training, private test servers and other authorized environments. If you connect it to an external server, you must follow that server's rules and Terms of Service (most public servers forbid automated clients). It is not affiliated with Mojang Studios or Microsoft: see [section 6](#6-license-non-affiliation-and-disclaimer).
 
 **Repository layout** (the root holds only the four launchers (`START.bat`, `start.sh`, `UPDATE_REPAIR.bat`, `update-repair.sh`), `README.md`, `CLAUDE.md` (the repository's standing rules), `LICENSE`, `.gitignore`, and `package.json` / `package-lock.json`, which npm needs there):
 ```
@@ -531,7 +531,7 @@ The observation has 43 values per tick (4 ticks stacked). If you change its layo
 
 ## 6. License, non-affiliation and disclaimer
 
-**MIT License, Copyright (c) 2026 Jassem / GGKJassem & Contributors.** See [`LICENSE`](LICENSE). You may use, copy, modify, merge, publish and distribute this software, and you are welcome to submit improvements, as long as the copyright notice stays included.
+**MC-RL-bot Attribution & Derivative Notice License, Copyright (c) 2026 Jassem.** See [`LICENSE`](LICENSE). You may use, copy, modify and distribute this software free of charge, as long as every fork or modified version carries the mandatory notice described in [Ownership, Credits & License](#ownership-credits--license).
 
 **Non-affiliation.** MC-PvP-RL-Bot is **not affiliated with, endorsed by, sponsored by, or associated with Mojang Studios, Microsoft Corporation**, or any third-party server, server staff, or anti-cheat developer. "Minecraft" is a trademark of Mojang Studios / Microsoft.
 
@@ -544,3 +544,15 @@ Third-party parts keep their own licenses: Three.js (MIT, `bot/ui/vendor/three.L
 ## Repository rules
 
 The standing rules for working on this repository (run `npm test` before every commit, never touch `models/` brains, zips or your local `config/*.json`, keep the root clean and `skills/` focused, one dashboard with no floating overlays, `Enter = 20` arenas, the git flow) are in [`CLAUDE.md`](CLAUDE.md).
+
+## Ownership, Credits & License
+
+Jassem is the original creator and owner of MC-RL-bot, engineered by Jassem together with Claude.
+
+MC-RL-bot is released under the **MC-RL-bot Attribution & Derivative Notice License** in [`LICENSE`](LICENSE). Anyone who reproduces, redistributes, forks or modifies it must put a clear, prominent notice in their own `README.md` and distribution that states:
+
+1. **Original Creator:** Jassem is the original creator and owner of MC-RL-bot (co-engineered with Claude).
+2. **Inspiration Credit:** who inspired their project, explicitly crediting Jassem and the original MC-RL-bot project.
+3. **Reason for Modification (Why):** a clear written explanation of why they built their modified version and what they changed.
+
+The software is provided "AS IS" without warranty. Responsible use and non-affiliation: see [section 6](#6-license-non-affiliation-and-disclaimer). Third-party parts keep their own licenses (three.js, `bot/ui/vendor/three.LICENSE`).

@@ -4,7 +4,7 @@
 //    (no PaperMC yet) with the one-click top-bar mode switch (Training, 1v1 Match, Screen Control)
 //  - UPDATE_REPAIR.bat / update-repair.sh: the safe Update & Repair flow (`scripts/launcher.js --choice 3`: external vault
 //    backup -> git pull --ff-only -> repair), the .bat pausing at the end so the status stays readable
-//  - the complete MIT LICENSE, and the Screen Control "Raw Input: OFF" warning for options.txt rawMouseInput:true
+//  - the custom attribution LICENSE, and the Screen Control "Raw Input: OFF" warning for options.txt rawMouseInput:true
 const test = require('node:test');
 const assert = require('node:assert');
 const { spawnSync } = require('child_process');
@@ -110,31 +110,23 @@ test('help and error messages point to UPDATE_REPAIR.bat / update-repair.sh, nev
   }
 });
 
-test('LICENSE: the complete, untruncated MIT License with the project copyright line', () => {
+test('LICENSE: the MC-RL-bot Attribution & Derivative Notice License with its mandatory fork notice', () => {
   const lic = read('LICENSE').replace(/\r\n/g, '\n');
-  const MIT = `MIT License
-
-Copyright (c) 2026 Jassem / GGKJassem & Contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-`;
-  assert.ok(lic.startsWith(MIT), 'LICENSE starts with the full standard MIT text (conditions paragraph and the AS IS disclaimer)');
+  assert.ok(lic.startsWith('MC-RL-bot Attribution & Derivative Notice License\n'), 'first line is the license title');
+  assert.ok(lic.includes('Copyright (c) 2026 Jassem. All rights reserved except as granted below.'));
+  assert.match(lic, /Jassem is the original creator and owner of MC-RL-bot/);
+  assert.match(lic, /together with Claude/);
+  assert.match(lic, /permission is hereby granted, free\s+of charge/i);
+  assert.match(lic, /MANDATORY CONDITIONS FOR REPRODUCTION & MODIFIED VERSIONS/);
+  assert.match(lic, /1\. Original Creator:/);
+  assert.match(lic, /2\. Inspiration Credit:[\s\S]*crediting Jassem\s+and the original MC-RL-bot project/);
+  assert.match(lic, /3\. Reason for Modification \("Why"\):/);
+  assert.match(lic, /README\.md/);
+  assert.match(lic, /THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND/);
+  assert.match(lic, /IN NO EVENT SHALL JASSEM/);
+  assert.match(lic, /NON-AFFILIATION NOTICE/);
+  assert.ok(!/\r/.test(read('LICENSE')), 'LICENSE uses LF line endings');
+  assert.ok(!/MIT License\n|GGKJassem/.test(lic), 'no leftover MIT text or old copyright line');
   for (const m of lic.matchAll(/\b((?:[\w-]+\/)+[\w.-]+\.LICENSE)\b/g)) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `LICENSE points to an existing file: ${m[1]}`);
 });
 

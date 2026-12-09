@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "description": "MC-PvP-RL-Bot: Minecraft 1.21.11 PvP reinforcement-learning bot (mineflayer arenas, SB3 PPO, offline wireframe dashboard)",
-  "license": "MIT",
-  "author": "MC-PvP-RL-Bot Contributors",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Jassem",
   "scripts": {
     "start": "node bot/index.js",
     "test": "node scripts/check.js",

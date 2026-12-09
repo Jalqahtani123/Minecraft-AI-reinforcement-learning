@@ -1,30 +1,55 @@
-MIT License
+MC-RL-bot Attribution & Derivative Notice License
 
-Copyright (c) 2026 Jassem / GGKJassem & Contributors
+Copyright (c) 2026 Jassem. All rights reserved except as granted below.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+ORIGINAL CREATOR & CO-ENGINEERING CREDIT
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Jassem is the original creator and owner of MC-RL-bot. MC-RL-bot was
+engineered by Jassem together with Claude.
+
+PERMISSION GRANT
+
+Subject to the Mandatory Conditions below, permission is hereby granted, free
+of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to use, copy, modify and distribute the
+Software and modified versions of it. Every right not expressly granted here is
+reserved by Jassem. If you do not meet the Mandatory Conditions, you have no
+permission to reproduce or distribute the Software or any modified version.
+
+MANDATORY CONDITIONS FOR REPRODUCTION & MODIFIED VERSIONS
+
+Anyone who reproduces, redistributes or forks the Software, or who creates a
+modified or derivative version of it, MUST include a clear and prominent
+notice in the README.md of their repository and in their distribution that
+states all three of the following:
+
+1. Original Creator: Jassem is the original creator and owner of MC-RL-bot
+   (co-engineered with Claude).
+
+2. Inspiration Credit: who inspired their project, explicitly crediting Jassem
+   and the original MC-RL-bot project.
+
+3. Reason for Modification ("Why"): a clear written explanation of why they
+   built their modified version and what changes they made.
+
+This license text, including the copyright line above, must also be included
+in all copies and substantial portions of the Software.
+
+DISCLAIMER OF WARRANTY AND LIMITATION OF LIABILITY
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL JASSEM
+OR ANY OTHER AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE. YOU USE THE SOFTWARE ENTIRELY AT YOUR OWN RISK.
 
 -------------------------------------------------------------------------------
 
 NON-AFFILIATION NOTICE
 
-MC-PvP-RL-Bot is an independent open-source project. It is not affiliated
+MC-PvP-RL-Bot is an independent source-available project. It is not affiliated
 with, endorsed by, sponsored by, or associated with Mojang Studios, Microsoft
 Corporation, or any third-party Minecraft server, server staff, or anti-cheat
 developer. "Minecraft" is a trademark of Mojang Studios / Microsoft Corporation

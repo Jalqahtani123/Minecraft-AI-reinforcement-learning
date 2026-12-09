@@ -11,14 +11,22 @@ const { validateCount } = require('../../bot/counts');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
-test('LICENSE is MIT with the project attribution and README points to it with the responsible-use notice', () => {
+test('LICENSE is the attribution license, README points to it with the Ownership section, package.json credits Jassem', () => {
   const lic = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
-  assert.match(lic, /^MIT License/);
-  assert.match(lic, /Copyright \(c\) 2026 Jassem \/ GGKJassem & Contributors/);
-  assert.match(lic, /WITHOUT WARRANTY OF ANY KIND/);
+  assert.match(lic, /^MC-RL-bot Attribution & Derivative Notice License\n/);
+  assert.ok(lic.includes('Copyright (c) 2026 Jassem. All rights reserved except as granted below.'));
+  assert.match(lic, /Jassem is the original creator and owner of MC-RL-bot/);
+  assert.match(lic, /Claude/);
+  for (const item of ['Original Creator', 'Inspiration Credit', 'Reason for Modification']) assert.ok(lic.includes(item), item);
+  assert.match(lic, /"AS IS"/);
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   assert.match(readme, /\(LICENSE\)/);
+  assert.match(readme, /^## Ownership, Credits & License$/m);
+  assert.ok(!/released under the \*\*MIT License/.test(readme));
   assert.match(readme, /Terms of Service/);
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.strictEqual(pkg.author, 'Jassem');
+  assert.strictEqual(pkg.license, 'SEE LICENSE IN LICENSE');
 });
 
 test('the repository root stays clean: only the allowed entries, no .zip anywhere', () => {
