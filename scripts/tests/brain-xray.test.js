@@ -144,7 +144,7 @@ test('scrubber: the docked timeline is wired below the arena view (not over it),
   assert.match(html, /<\/main>\s*<!--[\s\S]*?-->\s*<div id="dvr" class="dvr"/, '#dvr is a sibling AFTER #stage-area: docked, not an overlay');
   for (const id of ['dvr-live', 'dvr-state', 'dvr-prev', 'dvr-play', 'dvr-next', 'dvr-time', 'dvr-speed', 'dvr-menu', 'dvr-source', 'dvr-scrub', 'dvr-marks']) assert.match(html, new RegExp(`id="${id}"`), id);
   // one row: pill | play / pause | timeline | time | speed pill | menu; the source + bookmark jumps live inside the compact menu
-  const dvrHtml = html.slice(html.indexOf('<div id="dvr"'), html.indexOf('<!-- Fight Bot dialog'));
+  const dvrHtml = html.slice(html.indexOf('<div id="dvr"'), html.indexOf('<!-- Skill Selector Modal'));
   const order = ['id="dvr-live"', 'id="dvr-play"', 'class="dvr-track"', 'id="dvr-time"', 'id="dvr-speed"', 'id="dvr-menu"'].map((k) => dvrHtml.indexOf(k));
   assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), `single-row order ${order}`);
   assert.ok(dvrHtml.indexOf('id="dvr-source"') > dvrHtml.indexOf('id="dvr-menu"'), 'the source selector is inside the menu');

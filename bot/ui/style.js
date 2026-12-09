@@ -202,7 +202,6 @@ button.giant.small { font-size: 14px; padding: 10px; letter-spacing: 1px; }
 .binds kbd { font: 700 12px var(--mono); padding: 1px 6px; border: 1px solid var(--cyan); border-radius: 4px; }
 .f8k { font: 700 13px var(--mono); padding: 1px 6px; border: 1px solid var(--amber); border-radius: 4px; }
 #screen-vision.locked { color: var(--green, #3ddc84); font-weight: 700; }
-#fight-status { text-align: center; margin-top: 8px; }
 .rows { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
 /* name + meta first, buttons after them; the buttons wrap onto their own line when the drawer is narrow (a grid row used to
    squeeze the name to 0 px and the meta to one word per line beside a wide button column) */
@@ -348,7 +347,7 @@ input[type="range"] { accent-color: var(--cyan); }
 .modeswitch { background: #060a12; border: 1px solid var(--line2); border-radius: 999px; padding: 2px; display: inline-flex; gap: 2px; }
 .modeswitch button { border: 0; border-radius: 999px; background: transparent; padding: 5px 14px; color: var(--dim); }
 body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] .modeswitch [data-ui="advanced"] { background: var(--cyan); color: #03121a; box-shadow: none; }
-/* compact mode switch (Training / Fight Bot / Screen Control): the only way modes change, no startup prompt */
+/* compact mode switch (Training / 1v1 Match / Screen Control): the only way modes change, no startup prompt */
 .modeswitch.go button { padding: 5px 11px; }
 .modeswitch.go button.on { background: var(--green, #22c55e); color: #03121a; font-weight: 700; }
 .modeswitch.go button:disabled { opacity: .45; }
@@ -671,6 +670,35 @@ body.spectator #match-panel > .view-only { display: block; }
 .match-actions .giant { flex: 1 1 260px; }
 .match-actions .ghost { flex: none; padding: 12px 18px; }
 #match-status { text-align: center; }
+/* 1v1 Match: Copy 127.0.0.1:25565, the join line and the Server Bot block (Bot Takeover [F7], Auto-Hunt, Auto-Re-Match, login) */
+.opt-row { display: flex; align-items: stretch; gap: 6px; margin: 6px 0 0; }
+.opt-row .opt { flex: 1 1 auto; min-width: 0; margin: 0; }
+.addr-copy { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; flex: none; padding: 6px 8px;
+  border: 1px solid var(--line2); border-radius: 10px; background: #070b14; }
+.addr-copy code, .match-join b { font: 11.5px var(--mono); color: #cfe9ff; white-space: nowrap; }
+.addr-copy button.mini, .match-join button.mini { margin: 0; padding: 3px 10px; font-size: 11px; }
+button.mini.done { border-color: var(--green, #2ed573); color: var(--green, #2ed573); }
+.match-bot { display: grid; gap: 8px; }
+.match-bot[hidden] { display: none; }
+.match-bot legend small { margin-left: 6px; color: var(--dim); font-weight: 500; letter-spacing: 0; text-transform: none; }
+.match-bot.inert .mb-row { opacity: .55; }
+.mb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.mb-row label.field { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.mb-row input[name="username"] { width: 9.5em; }
+.mb-row .check { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; white-space: nowrap; }
+.drive-seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 999px; overflow: hidden; background: #070b14; flex: none; }
+.drive-opt { position: relative; cursor: pointer; }
+.drive-opt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.drive-opt span { display: inline-block; padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.drive-opt input:checked + span { background: var(--cyan); color: #03121a; }
+.drive-opt input:disabled + span { opacity: .45; cursor: not-allowed; }
+.drive-opt input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.mb-live { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mb-live[hidden] { display: none; }
+.match-join { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid rgba(46, 213, 115, .45); background: rgba(46, 213, 115, .08); text-align: center; }
+.match-join[hidden] { display: none; }
+.match-join b { white-space: normal; overflow-wrap: anywhere; color: #d8ffe8; font-size: 13px; }
 @media (max-width: 900px) {
   .match-grid { grid-template-columns: minmax(0, 1fr); }
   .versus { grid-template-columns: minmax(0, 1fr); }

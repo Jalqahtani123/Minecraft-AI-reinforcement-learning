@@ -8,7 +8,7 @@
  *      HTTP: real Python creates starter_brain with the frozen contract (172 inputs, heads [3,3,2,2,2,9,7,2,10], [256, 256]).
  *   B  Tuning over HTTP: every reward category frozen evaluates to 0 in Python's RewardCalculator, the 37 "?" help entries,
  *      Relentless Rush (your other values kept), the Arenas control 1 / 20 / 60 with the Auto Optimizer switched off, 0 / 61 refused.
- *   C  Bot Takeover in a real browser (Playwright; HTTP only without it): Fight Bot > BOT TAKEOVER, W / hotbar reach the bot,
+ *   C  Bot Takeover in a real browser (Playwright; HTTP only without it): 1v1 Match > Me (Human Player) > Drive It Yourself, W / hotbar reach the bot,
  *      F7 hands it to the AI brain (Agent.act, 43-field observation), F7 takes it back with every key released, 50 Hz frames.
  *   D  Screen Control dry run (MCPVP_FAKE_SCREEN=1): 120 FPS capture, detector speed, 43 fields, window title rejection, overlay.
  *   E  Training: a real short PPO run, rollback with LR x0.75, the rl.min_ent_coef floor, 1 / 20 / 60 arena throughput, and the
@@ -81,6 +81,7 @@ const GROUPS = {
   I: 'Phone layout, KIT presets, Brain X-Ray, 0.25x scrubber, League Mix',
   J: 'Close-range unfreeze: gate, guardrails, banner, post-match fix',
   K: 'UI unification: toolbar, fighter, Theater, KIT sync, scrubber, POV',
+  L: '1v1 Match: Me (Human Player), host:port split, Copy, Server Bot, no Fight Bot',
   G: 'Guard: repository models/ untouched',
 };
 const results = [];
@@ -157,7 +158,7 @@ function pyShowcase(group, cmd, extra = [], timeoutMs = 600000) {
 }
 
 /** A temp project root: config/ from the shipped defaults (plus your-own-copy settings.json / rewards.json), empty models/. */
-function projectRoot(tag) {
+function projectRoot(tag, { brain = false } = {}) {
   const root = tmpRoot(tag);
   const cfg = path.join(root, 'config');
   fs.mkdirSync(cfg, { recursive: true });
@@ -165,6 +166,14 @@ function projectRoot(tag) {
   for (const f of ['settings.default.json', 'rewards.default.json']) fs.copyFileSync(path.join(ROOT, 'config', f), path.join(cfg, f));
   fs.copyFileSync(path.join(ROOT, 'config', 'settings.default.json'), path.join(cfg, 'settings.json'));
   fs.copyFileSync(path.join(ROOT, 'config', 'rewards.default.json'), path.join(cfg, 'rewards.json'));
+  if (brain) {
+    // a trained (weights present) active brain in the temp root: a 1v1 Match with Me (Human Player) needs the AI side's brain
+    const dir = path.join(root, 'models', 'pro');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'weights.pt'), 'not-a-real-checkpoint');
+    fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify({ model_name: 'pro', total_steps: 10, elo: 1000 }));
+    fs.writeFileSync(path.join(root, 'models', '.active.json'), JSON.stringify({ active: 'pro' }));
+  }
   return root;
 }
 
@@ -478,7 +487,7 @@ async function waitFor(fn, ms = 4000, step = 25) {
 }
 
 async function testC() {
-  const root = projectRoot('c');
+  const root = projectRoot('c', { brain: true });
   const sess = takeoverSession();
   const m = takeoverManager(sess);
   const d = await startViewer(root, m);
@@ -513,12 +522,15 @@ async function testC() {
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
       page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
-      await check('C', 'Chromium: Fight Bot > BOT TAKEOVER, panel shows YOU drive', async () => {
+      await check('C', 'Chromium: 1v1 Match > Me (Human Player) > Drive It Yourself, panel shows YOU drive', async () => {
         await page.goto(`http://127.0.0.1:${d.port}/`);
-        await page.waitForSelector('#go-fight', { state: 'visible', timeout: 10000 });
-        await page.click('#go-fight');
-        await page.waitForSelector('#fight-dialog:not([hidden])', { timeout: 5000 });
-        await page.click('#btn-takeover');
+        await page.waitForSelector('#go-match', { state: 'visible', timeout: 10000 });
+        assert((await page.locator('#go-fight, #fight-dialog').count()) === 0, 'no Fight Bot button or dialog');
+        await page.click('#go-match');
+        await page.selectOption('#match-blue', 'human');
+        await page.check('#match-form input[name="controller"][value="human"]');
+        await page.waitForSelector('#match-bot:not([hidden])', { timeout: 5000 });
+        await page.click('#match-start');
         await page.waitForSelector('#takeover-panel:not([hidden])', { timeout: 5000 });
         await waitFor(async () => (await page.textContent('#tk-who')) === 'YOU drive');
         const start = m.pushed.find((x) => x.type === 'mode' && x.takeover);
@@ -802,7 +814,7 @@ const seeModel = (over) => ({ dist: 2.4, yaw_err_deg: 1.2, pitch_err_deg: -0.4, 
 
 async function testH() {
   const { perceptionOf } = require('../bot/perception');
-  const root = projectRoot('h');
+  const root = projectRoot('h', { brain: true });
   const red = eyeFighter('Red_01', 'TeamA', 0, 3, 0, seeModel({}));
   const blue = eyeFighter('Blue_01', 'TeamB', 0, -2, Math.PI, seeModel({ dist: 5, yaw_err_deg: 30, ray: false, in_reach: false, gate: 'out_of_reach', gate_label: 'HELD: OUT OF REACH', reticle: 'red' }), { item: 'axe', cooldown: 0.5 });
   const arena = { telemetry: () => [red, blue], center: { x: 0, y: 64, z: 0 }, radius: 16, geo: null, isReady: () => true };
@@ -936,16 +948,17 @@ async function testH() {
     const foe = sess.bot.entities[7];
     foe.metadata = { 9: 12 }; // 12 HP
     const m2 = takeoverManager(sess);
-    const d2 = await startViewer(projectRoot('h2'), m2);
+    const d2 = await startViewer(projectRoot('h2', { brain: true }), m2);
     try {
       const page2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
       page2.on('pageerror', (e) => errors.push(e.message));
       page2.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
       await page2.goto(`http://127.0.0.1:${d2.port}/`);
-      await page2.waitForSelector('#go-fight', { state: 'visible', timeout: 10000 });
-      await page2.click('#go-fight');
-      await page2.waitForSelector('#fight-dialog:not([hidden])');
-      await page2.click('#btn-takeover');
+      await page2.waitForSelector('#go-match', { state: 'visible', timeout: 10000 });
+      await page2.click('#go-match');
+      await page2.selectOption('#match-blue', 'human');
+      await page2.check('#match-form input[name="controller"][value="human"]');
+      await page2.click('#match-start');
       await page2.waitForSelector('#takeover-panel:not([hidden])');
       await check('H', 'server bot: Radar | 1st-Person Bot Eye View | Both switch', async () => {
         await page2.waitForSelector('[data-tk-view="eye"]');
@@ -1456,6 +1469,109 @@ async function testK() {
   }
 }
 
+// ---- L: 1v1 Match is the one place to fight a bot: Me (Human Player), the host:port split, Copy, the Server Bot block ----------------
+async function testL() {
+  const root = projectRoot('l', { brain: true });
+  const m = lightManager({ hasTrainer: () => true });
+  const d = await startViewer(root, m);
+  let browser = null;
+  let chromium = null;
+  if (!NO_BROWSER) {
+    try {
+      ({ chromium } = require('playwright'));
+    } catch (_) {
+      chromium = null;
+    }
+  }
+  try {
+    await check('L', 'HTTP: Me (Human Player) starts only the AI team on the chosen server, Auto-Hunt on, the join line; never two humans', async () => {
+      const r = await d.post('/api/start', { mode: 'match', target: 'server', host: '192.168.1.20', port: 25570, red_brain: 'human', blue_brain: 'pro', kit: 'sword', controller: 'brain', auto_hunt: true }, {});
+      const bad = await d.post('/api/start', { mode: 'match', red_brain: 'human', blue_brain: 'human' }, {});
+      const msg = m.pushed.at(-1) || {};
+      const ok = r.status === 200 && /^Join 192\.168\.1\.20:25570 in Minecraft to fight /.test(r.json.join) && msg.mode === 'play' && msg.auto_hunt === true
+        && msg.host === '192.168.1.20' && msg.port === 25570 && bad.status === 400;
+      return { ok, detail: `${r.status} ${r.json.join || ''} | pushed ${msg.mode} ${msg.host}:${msg.port} auto_hunt=${msg.auto_hunt} | two humans ${bad.status}` };
+    });
+    await check('L', 'HTTP: the Server Bot choices are saved (takeover.auto_hunt / auto_requeue / username / auth) and the picks in match', async () => {
+      await d.post('/api/start', { mode: 'match', target: 'local', red_brain: 'human', blue_brain: 'pro', controller: 'human', auto_hunt: false, auto_requeue: true, username: 'RingKing', auth: 'offline' }, {});
+      const st = JSON.parse(fs.readFileSync(path.join(root, 'config', 'settings.json'), 'utf8'));
+      const ok = st.takeover.auto_requeue === true && st.takeover.username === 'RingKing' && st.match.red_brain === 'human' && st.parallel_arenas === DEF.parallel_arenas;
+      return { ok, detail: `takeover ${JSON.stringify({ hunt: st.takeover.auto_hunt, requeue: st.takeover.auto_requeue, name: st.takeover.username })} match ${st.match.red_brain}/${st.match.blue_brain}` };
+    });
+    if (!chromium) {
+      await check('L', 'Playwright not installed (or --no-browser): 1v1 Match browser checks skipped', () => ({ ok: true, detail: 'browser part skipped' }));
+      return;
+    }
+    browser = await chromium.launch();
+    const errors = [];
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+    page.on('response', (r) => r.status() >= 400 && errors.push(`${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`));
+    await page.addInitScript(() => localStorage.setItem('pvprl.guide', 'hidden'));
+    await page.goto(`http://127.0.0.1:${d.port}/`);
+    await page.waitForSelector('#go-match', { state: 'visible', timeout: 15000 });
+    await check('L', 'header: Training | 1v1 Match | Screen Control only; no Fight Bot button, no Fight Bot dialog', async () => {
+      const r = await page.evaluate(() => ({ labels: [...document.querySelectorAll('#mode-go [data-go]')].map((b) => b.textContent.trim()), fight: !!document.getElementById('go-fight'), dialog: !!document.getElementById('fight-dialog') }));
+      return { ok: r.labels.join('|') === 'Training|1v1 Match|Screen Control' && !r.fight && !r.dialog, detail: r.labels.join(' | ') };
+    });
+    await page.click('#go-match');
+    await check('L', 'Copy: 127.0.0.1:25565 next to the Localhost option, one click shows "Copied" (or the typed fallback)', async () => {
+      const addr = await page.textContent('#match-local-addr');
+      await page.click('#match-copy');
+      await page.waitForFunction(() => /Copied 127\.0\.0\.1:25565|Copy did not work/.test(document.getElementById('match-status').textContent), null, { timeout: 5000 });
+      const status = await page.textContent('#match-status');
+      return { ok: addr === '127.0.0.1:25565' && /Copied 127\.0\.0\.1:25565|Copy did not work/.test(status), detail: `${addr} -> ${status.trim().slice(0, 60)}` };
+    });
+    await check('L', 'paste "192.168.1.20:25570" into Server Host / IP: host stays there, the port moves to Port', async () => {
+      await page.check('input[name="target"][value="server"]');
+      await page.click('#match-host');
+      await page.evaluate(() => { const h = document.getElementById('match-host'); h.value = ''; h.focus(); });
+      await page.evaluate(() => {
+        const h = document.getElementById('match-host');
+        const dt = new DataTransfer();
+        dt.setData('text', '192.168.1.20:25570');
+        h.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      const host = await page.inputValue('#match-host');
+      const port = await page.inputValue('#match-port');
+      if (host !== '192.168.1.20') {
+        await page.fill('#match-host', '192.168.1.20:25570');
+        await page.locator('#match-host').blur();
+      }
+      const host2 = await page.inputValue('#match-host');
+      const port2 = await page.inputValue('#match-port');
+      return { ok: host2 === '192.168.1.20' && port2 === '25570', detail: `paste -> host "${host}" port "${port}"; typed/blur -> "${host2}" ${port2}` };
+    });
+    await check('L', 'Me (Human Player) on Blue: Red switches to an AI brain, the Server Bot block and Drive It Yourself show', async () => {
+      await page.selectOption('#match-blue', 'human');
+      const r = await page.evaluate(() => ({ red: document.getElementById('match-red').value, blue: document.getElementById('match-blue').value,
+        bot: !document.getElementById('match-bot').hidden, hunt: document.getElementById('match-hunt').checked, start: document.getElementById('match-start').textContent.trim() }));
+      return { ok: r.blue === 'human' && r.red !== 'human' && r.bot && r.start === 'Start Match (Fight the AI)', detail: JSON.stringify(r) };
+    });
+    await check('L', 'Server Bot: AI Brain [F7] / Drive It Yourself, Auto-Hunt, Auto-Re-Match, username, login, Learn From My Duels all inside 1v1 Match', async () => {
+      const r = await page.evaluate(() => {
+        const bot = document.getElementById('match-bot');
+        const ids = ['match-drive', 'match-hunt', 'match-requeue', 'match-username', 'match-auth', 'match-learn'];
+        return { inside: ids.every((id) => bot.contains(document.getElementById(id))), drive: [...document.querySelectorAll('#match-drive input')].map((i) => i.value).join(','),
+          login: [...document.getElementById('match-auth').options].map((o) => o.value).join(',') };
+      });
+      return { ok: r.inside && r.drive === 'brain,human' && r.login === 'offline,microsoft', detail: JSON.stringify(r) };
+    });
+    await check('L', 'Start Match with Me: the join line appears (Join 192.168.1.20:25570 in Minecraft to fight ...)', async () => {
+      await page.click('#match-start');
+      await page.waitForFunction(() => /Join 192\.168\.1\.20:25570/.test(document.getElementById('match-join').textContent) || document.getElementById('match-join').hidden === false, null, { timeout: 8000 });
+      const join = await page.textContent('#match-join');
+      return { ok: /Join 192\.168\.1\.20:25570 in Minecraft to fight/.test(join), detail: join.trim().slice(0, 90) };
+    });
+    await check('L', 'no page errors and no 4xx/5xx from the match flow', () => ({ ok: !errors.length, detail: errors.slice(0, 2).join(' | ') || '0 errors' }));
+  } finally {
+    if (browser) await browser.close();
+    d.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ---- report ---------------------------------------------------------------------------------------------------------------
 function pad(s, n) {
   s = String(s);
@@ -1466,7 +1582,7 @@ async function main() {
   const t0 = Date.now();
   const models = path.join(ROOT, 'models');
   const before = fingerprint(models);
-  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI, J: testJ, K: testK };
+  const run = { A: testA, B: testB, C: testC, D: testD, E: testE, F: testF, H: testH, I: testI, J: testJ, K: testK, L: testL };
   say(`MC-PvP-RL-Bot end-to-end showcase test (temp folders only; vault off)\n`);
   for (const [id, fn] of Object.entries(run)) {
     if (ONLY && !ONLY.includes(id)) continue;

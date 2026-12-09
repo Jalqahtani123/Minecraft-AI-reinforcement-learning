@@ -1,6 +1,6 @@
 'use strict';
 // START.bat / start.sh have NO terminal menu and ask NOTHING: they open the dashboard (http://localhost:3001) in its idle
-// idle state, where Training / 1v1 Match / Fight Bot / Screen Control are chosen in the top bar. Brains are picked, created and switched
+// idle state, where Training / 1v1 Match / Screen Control are chosen in the top bar. Brains are picked, created and switched
 // on the dashboard too: the launcher uses the saved active brain, else default_brain / the first brain, and starts a new
 // default_brain only when models/ is empty. Only an explicit `--choice 1` typed in a terminal asks the arena count (Enter = 20).
 // No child process is ever spawned with an args array AND `shell: true` (DEP0190).
@@ -116,7 +116,7 @@ test('START.bat / start.sh (no flags, on a terminal): no menu and zero prompts; 
     assert.ok(!/What do you want to do|How many parallel arenas|Run Setup now|\(Y\/n\)|1\) Start Training/.test(r.out), `no menu and no question\n${r.out}`);
     assert.ok(!/Brain to train|number or name|N = new brain|Name for the new brain/.test(r.out), `no brain prompt\n${r.out}`);
     assert.match(r.out, /Brain: pro - pick, create or switch brains on the dashboard/);
-    assert.match(r.out, /pick Training, Screen Control, 1v1 Match \(No Training\) or Fight Bot \(1v1 Me\) at the top/);
+    assert.match(r.out, /pick Training, Screen Control or 1v1 Match \(No Training; Me \(Human Player\) fights the bot\) at the top/);
     assert.match(r.out, /supervisor\.js --lazy-server .*--mode idle --standalone/);
     assert.ok(!/--local-server/.test(r.out), 'PaperMC is not booted until a mode needs it');
     assert.ok(!/DEP0190|DeprecationWarning/.test(r.out), r.out);

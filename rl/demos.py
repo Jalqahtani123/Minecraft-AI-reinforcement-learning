@@ -152,7 +152,7 @@ def finetune(store, name: str, settings: dict, folder=None, epochs=None, confirm
     X, A, files = load_dataset(settings, folder)
     if len(X) < MIN_SAMPLES:
         raise ValueError(f"not enough recorded duels yet ({len(X)} steps in {files} file(s); at least {MIN_SAMPLES} needed): turn on "
-                         "Learn From My Duels in Fight Bot and fight the bot first")
+                         "Learn From My Duels in 1v1 Match > Server Bot and fight the bot first")
     model = fresh_model(settings, device=device)
     store.load_into(model, name, optimizer=False)  # shape-checked: a brain with another layout raises ValueError
     meta = store.read_meta(name)

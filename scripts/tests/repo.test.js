@@ -122,7 +122,7 @@ test('launcher dry runs: no flags = the dashboard start (no PaperMC), --choice 1
   for (const f of ['update-repository.bat', 'update-repository.sh']) assert.ok(!fs.existsSync(path.join(ROOT, f)), `${f}: UPDATE_REPAIR.bat / update-repair.sh are the only updater entry points`);
   assert.match(fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8'), /launcher\.js/);
   for (const out of [run().stdout, run('--choice', '99').stdout]) {
-    assert.match(out, /pick Training, Screen Control, 1v1 Match \(No Training\) or Fight Bot \(1v1 Me\) at the top/);
+    assert.match(out, /pick Training, Screen Control or 1v1 Match \(No Training; Me \(Human Player\) fights the bot\) at the top/);
     assert.match(out, /--lazy-server .*--mode idle --standalone .*"mode":"idle"/);
   }
   const repair = run('--choice', '3');

@@ -180,7 +180,7 @@ test('Fight Bot > Bot Takeover start request: username, offline / Microsoft logi
   assert.throws(() => buildStartRequest({ mode: 'takeover', server: 'x.net', username: 'no spaces!' }), /3-16 letters/);
   assert.throws(() => buildStartRequest({ mode: 'takeover', server: 'x.net', auth: 'token' }), /offline or microsoft/);
   const py = fs.readFileSync(path.join(ROOT, 'rl', 'play.py'), 'utf8');
-  assert.match(py, /HELLO_KEYS = \([^)]*"username", "auto_hunt", "auto_requeue"\)/, 'Python passes them back in the hello');
+  assert.match(py, /HELLO_KEYS = \([^)]*"username", "auto_hunt", "auto_requeue", "controller"\)/, 'Python passes them back in the hello');
 });
 
 test('POST /api/takeover/hunt and /requeue save the switch and apply it live', async () => {
@@ -202,9 +202,9 @@ test('POST /api/takeover/hunt and /requeue save the switch and apply it live', a
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('dashboard: Fight Bot has username / login / the two switches; the takeover panel has the Bot Spectator View', () => {
-  const fight = html.slice(html.indexOf('id="fight-form"'), html.indexOf('id="fight-status"'));
-  for (const name of ['username', 'auth', 'auto_hunt', 'auto_requeue']) assert.match(fight, new RegExp(`name="${name}"`));
+test('dashboard: 1v1 Match > Server Bot has username / login / the two switches; the takeover panel has the Bot Spectator View', () => {
+  const fight = html.slice(html.indexOf('id="match-bot"'), html.indexOf('</fieldset>', html.indexOf('id="match-bot"')));
+  for (const name of ['username', 'auth', 'auto_hunt', 'auto_requeue', 'controller']) assert.match(fight, new RegExp(`name="${name}"`));
   assert.match(fight, /<option value="offline">[\s\S]*<option value="microsoft">/);
   const panel = html.slice(html.indexOf('id="takeover-panel"'), html.indexOf('</section>', html.indexOf('id="takeover-panel"')));
   for (const id of ['tk-spec', 'tk-radar', 'tk-players', 'tk-chatlog', 'tk-gui', 'tk-hunt', 'tk-requeue']) assert.match(panel, new RegExp(`id="${id}"`));

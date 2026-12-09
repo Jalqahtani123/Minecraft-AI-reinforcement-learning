@@ -205,7 +205,8 @@ test('dashboard: BOT TAKEOVER start request, /api/takeover routes (409 outside a
   for (const k of ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint']) assert.match(panel, new RegExp(`data-key="${k}"`));
   assert.match(panel, /id="tk-pad"/);
   assert.match(panel, /id="tk-chat"/);
-  assert.match(page, /id="btn-takeover"[^>]*>BOT TAKEOVER/, 'started from the Fight Bot dialog: no second mode switcher');
+  assert.match(page, /id="match-drive"[\s\S]*value="brain" checked><span>AI Brain \[F7\]<\/span>[\s\S]*value="human"><span>Drive It Yourself<\/span>/, 'started from 1v1 Match > Server Bot: no second mode switcher');
+  assert.doesNotMatch(page, /id="btn-takeover"|id="fight-dialog"/, 'no Fight Bot dialog');
   const app = fs.readFileSync(path.resolve(__dirname, '..', '..', 'bot', 'ui', 'app.js'), 'utf8');
   assert.match(app, /e\.key === 'F7'/);
   assert.match(app, /Take Back Control \[F7\]/);

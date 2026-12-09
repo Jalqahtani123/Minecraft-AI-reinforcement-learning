@@ -5,6 +5,7 @@ const { kitCommands } = require('./kit');
 const { decodeAction, zeroObs, lookDir, OBS_DIM } = require('./obs');
 const { blankEvents } = require('./arena');
 const log = require('./log');
+const { nearestPlayer, approachControls } = require('./hunter');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NEAR_BLOCKS = 8;
@@ -45,6 +46,68 @@ class PlaySession {
     this.names = new Set(this.agents.map((a) => a.username));
     this.lastScan = 0;
     this.active = false;
+    // Auto-Hunt for every bot of a plain session (1v1 Match with Me (Human Player), 2v2): beyond takeover.engage_distance a bot
+    // walks / sprints / jumps to the nearest real player within takeover.hunt_radius, inside it the brain fights (bot/hunter.js).
+    const t = cfg.takeover || {};
+    this.huntAll = !this.teams && !!opts.hunt;
+    this.huntRadius = Number(t.hunt_radius) > 0 ? Number(t.hunt_radius) : 64;
+    this.huntEngage = Number(t.engage_distance) > 0 ? Number(t.engage_distance) : 6;
+    this.hunts = new Map(); // bot name -> {phase: idle | searching | approach | fight, target, dist}
+  }
+
+  /** Auto-Hunt on / off for every bot (TakeoverSession has its own one-bot version). */
+  setHunt(on) {
+    this.huntAll = !this.teams && !!on;
+    if (!this.huntAll) {
+      for (const a of this.agents) this._stopWalk(a);
+      this.hunts.clear();
+    }
+    return this.huntAll;
+  }
+
+  _stopWalk(agent) {
+    const h = this.hunts.get(agent.username);
+    if (h && h.phase === 'approach') {
+      try {
+        agent.bot.clearControlStates();
+      } catch (_) {
+        /* not connected */
+      }
+    }
+  }
+
+  /** One Auto-Hunt tick for one bot; true while it walks (the brain waits), false once it is close enough to fight. */
+  _huntWalk(agent) {
+    const bot = agent.bot;
+    const me = agent.entity();
+    if (!bot || !me || !agent.alive) {
+      this.hunts.set(agent.username, { phase: 'idle', target: null, dist: null });
+      return true;
+    }
+    const near = nearestPlayer(me.position, this._players(agent), { radius: this.huntRadius, skip: (n) => this.isAlly(agent, n) });
+    if (!near) {
+      this._stopWalk(agent);
+      this.hunts.set(agent.username, { phase: 'searching', target: null, dist: null });
+      return true;
+    }
+    const dist = Math.round(near.dist * 10) / 10;
+    if (near.dist <= this.huntEngage) {
+      this._stopWalk(agent);
+      this.hunts.set(agent.username, { phase: 'fight', target: near.entity.username, dist });
+      return false;
+    }
+    const c = approachControls({ me: me.position, target: near.entity.position, collided: !!me.isCollidedHorizontally, onGround: !!me.onGround });
+    bot.look(c.yaw, c.pitch, true).catch(() => {});
+    bot.setControlState('forward', true);
+    bot.setControlState('sprint', c.sprint);
+    bot.setControlState('jump', c.jump);
+    this.hunts.set(agent.username, { phase: 'approach', target: near.entity.username, dist });
+    return true;
+  }
+
+  /** Auto-Hunt state per bot (the dashboard's 1v1 Match status line). */
+  huntState() {
+    return this.huntAll ? this.agents.map((a) => ({ bot: a.username, ...(this.hunts.get(a.username) || { phase: 'idle', target: null, dist: null }) })) : null;
   }
 
   async start() {
@@ -147,6 +210,8 @@ class PlaySession {
   /** actions[k] for bot k (play), or red[k] / blue[k] per team (match). */
   applyActions(actions, blue = null) {
     const drive = (agents, acts) => agents.forEach((agent, k) => {
+      const h = this.huntAll ? this.hunts.get(agent.username) : null;
+      if (h && h.phase !== 'fight') return; // Auto-Hunt walks this bot; the brain takes over within engage_distance
       const target = this.findTarget(agent);
       if (!target || !agent.alive) {
         agent.release();
@@ -172,6 +237,10 @@ class PlaySession {
       this.agents.forEach((a) => a.bot && a.bot.inventory && a.scanHotbar());
     }
     const look = (agent) => {
+      if (this.huntAll && this._huntWalk(agent)) {
+        agent.drain();
+        return { obs: zeroObs(OBS_DIM), events: blankEvents(), ready: false, done: false };
+      }
       const target = this.findTarget(agent);
       agent.drain(); // nothing is kept: play mode collects zero data
       const o = target && agent.alive ? agent.observe(target, this._counts(agent)) : null;

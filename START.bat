@@ -1,7 +1,7 @@
 @echo off
 rem MC-RL-bot: double-click this file. No menu and no questions: it checks Java / Python / Node, sets everything up by itself
 rem on the first run, repairs config\, restores your brains from the backup folder if this folder is new, starts the dashboard
-rem and opens http://localhost:3001. Pick Training, Screen Control, 1v1 Match or Fight Bot there (the local Minecraft server
+rem and opens http://localhost:3001. Pick Training, Screen Control or 1v1 Match there (the local Minecraft server
 rem starts only when a mode needs it). Ctrl+C here stops everything and saves the active brain first.
 rem Updating or repairing: double-click UPDATE_REPAIR.bat (keeps your brains, custom skills and settings).
 setlocal

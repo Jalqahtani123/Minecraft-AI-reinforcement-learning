@@ -158,7 +158,7 @@ test('one clean layout: Brains, Skills and the Advanced tabs live in the single 
   assert.match(html, /data-tab="brains"[^>]*>Brains<\/button>\s*<button role="tab" data-tab="skills">Skills</, 'Brains and Skills are drawer tabs');
   const drawer = html.slice(html.indexOf('<aside id="drawer"'), html.indexOf('</aside>'));
   for (const pane of ['brains', 'skills', 'coach', 'tuning', 'telemetry', 'charts', 'more']) assert.match(drawer, new RegExp(`data-pane="${pane}"`), pane);
-  assert.doesNotMatch(html, /data-pane="deploy"|id="deploy-form"|data-tab="deploy"/, 'no Deploy tab: Fight Bot in the top bar sends the bot to a server');
+  assert.doesNotMatch(html, /data-pane="deploy"|id="deploy-form"|data-tab="deploy"/, 'no Deploy tab: 1v1 Match sends the bot to a server');
   assert.match(drawer, /id="brain-list"/);
   assert.doesNotMatch(html, /id="brains" class="modal"/, 'the brains manager is a drawer tab, not a modal over the arena');
   assert.match(js, /function setDrawer/);
@@ -309,15 +309,17 @@ test('no startup mode chooser: option 1 opens in Training, option 2 straight int
   assert.ok(!/id="chooser"|What do you want to do\?|class="card"/.test(PAGE), 'the blocking "what do you want to do" prompt is gone');
   assert.ok(!/\$\('chooser'\)|showChooser|openCard/.test(app));
   const sw = PAGE.slice(PAGE.indexOf('id="mode-go"'), PAGE.indexOf('</div>', PAGE.indexOf('id="mode-go"')));
-  for (const go of ['train', 'fight', 'screen']) assert.match(sw, new RegExp(`data-go="${go}"`), `switch button ${go}`);
-  // the Screen Control panel lives in the stage (it replaces the 3D view) and not in a modal; the Fight Bot dialog opens only on click
+  for (const go of ['train', 'match', 'screen']) assert.match(sw, new RegExp(`data-go="${go}"`), `switch button ${go}`);
+  assert.doesNotMatch(sw, /data-go="fight"|Fight Bot/, 'no Fight Bot button: fighting a bot lives in 1v1 Match');
+  // the Screen Control panel lives in the stage (it replaces the 3D view) and not in a modal; there is no Fight Bot dialog
   const panelAt = PAGE.indexOf('id="screen-panel"');
   assert.ok(panelAt > PAGE.indexOf('id="stage-area"') && panelAt < PAGE.indexOf('id="hud-left"'));
-  assert.match(PAGE, /<div id="fight-dialog" class="modal" hidden>/);
+  assert.doesNotMatch(PAGE, /id="fight-dialog"/);
   const view = app.slice(app.indexOf('function updateView(fr)'), app.indexOf("document.querySelectorAll('[data-close]')"));
   assert.ok(view.length > 100 && !/\.hidden = false|openFight\(/.test(view), 'updateView never opens a dialog by itself');
+  assert.doesNotMatch(app, /go-fight|openFight|fight-form/);
   assert.match(view, /fr\.launch === 'screen'/);
-  assert.match(app, /\$\('go-fight'\)\.addEventListener\('click', openFight\)/);
+  assert.match(app, /\$\('go-match'\)\.addEventListener\('click', openMatch\)/);
   assert.match(read('bot', 'viewer.js'), /launch: m\.launch \|\| 'idle'/);
   assert.match(read('bot', 'index.js'), /LAUNCH_VIEWS\.includes\(requested\)/);
   assert.match(require('../../bot/ui/style'), /body\.screen-view #scene/);

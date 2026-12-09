@@ -15,7 +15,7 @@ const RULES = [
   {
     test: /online.?mode|invalid session|not authenticated|failed to verify username|premium|authenticat|microsoft (account|login)|session ?server/i,
     title: 'This server needs real Microsoft accounts',
-    help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. Vanilla Open-to-LAN worlds check accounts too. Tick "Microsoft login" in the Fight Bot card (1 bot per Minecraft account), set online-mode=false on a server you own, or use the bundled local server (offline, no account needed).',
+    help: 'The server runs in online mode, so bots without a paid Minecraft account are refused. Vanilla Open-to-LAN worlds check accounts too. Pick Login: Microsoft in 1v1 Match > Server Bot (1v1, 1 bot per Minecraft account), set online-mode=false on a server you own, or use the bundled local server (offline, no account needed).',
   },
   {
     test: /server is full|full server|too many players|max.?players/i,
@@ -70,7 +70,7 @@ const RULES = [
   {
     test: /windows only/i,
     title: 'Screen control needs Windows',
-    help: 'Screen Control sends real keyboard and mouse input and only works on a Windows PC. Use Fight Bot instead.',
+    help: 'Screen Control sends real keyboard and mouse input and only works on a Windows PC. Use 1v1 Match with Me (Human Player) instead.',
   },
   {
     test: /only be started from this pc|moves the mouse and keyboard/i,

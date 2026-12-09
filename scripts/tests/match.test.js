@@ -224,7 +224,7 @@ test('dashboard: the top-bar 1v1 Match opens its own panel with the two-option s
   assert.match(panel, /1v1 Match <span class="tag">No Training<\/span>/);
   assert.match(panel, /name="target" value="local" checked><span><b>Localhost Only \(Test\)<\/b>/);
   assert.match(panel, /name="target" value="server"><span><b>Connect to Server<\/b>/);
-  assert.match(panel, /id="match-server" class="pair" hidden>[\s\S]*Server Host \/ IP <input name="host"[\s\S]*Port <input name="port" type="number" min="1" max="65535" value="25565"/);
+  assert.match(panel, /id="match-server" class="pair" hidden>[\s\S]*Server Host \/ IP <input name="host" id="match-host"[\s\S]*Port <input name="port" id="match-port" type="number" min="1" max="65535" value="25565"/);
   assert.match(panel, /Red Team Brain<\/span>\s*<select name="red_brain" id="match-red"/);
   assert.match(panel, /Blue Team Brain<\/span>\s*<select name="blue_brain" id="match-blue"/);
   for (const id of ['match-start', 'match-stop', 'match-status', 'match-close', 'match-red-meta', 'match-blue-meta']) assert.match(panel, new RegExp(`id="${id}"`));
@@ -237,7 +237,7 @@ test('dashboard: the top-bar 1v1 Match opens its own panel with the two-option s
   assert.match(APP, /function fillMatchForm\(d\)/);
   assert.match(APP, /fillMatchForm\(d\);/, 'filled whenever the brain list loads');
   assert.match(APP, /'Built-in baselines'/);
-  assert.match(APP, /\$\('match-server'\)\.hidden = \$\('match-form'\)\.elements\.target\.value !== 'server'/);
+  assert.match(APP, /const server = f\.elements\.target\.value === 'server';\n  \$\('match-server'\)\.hidden = !server;/);
   assert.match(APP, /startMode\(body, 'Starting the match \(no training\)', 'match-status'\)/);
   assert.match(APP, /const isTraining = \(mode\) => !\['idle', 'play', 'match', 'screen'\]\.includes\(mode\)/, 'a match is never shown as training');
   assert.match(APP, /fr\.mode === 'match' \? 'MATCH'/);

@@ -81,7 +81,7 @@ const screenFps = (v) => SCREEN_FPS.reduce((best, c) => (Math.abs(c - Number(v))
 const PAGE = require('./ui/page'); // the dashboard HTML lives in JS: there is no .html file in the repository
 const STYLE = require('./ui/style');
 const UI = path.join(__dirname, 'ui');
-const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js', '/pov.js': 'pov.js', '/dvr.js': 'dvr.js' };
+const ASSETS = { '/app.js': 'app.js', '/errors.js': 'errors.js', '/pov.js': 'pov.js', '/dvr.js': 'dvr.js', '/match.js': 'match.js' };
 const VENDOR = path.join(UI, 'vendor'); // three@0.187.0 bundled locally: works 100% offline
 const MIME = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8' };
 const REWARDS_FILE = path.join(ROOT, 'config', 'rewards.json');
@@ -146,6 +146,8 @@ function parseServer(text) {
 
 /** Built-in sparring baselines a match team can use instead of a brain folder (they never load or change anything on disk). */
 const BASELINES = ['standing_dummy', 'random'];
+/** "Me (Human Player)" in the 1v1 Match Red / Blue Team Brain dropdowns (bot/ui/match.js HUMAN): that side is you in Minecraft. */
+const HUMAN = 'human';
 
 /** 1v1 Match form -> validated settings: {target, host, port, team_size, red_brain, blue_brain}. `brains` = folders in models/. */
 function parseMatch(body = {}, brains = []) {
@@ -158,10 +160,14 @@ function parseMatch(body = {}, brains = []) {
   const teamSize = validateTeamSize(parseInt(String(body.team_size || body.team || 1).split('v')[0], 10));
   const pick = (v, side) => {
     const name = String(v === undefined || v === null ? '' : v).trim();
+    if (name === HUMAN) return name; // you, in Minecraft
     if (name && !BASELINES.includes(name) && !brains.includes(name)) throw new Error(`${side} Team Brain "${name}" is not in models/ (and not a built-in baseline: ${BASELINES.join(', ')})`);
     return name; // "" = the active brain
   };
   const out = { target, host, port, team_size: teamSize, red_brain: pick(body.red_brain, 'Red'), blue_brain: pick(body.blue_brain, 'Blue') };
+  if (out.red_brain === HUMAN && out.blue_brain === HUMAN) throw new Error('only one side can be Me (Human Player): pick an AI brain for the other team');
+  const ai = out.red_brain === HUMAN ? out.blue_brain : out.blue_brain === HUMAN ? out.red_brain : null;
+  if (ai !== null && BASELINES.includes(ai)) throw new Error(`${ai} cannot join a server to fight you: pick a brain from models/ (or the active brain) for the other team`);
   // 1v1 Match reacts at native tick speed (0 ticks) unless a reaction delay is explicitly asked for (0-3)
   if (body.reaction_delay_ticks !== undefined && body.reaction_delay_ticks !== null && body.reaction_delay_ticks !== '') {
     const d = Number(body.reaction_delay_ticks);
@@ -191,7 +197,7 @@ function leagueMixAutoReason({ mix = false, userOff = false, curriculum = null, 
 function matchPicks(list, saved = {}) {
   const names = (list.models || []).map((m) => m.name);
   const activeSaved = names.includes(list.active);
-  const valid = (v) => (v === '' ? activeSaved : BASELINES.includes(v) || names.includes(v));
+  const valid = (v) => (v === '' ? activeSaved : v === HUMAN || BASELINES.includes(v) || names.includes(v));
   const fallback = { red: activeSaved ? '' : names[0] || 'random', blue: 'standing_dummy' };
   const out = {};
   for (const side of ['red', 'blue']) {
@@ -243,13 +249,44 @@ function buildStartRequest(body = {}, brains = []) {
     // 1v1 Match (no training): inference only, deterministic; each team runs its own brain (or a baseline).
     const kit = String(body.kit || 'sword').toLowerCase();
     presetName(kit);
-    return { type: 'mode', mode: 'match', ...parseMatch(body, brains), kit, source: 'dashboard' };
+    const match = parseMatch(body, brains);
+    if (match.red_brain === HUMAN || match.blue_brain === HUMAN) return humanMatchRequest(match, body, kit);
+    return { type: 'mode', mode: 'match', ...match, kit, source: 'dashboard' };
   }
   if (mode === 'screen') {
     // Client-side screen capture: no server, no host / port and no player name (the opponent is found on screen).
     return { type: 'mode', mode: 'screen', source: 'dashboard' };
   }
   throw new Error('mode must be train, match, fight or screen');
+}
+
+/** 1v1 Match with "Me (Human Player)" on one side: only the AI team joins (the local PaperMC or host:port), with the KIT and
+ *  TEAM SIZE of the form, and hunts you there. 1v1 = one Bot Takeover bot (Auto-Hunt on by default; F7 switches AI Brain /
+ *  Drive It Yourself), 2v2 = two Fight Bot bots that both hunt. `brain` = the AI side's brain ("" = the active one). */
+function humanMatchRequest(match, body, kit) {
+  const human = match.red_brain === HUMAN ? 'red' : 'blue';
+  const brain = human === 'red' ? match.blue_brain : match.red_brain;
+  const { host, port } = match.target === 'server' ? { host: match.host, port: match.port } : { host: '127.0.0.1', port: 25565 };
+  const on = (v, dflt) => (v === undefined || v === null || v === '' ? dflt : v === true || v === 'true' || v === 'on');
+  const auth = String(body.auth || 'offline').toLowerCase();
+  if (auth !== 'offline' && auth !== 'microsoft') throw new Error('login must be offline or microsoft');
+  const req = { type: 'mode', mode: 'play', bots: match.team_size, kit, host, port, brain, auto_hunt: on(body.auto_hunt, true), source: 'dashboard',
+    vs_human: { side: human, brain, target: match.target, team_size: match.team_size }, match };
+  if (auth === 'microsoft') {
+    if (match.team_size !== 1) throw new Error('Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1');
+    req.microsoft = true;
+  }
+  if (match.team_size === 1) {
+    req.takeover = true; // [F7] AI Brain / Drive It Yourself
+    req.auto_requeue = on(body.auto_requeue, false);
+    const controller = String(body.controller || 'brain').toLowerCase();
+    if (controller !== 'brain' && controller !== 'human') throw new Error('Bot Takeover must start with the AI brain or with you driving');
+    req.controller = req.auto_hunt ? 'brain' : controller; // Auto-Hunt always hands the bot to the AI brain
+    const username = String(body.username || '').trim();
+    if (username && !/^[A-Za-z0-9_]{3,16}$/.test(username)) throw new Error('the bot username must be 3-16 letters, digits or _');
+    if (username) req.username = username;
+  }
+  return req;
 }
 
 class Viewer {
@@ -1245,8 +1282,8 @@ class Viewer {
         return {
           demos: this.demosState(),
           message: on
-            ? 'Learn From My Duels on: your Fight Bot duels are recorded to replays/human_demos/ (saved). Use Brains > Fine-Tune on My Duels afterwards.'
-            : 'Learn From My Duels off: Fight Bot is a pure test again (saved)',
+            ? 'Learn From My Duels on: your duels against the bot (1v1 Match > Me (Human Player)) are recorded to replays/human_demos/ (saved). Use Brains > Fine-Tune on My Duels afterwards.'
+            : 'Learn From My Duels off: fighting the bot is a pure test again (saved)',
         };
       }
       case '/api/models/warmstart': {
@@ -1259,7 +1296,7 @@ class Viewer {
         if (this._finetuning) throw fail(409, 'A fine-tune is already running.');
         const demos = this.demosState();
         if (demos && Number.isFinite(Number(demos.files)) && Number(demos.files) < 1) {
-          throw fail(409, 'No recorded duels yet: turn on Learn From My Duels in Fight Bot (or Record Takeover), fight the bot, then warm-start.');
+          throw fail(409, 'No recorded duels yet: turn on Learn From My Duels in 1v1 Match > Server Bot (or Record Takeover), fight the bot, then warm-start.');
         }
         this._finetuning = true;
         let out = null;
@@ -1602,15 +1639,16 @@ class Viewer {
         if (msg.mode === 'screen' && !this._isThisPc(req)) {
           throw fail(403, 'Screen control moves the mouse and keyboard of this PC, so it can only be started from this PC (http://localhost:3001).');
         }
-        if (msg.mode === 'match') {
+        const list = msg.mode === 'match' || msg.vs_human ? this.models.list() : null;
+        if (msg.mode === 'match' || msg.vs_human) {
           // "" = the active brain: it must have saved weights (a brand-new brain only exists after its first checkpoint)
-          const list = this.models.list();
+          const picks = msg.vs_human ? msg.match : msg;
           for (const side of ['red', 'blue']) {
-            if (msg[`${side}_brain`] === '' && !list.models.some((b) => b.name === list.active)) {
+            if (picks[`${side}_brain`] === '' && !list.models.some((b) => b.name === list.active)) {
               throw fail(409, `${side === 'red' ? 'Red' : 'Blue'} Team Brain: the active brain "${list.active}" is not trained yet (no saved weights in models/). Start Training once - it saves at the first checkpoint - or pick another brain or a baseline.`);
             }
           }
-          const { type, mode, source, kit, ...match } = msg; // remembered for the next match (config/settings.json "match")
+          const { type, mode, source, kit, ...match } = msg.vs_human ? { ...msg.match } : msg; // remembered for the next match (config/settings.json "match")
           if (!match.host) {
             delete match.host; // Localhost Only without a host keeps the saved Connect to Server host / port
             delete match.port;
@@ -1620,7 +1658,19 @@ class Viewer {
           });
           this.cfg.match = { ...(this.cfg.match || {}), ...match };
         }
-        const needsLocal = msg.mode !== 'screen' && !(msg.mode === 'match' && msg.target === 'server');
+        if (msg.vs_human) {
+          // the AI side plays the brain picked in the match form (read-only); the Standalone Server Bot choices are remembered
+          msg.brain_name = msg.brain || list.active;
+          delete msg.match;
+          if (msg.takeover) {
+            updateSettings(this.settingsFile, (st) => {
+              st.takeover = { ...(st.takeover || {}), auto_hunt: !!msg.auto_hunt, auto_requeue: !!msg.auto_requeue, auth: msg.microsoft ? 'microsoft' : 'offline', username: msg.username || '' };
+            });
+            this.cfg.takeover = { ...(this.cfg.takeover || {}), auto_hunt: !!msg.auto_hunt, auto_requeue: !!msg.auto_requeue, auth: msg.microsoft ? 'microsoft' : 'offline', username: msg.username || '' };
+          }
+        }
+        const remote = (msg.mode === 'match' && msg.target === 'server') || (msg.vs_human && msg.vs_human.target === 'server');
+        const needsLocal = msg.mode !== 'screen' && !remote;
         if (m.standalone && m.localServer === 'off' && needsLocal) {
           try {
             m.ensureLocalServer().catch((e) => m.report(`could not start the local server: ${e.message}`));
@@ -1635,6 +1685,12 @@ class Viewer {
         if (!m.push(msg)) throw fail(409, NO_TRAINER);
         if (msg.mode === 'train') this.pendingStage = null;
         m.notice = null;
+        if (msg.vs_human) {
+          const at = `${msg.host}:${msg.port}`;
+          const join = `Join ${at} in Minecraft to fight ${msg.brain_name}`;
+          const how = msg.takeover ? (msg.auto_hunt ? 'Auto-Hunt is on: the bot comes for you' : msg.controller === 'human' ? 'you drive the bot until F7 hands it to the AI brain' : 'the AI brain drives (F7 takes over)') : `${msg.bots} bots hunt you`;
+          return { message: `${join} (${how})...`, join, where: at, brain: msg.brain_name, takeover: !!msg.takeover, vs_human: msg.vs_human };
+        }
         const where = msg.target === 'server' ? `${msg.host}:${msg.port}` : 'localhost (join 127.0.0.1:25565 to watch)';
         const label = {
           train: 'Starting the learning cycle',
@@ -1756,4 +1812,4 @@ class Viewer {
   }
 }
 
-module.exports = { Viewer, lanAddresses, parseServer, parseMatch, matchPicks, buildStartRequest, leagueMixAutoReason, LEAGUE_MIX_AUTO, BASELINES };
+module.exports = { Viewer, lanAddresses, parseServer, parseMatch, matchPicks, buildStartRequest, humanMatchRequest, leagueMixAutoReason, LEAGUE_MIX_AUTO, BASELINES, HUMAN };

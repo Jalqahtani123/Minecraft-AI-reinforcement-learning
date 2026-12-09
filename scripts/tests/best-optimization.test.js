@@ -270,7 +270,7 @@ test('a match with an untrained active brain is refused with a plain answer (not
 
 test('page: one mode switcher, the 1v1 Match panel has pre-selected defaults, no Deploy, Brains and Skills only in Control Hub, Best card on top of Tuning', () => {
   assert.doesNotMatch(PAGE, /id="mode-pick"|data-pick=|CHOOSE A MODE/i, 'no second mode row');
-  assert.strictEqual((PAGE.match(/data-go="/g) || []).length, 4);
+  assert.strictEqual((PAGE.match(/data-go="/g) || []).length, 3, 'Training | 1v1 Match | Screen Control');
   assert.doesNotMatch(PAGE, /data-tab="deploy"|data-pane="deploy"|id="deploy-form"|DEPLOY TO SERVER/i);
   assert.doesNotMatch(PAGE, /id="btn-manage"/);
   assert.strictEqual((PAGE.match(/>Brains</g) || []).length, 2, 'Brains: the drawer tab and its brain-list sub-tab, nothing else');
@@ -280,7 +280,7 @@ test('page: one mode switcher, the 1v1 Match panel has pre-selected defaults, no
   for (const side of ['red', 'blue']) {
     const sel = PAGE.slice(PAGE.indexOf(`id="match-${side}"`), PAGE.indexOf('</select>', PAGE.indexOf(`id="match-${side}"`)));
     assert.strictEqual((sel.match(/ selected>/g) || []).length, 1, `${side} has a pre-selected option before any data loads`);
-    for (const v of ['', 'standing_dummy', 'random']) assert.match(sel, new RegExp(`<option value="${v}"`), `${side} lists "${v}"`);
+    for (const v of ['', 'standing_dummy', 'random', 'human']) assert.match(sel, new RegExp(`<option value="${v}"`), `${side} lists "${v}"`);
   }
   const tuning = PAGE.slice(PAGE.indexOf('data-pane="tuning"'), PAGE.indexOf('</section>', PAGE.indexOf('data-pane="tuning"')));
   assert.ok(tuning.indexOf('id="best-opt"') > 0 && tuning.indexOf('id="best-opt"') < tuning.indexOf('id="presets"'), 'Best Optimization sits at the top of Tuning');

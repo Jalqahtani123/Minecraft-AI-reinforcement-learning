@@ -71,7 +71,7 @@ class TakeoverSession extends PlaySession {
       delay_s: t.requeue_delay_s, reconnect_delay_s: t.reconnect_delay_s, step_gap_s: t.requeue_step_gap_s });
     this._timer = null;
     this._now = opts.now || (() => Date.now());
-    if (this.autoHunt) this.controller = 'brain';
+    if (this.autoHunt || opts.controller === 'brain') this.controller = 'brain'; // Auto-Hunt, or 1v1 Match vs you: AI Brain [F7]
   }
 
   async start() {

@@ -131,7 +131,7 @@ test('/api/demos/learn saves the toggle; /api/models/finetune runs rl.demos and 
 test('the dashboard has the Learn From My Duels toggle and a Fine-Tune on My Duels button', () => {
   const html = require('../../bot/ui/page');
   const app = fs.readFileSync(path.join(__dirname, '..', '..', 'bot', 'ui', 'app.js'), 'utf8');
-  assert.match(html, /id="fight-form"[\s\S]*id="fight-learn"[\s\S]*JOIN &amp; FIGHT/);
+  assert.match(html, /id="match-bot"[\s\S]*id="match-learn"> Learn From My Duels/, 'in 1v1 Match > Server Bot');
   assert.match(html, /id="demos-info"/);
   assert.match(app, /brainButton\('Fine-Tune on My Duels'/);
   assert.match(app, /post\('\/api\/models\/finetune'/);

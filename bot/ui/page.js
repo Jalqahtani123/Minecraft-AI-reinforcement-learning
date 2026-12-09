@@ -22,7 +22,8 @@ module.exports = String.raw`<!doctype html>
 <body>
 <div id="app">
 
-  <!-- row 1: top bar. The mode switch (#mode-go) is the ONE place where a mode is picked: Training, 1v1 Match, Fight Bot, Screen Control. -->
+  <!-- row 1: top bar. The mode switch (#mode-go) is the ONE place where a mode is picked: Training, 1v1 Match, Screen Control. Fighting a bot yourself
+       (Me (Human Player)), Bot Takeover [F7] and server bots all live in the 1v1 Match panel: there is no separate Fight Bot button. -->
   <header id="topbar">
     <div class="brand">MC-RL<span>-bot</span></div>
     <div class="modeswitch" role="group" aria-label="Dashboard mode">
@@ -39,8 +40,7 @@ module.exports = String.raw`<!doctype html>
     <div class="actions">
       <div class="modeswitch go" id="mode-go" role="group" aria-label="Pick a mode">
         <button type="button" id="go-train" data-go="train" data-control title="Start (or resume) the learning cycle: the local PaperMC server starts on demand">Training</button>
-        <button type="button" id="go-match" data-go="match" data-control title="Opens the 1v1 Match setup: Red Team Brain vs Blue Team Brain, deterministic, inference only - nothing is learned or saved">1v1 Match</button>
-        <button type="button" id="go-fight" data-go="fight" data-control title="Send the bot to a Minecraft server or your Open-to-LAN world (1v1 - 10v10)">Fight Bot</button>
+        <button type="button" id="go-match" data-go="match" data-control title="Opens the 1v1 Match setup: Red Team Brain vs Blue Team Brain (or Me (Human Player) to fight the AI yourself on localhost or a server, with Bot Takeover [F7] and Auto-Hunt), deterministic, inference only - nothing is learned or saved">1v1 Match</button>
         <button type="button" id="go-screen" data-go="screen" data-thispc title="Let the brain play through your own Minecraft window (F8 / F9 start / stop)">Screen Control</button>
       </div>
       <button id="btn-stop" data-control hidden>Stop</button>
@@ -98,7 +98,7 @@ module.exports = String.raw`<!doctype html>
        (Red_01 | Blue_01: the live keys AND the 1st-Person POV follow it; a TEAM A / TEAM B box picks it too) and Theater (Esc leaves).
        One row on desktop, a tight 2-row grid on phones; docked above the arena view, never floating over it. -->
   <nav id="arenas" class="stagebar" aria-label="Stage toolbar">
-    <label class="sb-arena" id="sb-arena" title="The arena the 3D view, the keys, the POV and the reward log follow. Ready: pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar">
+    <label class="sb-arena" id="sb-arena" title="The arena the 3D view, the keys, the POV and the reward log follow. Ready: pick Training, 1v1 Match or Screen Control in the top bar">
       <span class="sb-label">Arena</span><select id="arena-pick" aria-label="Watched arena"><option value="" disabled selected>Ready</option></select></label>
     <div id="pov-switch" class="pov-switch" role="group" aria-label="Camera">
       <span class="pov-label">Camera:</span>
@@ -173,13 +173,8 @@ module.exports = String.raw`<!doctype html>
         </article>
         <article class="mg-card" data-guide="match" tabindex="0">
           <h3>1v1 Match</h3>
-          <p>Red Team Brain vs Blue Team Brain: any saved brain or a baseline, best move every tick. Nothing is learned or saved.</p>
-          <dl><dt>Needs</dt><dd>One trained brain (or a baseline)</dd><dt>Watch</dt><dd>Score and both Elo ratings</dd></dl>
-        </article>
-        <article class="mg-card" data-guide="fight" tabindex="0">
-          <h3>Fight Bot</h3>
-          <p>Send the bot to a Minecraft server or your Open-to-LAN world and fight it yourself, or pick Bot Takeover to drive it (F7 hands it to the brain).</p>
-          <dl><dt>Needs</dt><dd>A server address, or the local server</dd><dt>Watch</dt><dd>HP, hits and combos in the arena view</dd></dl>
+          <p>Red Team Brain vs Blue Team Brain: any saved brain or a baseline, best move every tick. Pick <b>Me (Human Player)</b> on one side to fight the AI yourself on localhost or any server (Auto-Hunt, Bot Takeover [F7]). Nothing is learned or saved.</p>
+          <dl><dt>Needs</dt><dd>One trained brain (or a baseline)</dd><dt>Watch</dt><dd>Score, both Elo ratings, HP and combos</dd></dl>
         </article>
         <article class="mg-card" data-guide="screen" tabindex="0">
           <h3>Screen Control</h3>
@@ -259,7 +254,7 @@ module.exports = String.raw`<!doctype html>
       <div id="screen-status" class="status" role="status"></div>
     </section>
 
-    <!-- Bot Takeover: Fight Bot > BOT TAKEOVER opens it. Like Screen Control it takes the place of the 3D view while open (never on
+    <!-- Bot Takeover: a 1v1 Match with Me (Human Player) on one side (1v1) opens it. Like Screen Control it takes the place of the 3D view while open (never on
          top of it). You drive the bot with the Virtual Controller; F7 hands it to the AI brain and takes it back. -->
     <section id="takeover-panel" class="stage-panel" aria-labelledby="takeover-title" hidden>
       <div class="screen-head">
@@ -367,7 +362,7 @@ module.exports = String.raw`<!doctype html>
     <section id="match-panel" class="stage-panel" aria-labelledby="match-title" hidden>
       <div class="screen-head">
         <h2 id="match-title">1v1 Match <span class="tag">No Training</span></h2>
-        <p class="panel-sub">Red Team Brain vs Blue Team Brain: deterministic, inference only. No weights, Elo or files change and no learning stage runs.</p>
+        <p class="panel-sub">Red Team Brain vs Blue Team Brain, or <b>Me (Human Player)</b> vs an AI brain: deterministic, inference only. No weights, Elo or files change and no learning stage runs.</p>
         <button type="button" class="ghost" id="match-close" title="Back to the 3D arena view">Arena view</button>
       </div>
       <p class="view-only hint">View-only: you are watching as a spectator. Open <b>Share &amp; View</b> and enter the Host PIN to start a match.</p>
@@ -377,6 +372,7 @@ module.exports = String.raw`<!doctype html>
             <span class="side-tag">Red Team</span>
             <span class="side-name">Red Team Brain</span>
             <select name="red_brain" id="match-red" aria-label="Red Team Brain">
+              <optgroup label="You"><option value="human">Me (Human Player)</option></optgroup>
               <optgroup label="Brains in models/"><option value="" selected>Active brain</option></optgroup>
               <optgroup label="Built-in baselines"><option value="standing_dummy">standing_dummy (stands still)</option><option value="random">random (random buttons)</option></optgroup>
             </select>
@@ -387,6 +383,7 @@ module.exports = String.raw`<!doctype html>
             <span class="side-tag">Blue Team</span>
             <span class="side-name">Blue Team Brain</span>
             <select name="blue_brain" id="match-blue" aria-label="Blue Team Brain">
+              <optgroup label="You"><option value="human">Me (Human Player)</option></optgroup>
               <optgroup label="Brains in models/"><option value="">Active brain</option></optgroup>
               <optgroup label="Built-in baselines"><option value="standing_dummy" selected>standing_dummy (stands still)</option><option value="random">random (random buttons)</option></optgroup>
             </select>
@@ -396,13 +393,14 @@ module.exports = String.raw`<!doctype html>
         <div class="match-grid">
           <fieldset id="match-target" class="choice targets">
             <legend>Server</legend>
-            <label class="opt"><input type="radio" name="target" value="local" checked><span><b>Localhost Only (Test)</b><small>One arena on the local PaperMC server (127.0.0.1:25565, started if needed). Join localhost in Minecraft to watch.</small></span></label>
+            <div class="opt-row"><label class="opt"><input type="radio" name="target" value="local" checked><span><b>Localhost Only (Test)</b><small>One arena on the local PaperMC server (started if needed). Join it in Minecraft to watch, or to fight with Me (Human Player).</small></span></label>
+              <span class="addr-copy"><code id="match-local-addr">127.0.0.1:25565</code><button type="button" class="mini" id="match-copy" title="Copy 127.0.0.1:25565 for Minecraft &gt; Multiplayer &gt; Direct Connection">Copy</button></span></div>
             <label class="opt"><input type="radio" name="target" value="server"><span><b>Connect to Server</b><small>The Red and Blue bots join your server or LAN world directly; no local PaperMC is started.</small></span></label>
           </fieldset>
           <div class="match-side">
             <div id="match-server" class="pair" hidden>
-              <label class="field">Server Host / IP <input name="host" spellcheck="false" placeholder="play.example.net or 192.168.1.20" aria-label="Server host or IP"></label>
-              <label class="field">Port <input name="port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
+              <label class="field">Server Host / IP <input name="host" id="match-host" spellcheck="false" placeholder="play.example.net or 192.168.1.20:25565" aria-label="Server host or IP" title="Paste host:port (192.168.1.20:25565): the port moves to Port by itself"></label>
+              <label class="field">Port <input name="port" id="match-port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
             </div>
             <fieldset class="choice chips">
               <legend>Team Size</legend>
@@ -421,6 +419,35 @@ module.exports = String.raw`<!doctype html>
             </fieldset>
           </div>
         </div>
+        <!-- Server Bot (shown with Me (Human Player) or Connect to Server): Bot Takeover [F7], Auto-Hunt, Auto-Re-Match, the bot's
+             username / login and Learn From My Duels. These were the Fight Bot dialog; there is no separate Fight Bot button. -->
+        <fieldset id="match-bot" class="match-bot" hidden>
+          <legend>Server Bot <small id="match-bot-sub">the AI bot that joins to fight you</small></legend>
+          <div class="mb-row">
+            <div class="drive-seg" id="match-drive" role="radiogroup" aria-label="Bot Takeover: who drives the bot" title="Bot Takeover: the AI brain drives, or you drive it from the dashboard's Virtual Controller. F7 (or this switch) swaps at any moment while it runs.">
+              <label class="drive-opt"><input type="radio" name="controller" value="brain" checked><span>AI Brain [F7]</span></label>
+              <label class="drive-opt"><input type="radio" name="controller" value="human"><span>Drive It Yourself</span></label>
+            </div>
+            <label class="check" title="The AI brain walks / sprints / jumps to the nearest player (takeover.hunt_radius 64), then fights within takeover.engage_distance. On by default when you fight it."><input type="checkbox" name="auto_hunt" id="match-hunt" checked> Auto-Hunt Nearest Player</label>
+            <label class="check" title="After a death the re-queue macro (takeover.requeue_command / requeue_macro) runs; a kick or lost connection reconnects (takeover.reconnect_delay_s)."><input type="checkbox" name="auto_requeue" id="match-requeue"> Auto-Re-Match</label>
+          </div>
+          <div class="mb-row">
+            <label class="field">Bot Username <input name="username" id="match-username" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" placeholder="PvpBot" spellcheck="false" title="3-16 letters, digits or _ (blank = PvpBot). With a Microsoft login the account's own name is used."></label>
+            <label class="field">Login
+              <select name="auth" id="match-auth" title="Offline: cracked / local servers (no account). Microsoft: Open-to-LAN worlds and online-mode servers, 1 bot per Minecraft account (a sign-in code appears in the banner).">
+                <option value="offline">Offline (no account)</option>
+                <option value="microsoft">Microsoft</option>
+              </select>
+            </label>
+            <label class="check" title="Off by default, so a test fight stays a pure test. On: every duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Control Hub &gt; Brains."><input type="checkbox" id="match-learn"> Learn From My Duels</label>
+          </div>
+          <p class="hint" id="match-bot-hint">Bot Takeover drives one bot: with 2v2 both AI bots hunt you and the brain fights.</p>
+          <div class="mb-live" id="match-live" hidden>
+            <span id="match-live-state" class="tk-state"></span>
+            <button type="button" class="ghost" id="match-takeover-open" title="Open the Bot Takeover panel: Virtual Controller, Radar and the 1st-Person Bot Eye View">Bot Spectator View [F7]</button>
+          </div>
+        </fieldset>
+        <p id="match-join" class="match-join" role="status" hidden></p>
         <div class="match-actions">
           <button type="submit" class="giant" id="match-start">Start Match</button>
           <button type="button" class="ghost" id="match-stop">Stop Match</button>
@@ -491,7 +518,7 @@ module.exports = String.raw`<!doctype html>
           <div class="buttons brain-tools"><button type="button" id="btn-compare" title="Side by side: Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo and the latest Pro Gauntlet tier of two brains, with a radar chart">Compare Brains</button></div>
           <ul id="brain-list" class="rows"></ul>
           <ul id="trash-list" class="rows" hidden></ul>
-          <p class="hint" id="demos-info">Fine-Tune on My Duels: turn on <b>Learn From My Duels</b> in Fight Bot, fight the bot, then use a brain's <b>Fine-Tune on My Duels</b> button (clone default_brain first).</p>
+          <p class="hint" id="demos-info">Fine-Tune on My Duels: turn on <b>Learn From My Duels</b> in 1v1 Match (Me (Human Player)), fight the bot, then use a brain's <b>Fine-Tune on My Duels</b> button (clone default_brain first).</p>
           <div id="vault-box" class="vault">
             <button type="button" id="vault-restore" title="Copies back brains, custom skills and settings that this folder is missing from the external backup outside the repository. Never overwrites a brain, skill or setting you have here.">Restore From External Backup</button>
             <span id="vault-info" class="meta">External backup: checking...</span>
@@ -540,10 +567,10 @@ module.exports = String.raw`<!doctype html>
             <ul id="coach-findings" class="coach-findings"></ul>
             <div id="coach-status" class="status"></div>
           </div>
-          <h3>Replay Studio <small>the last 25 1v1 Match and Fight Bot duels, saved in replays/ (outside models/) so they survive a restart; highlights are marked on the scrub bar</small></h3>
+          <h3>Replay Studio <small>the last 25 1v1 Match and server bot duels, saved in replays/ (outside models/) so they survive a restart; highlights are marked on the scrub bar</small></h3>
           <div id="replay-studio" class="replay">
             <div class="rp-pick"><select id="replay-pick" aria-label="Pick a recorded duel"></select><button type="button" id="replay-refresh" class="ghost">Refresh</button></div>
-            <p class="hint" id="replay-empty">No duels recorded yet. Play a 1v1 Match or use Fight Bot: every round is kept here (the last 25, saved in replays/ so they survive a restart).</p>
+            <p class="hint" id="replay-empty">No duels recorded yet. Play a 1v1 Match (also against the AI yourself): every round is kept here (the last 25, saved in replays/ so they survive a restart).</p>
             <canvas id="replay-canvas" height="300" aria-label="Replay: top-down view with 3-block reach rings, damage and reward tags"></canvas>
             <div class="rp-track"><input type="range" id="rp-scrub" min="0" max="0" value="0" step="1" aria-label="Scrub through the replay"><div id="rp-marks" class="rp-marks" aria-label="Highlights"></div></div>
             <div id="rp-hl" class="rp-hl" aria-label="Highlights: click to jump there in 0.25x slow motion"></div>
@@ -750,7 +777,7 @@ module.exports = String.raw`<!doctype html>
   <!-- Slow-Motion Highlight Scrubber (docked below the arena view, never over it): ONE row - the status pill (LIVE / PAUSED -0:12 /
        REPLAY -0:12, a click returns to live), play / pause, the timeline with its highlight ticks (combos, falling-crit kills, low-HP
        clutches, deaths) and the 0:12 / 1:30 time, the speed pill (1x -> 0.5x -> 0.25x) and a compact menu holding the source (the
-       last 90 s or a recorded 1v1 Match / Fight Bot replay) and the previous / next highlight. Orbit and 1st-Person POV alike. -->
+       last 90 s or a recorded 1v1 Match / server bot replay) and the previous / next highlight. Orbit and 1st-Person POV alike. -->
   <div id="dvr" class="dvr" role="group" aria-label="Slow-motion highlight scrubber">
     <button type="button" id="dvr-live" class="dvr-live on" data-tone="live" aria-pressed="true" title="Back to the live view"><i aria-hidden="true">&#9679;</i> <span id="dvr-state">LIVE</span></button>
     <button type="button" id="dvr-play" class="ghost dvr-icon" title="Pause the live view here" aria-label="Pause the live view here">&#9208;&#65038;</button>
@@ -760,62 +787,13 @@ module.exports = String.raw`<!doctype html>
     <details id="dvr-menu" class="dvr-menu">
       <summary title="What to scrub (the live view or a recorded replay) and jumping between highlights" aria-label="Scrubber source and highlights">&#8943;</summary>
       <div class="dvr-pop">
-        <label class="dvr-src">Source <select id="dvr-source" class="dvr-source" aria-label="What to scrub" title="The live view (last 90 s) or one of your recorded 1v1 Match / Fight Bot replays"><option value="live">Live (last 90 s)</option></select></label>
+        <label class="dvr-src">Source <select id="dvr-source" class="dvr-source" aria-label="What to scrub" title="The live view (last 90 s) or one of your recorded 1v1 Match / server bot replays"><option value="live">Live (last 90 s)</option></select></label>
         <span class="dvr-btns">
           <button type="button" id="dvr-prev" class="ghost" title="Previous highlight">&#9664;&#9664; Previous highlight</button>
           <button type="button" id="dvr-next" class="ghost" title="Next highlight">Next highlight &#9654;&#9654;</button>
         </span>
       </div>
     </details>
-  </div>
-</div>
-
-<!-- Fight Bot dialog (opened only from the Fight Bot switch in the top bar; nothing opens by itself) -->
-<div id="fight-dialog" class="modal" hidden>
-  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fight-title">
-    <button class="modal-close ghost" data-close="fight-dialog" aria-label="Close">&times;</button>
-    <h2 id="fight-title">Fight Bot [1v1 - 10v10]</h2>
-    <p class="sub">The bot joins a Minecraft server or your Open-to-LAN world and fights you and your friends.</p>
-    <form id="fight-form" class="panel" autocomplete="off">
-      <label>Server IP <input name="server" value="127.0.0.1:25565" spellcheck="false"></label>
-      <label>Team Size
-        <select name="team">
-          <option value="1">1v1</option><option value="2">2v2</option><option value="3">3v3</option>
-          <option value="4">4v4</option><option value="5">5v5</option><option value="6">6v6</option>
-          <option value="7">7v7</option><option value="8">8v8</option><option value="9">9v9</option>
-          <option value="10">10v10</option>
-        </select>
-      </label>
-      <label>Kit
-        <select name="kit">
-          <option value="sword">Sword</option>
-          <option value="axe">Axe+Shield</option>
-          <option value="utility">Full Utility</option>
-          <option value="uhc">UHC / Diamond</option>
-          <option value="smp">SMP / Utility</option>
-          <option value="mace">Mace &amp; Wind</option>
-          <option value="potpvp">PotPvP</option>
-        </select>
-      </label>
-      <label>Bot username <input name="username" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" placeholder="PvpBot" spellcheck="false" title="3-16 letters, digits or _ (Bot Takeover; blank = PvpBot). With a Microsoft login the account's own name is used."></label>
-      <label>Login
-        <select name="auth" title="Offline: cracked / local servers (no account). Microsoft: Open-to-LAN worlds and online-mode servers, 1 bot per Minecraft account (a sign-in code appears in the banner).">
-          <option value="offline">Offline (no account)</option>
-          <option value="microsoft">Microsoft account</option>
-        </select>
-      </label>
-      <fieldset class="choice tk-auto"><legend>Standalone Server Bot (Bot Takeover)</legend>
-        <label class="check" title="The AI brain drives and walks the bot to the nearest real player (takeover.hunt_radius), then fights. F7 takes back control."><input type="checkbox" name="auto_hunt" id="fight-hunt"> Auto-Hunt Nearest Player</label>
-        <label class="check" title="After a death the re-queue macro (takeover.requeue_command / requeue_macro) runs; a kick or lost connection reconnects (takeover.reconnect_delay_s)."><input type="checkbox" name="auto_requeue" id="fight-requeue"> Auto-Queue &amp; Re-Match Macro Loop</label>
-      </fieldset>
-      <label class="check" title="Off by default, so a test fight stays a pure test. On: every Fight Bot duel against you is recorded (your observations and moves, in the brain's own format) to replays/human_demos/ - outside models/; no brain changes until you click Fine-Tune on My Duels in Control Hub &gt; Brains."><input type="checkbox" id="fight-learn"> Learn From My Duels
-        (record my moves to replays/human_demos/ for Fine-Tune on My Duels)</label>
-      <button type="submit" class="giant">JOIN &amp; FIGHT</button>
-      <button type="button" class="ghost" id="btn-takeover" title="One bot joins this server and you drive it from the dashboard's Virtual Controller; F7 hands it to the AI brain and takes it back">BOT TAKEOVER (drive it yourself, F7 = AI brain)</button>
-      <p class="hint">127.0.0.1:25565 is the local server START.bat runs (no account needed). For a Singleplayer world:
-        Esc &rarr; Open to LAN &rarr; type <b>127.0.0.1:&lt;port from chat&gt;</b> here and tick Microsoft login.</p>
-    </form>
-    <div id="fight-status" class="status"></div>
   </div>
 </div>
 

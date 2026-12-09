@@ -150,7 +150,7 @@ test('the Replay Studio shows highlight markers on the scrub bar and jumps there
   assert.match(html, /id="rp-hl"/);
   assert.match(app, /function drawHighlights\(rep\)/);
   assert.match(app, /rp\.speed = 0\.25;/);
-  assert.match(html, /the last 25 1v1 Match and Fight Bot duels/);
+  assert.match(html, /the last 25 1v1 Match and server bot duels/);
 });
 
 test('viewer broadcast: 5 Hz while training at 20x / Max, 30 Hz in 1v1 Match / Fight Bot, 20 Hz otherwise', () => {

@@ -223,7 +223,7 @@ test('Initialize Starter Brain restores your brains from the external backup fir
   }
 });
 
-test('Mode Guide: 4 read-only cards for the 4 top-bar modes (no second switcher), KPI tooltips, the starter button', () => {
+test('Mode Guide: 3 read-only cards for the 3 top-bar modes (no second switcher), KPI tooltips, the starter button', () => {
   const PAGE = require('../../bot/ui/page');
   const APP = fs.readFileSync(path.join(ROOT, 'bot', 'ui', 'app.js'), 'utf8');
   const STYLE = require('../../bot/ui/style');
@@ -232,7 +232,8 @@ test('Mode Guide: 4 read-only cards for the 4 top-bar modes (no second switcher)
   assert.match(PAGE, /<section id="guide-panel" class="stage-panel"[^>]*hidden>/);
   const guide = PAGE.slice(at, PAGE.indexOf('</section>', at));
   const cards = [...guide.matchAll(/class="mg-card" data-guide="(\w+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(cards, ['train', 'match', 'fight', 'screen']);
+  assert.deepStrictEqual(cards, ['train', 'match', 'screen']);
+  assert.match(guide, /Me \(Human Player\)/, 'the 1v1 Match card says how to fight the AI yourself');
   for (const c of cards) assert.match(PAGE, new RegExp(`id="mode-go"[\\s\\S]*data-go="${c}"`), `${c} is a top-bar mode`);
   assert.doesNotMatch(guide, /data-go=|data-pick=|data-mode=|startMode\(/, 'the cards never start a mode: the top-bar switch is the only one');
   assert.match(guide, /id="btn-starter"[^>]*>Initialize Starter Brain</);

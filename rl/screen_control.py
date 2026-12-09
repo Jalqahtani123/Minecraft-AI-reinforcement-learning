@@ -665,7 +665,7 @@ def make_screen_controller(settings: dict, active: bool = True, source=None) -> 
     from rl.screen_vision import Observer, Pipeline, ensure_dependencies, ensure_fast_capture, make_capture
     ensure_dependencies()  # pip-installs mss / opencv-python-headless once if they are missing
     if os.name != "nt" and not os.environ.get("MCPVP_FAKE_SCREEN"):
-        raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). Use Fight Bot instead.")
+        raise ScreenError(f"Screen control works on Windows only (this is {sys.platform}). Use 1v1 Match with Me (Human Player) instead.")
     if os.name != "nt":
         backend = _NullInput()  # MCPVP_FAKE_SCREEN=1: dry run for testing on Linux / macOS
     else:

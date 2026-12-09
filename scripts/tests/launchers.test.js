@@ -1,7 +1,7 @@
 'use strict';
 // The four root launchers and what they open:
 //  - START.bat / start.sh: one click into http://localhost:3001 with NO terminal menu and NO question; the dashboard opens idle
-//    (no PaperMC yet) with the one-click top-bar mode switch (Training, 1v1 Match, Fight Bot, Screen Control)
+//    (no PaperMC yet) with the one-click top-bar mode switch (Training, 1v1 Match, Screen Control)
 //  - UPDATE_REPAIR.bat / update-repair.sh: the safe Update & Repair flow (`scripts/launcher.js --choice 3`: external vault
 //    backup -> git pull --ff-only -> repair), the .bat pausing at the end so the status stays readable
 //  - the complete MIT LICENSE, and the Screen Control "Raw Input: OFF" warning for options.txt rawMouseInput:true
@@ -65,7 +65,7 @@ test('START.bat / start.sh: straight into the dashboard - no menu, no --choice, 
   if (process.platform === 'win32') return;
   const r = spawnSync('bash', [path.join(ROOT, 'start.sh'), '--skip-check', '--dry-run', '--no-browser'], { encoding: 'utf8', env, input: '' });
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.match(r.stdout, /pick Training, Screen Control, 1v1 Match \(No Training\) or Fight Bot \(1v1 Me\) at the top/);
+  assert.match(r.stdout, /pick Training, Screen Control or 1v1 Match \(No Training; Me \(Human Player\) fights the bot\) at the top/);
   assert.match(r.stdout, /supervisor\.js --lazy-server --bot-early --bot --mode idle --standalone .*rl\.hub --request \{"mode":"idle"\}/);
   assert.ok(!/--local-server/.test(r.stdout), 'PaperMC is not booted by START.bat itself');
 });
@@ -189,7 +189,7 @@ async function idleDashboard(binds) {
 
 const BINDS = (raw) => ({ found: true, path: '/home/me/.minecraft/options.txt', sensitivity: 0.5, raw_mouse_input: raw, keys: [{ label: 'Attack', display: 'Left Mouse', supported: true }] });
 
-test('live dashboard: START.bat opens it idle; the top-bar switch is the only mode switcher (Training, 1v1 Match, Fight Bot, Screen Control), Brains via Control Hub or the save chip', { skip: !chromium && 'playwright not installed' }, async () => {
+test('live dashboard: START.bat opens it idle; the top-bar switch is the only mode switcher (Training, 1v1 Match, Screen Control), Brains via Control Hub or the save chip', { skip: !chromium && 'playwright not installed' }, async () => {
   const d = await idleDashboard(BINDS(true));
   const browser = await chromium.launch();
   try {
@@ -212,7 +212,7 @@ test('live dashboard: START.bat opens it idle; the top-bar switch is the only mo
           brainsButtons: [...document.querySelectorAll('button')].filter((b) => /^(Brains|Skills|Brains (&|and) Skills)$/.test(b.textContent.trim()) && !b.dataset.btab).map((b) => b.dataset.tab || b.id),
           scrollbar: [arenas.scrollbarWidth, arenas.scrollbarColor], stage: document.getElementById('stage-area').getBoundingClientRect().height, mode: document.getElementById('mode').textContent };
       });
-      assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', '1v1 Match', 'Fight Bot', 'Screen Control'], where);
+      assert.deepStrictEqual(m.buttons.map((b) => b.label), ['Training', '1v1 Match', 'Screen Control'], where);
       for (const b of m.buttons) assert.ok(b.visible && !b.cut && !b.off && b.inBar, `${where}: ${JSON.stringify(b)}`);
       assert.strictEqual(m.switches, 1, 'one mode switcher');
       assert.deepStrictEqual(m.leftovers, [], `${where}: no second mode row, no Deploy tab, no 1v1 Match drawer tab, no quick-row Brains button`);
@@ -248,11 +248,14 @@ test('live dashboard: START.bat opens it idle; the top-bar switch is the only mo
       await page.keyboard.press('Escape');
       await page.waitForSelector('#match-panel', { state: 'hidden' });
 
-      // Fight Bot: its dialog opens (localhost or an external server)
-      await page.click('#go-fight');
-      await page.waitForSelector('#fight-dialog:not([hidden])');
+      // no Fight Bot button or dialog: Me (Human Player) in 1v1 Match shows the Server Bot block (Bot Takeover [F7], Auto-Hunt)
+      assert.strictEqual(await page.locator('#go-fight, #fight-dialog').count(), 0);
+      await page.click('#go-match');
+      await page.selectOption('#match-blue', 'human');
+      assert.ok(await page.isVisible('#match-bot'), `${where}: Server Bot shows with Me (Human Player)`);
+      assert.notStrictEqual(await page.inputValue('#match-red'), 'human', 'never two humans');
       await page.keyboard.press('Escape');
-      await page.waitForSelector('#fight-dialog', { state: 'hidden' });
+      await page.waitForSelector('#match-panel', { state: 'hidden' });
 
       // Brains: the brain status chip and Control Hub open the drawer on it
       await page.click('#save-chip');

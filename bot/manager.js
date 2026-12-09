@@ -206,7 +206,7 @@ class Manager {
   }
 
   /** `hello` from Python: mode, arena count, team size and kit in one go. */
-  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed, takeover, username, auto_hunt: autoHunt, auto_requeue: autoRequeue }) {
+  configure({ mode, variant, n_arenas: n, team_size: t, kit, bots, host, port, microsoft, target, eval: evaluate, seed, takeover, username, auto_hunt: autoHunt, auto_requeue: autoRequeue, controller }) {
     if (kit) this.setKit(kit);
     this.evaluating = !!evaluate; // 50-Match Pro Gauntlet: every arena plays (the Auto Arena Optimizer stays out of the exam)
     this.ctrlSeed = Number.isFinite(Number(seed)) && seed !== null && seed !== undefined ? Number(seed) : null; // fixed-seed stability benchmark
@@ -230,7 +230,10 @@ class Manager {
         username: validUsername(username) ? String(username) : null,
         autoHunt: autoHunt === undefined || autoHunt === null ? !!t.auto_hunt : !!autoHunt,
         autoRequeue: autoRequeue === undefined || autoRequeue === null ? !!t.auto_requeue : !!autoRequeue,
+        controller: controller === 'brain' || controller === 'human' ? controller : null, // 1v1 Match vs you: who drives first
       } : null;
+      // 1v1 Match with Me (Human Player), 2v2: every AI bot hunts you (PlaySession autoHunt); a plain Fight Bot start does not
+      this.playHunt = !this.takeover && autoHunt === true;
     }
     if (mode === 'play' && !this.external) {
       const next = host ? { host: String(host), port: Number(port) || 25565, auth: microsoft ? 'microsoft' : 'offline' } : null;
@@ -325,12 +328,17 @@ class Manager {
             kit: this.kit,
             record: this.takeoverRecord,
             demos: this.demos,
-            ...(this.takeover && this.takeoverOpts ? { autoHunt: this.takeoverOpts.autoHunt, autoRequeue: this.takeoverOpts.autoRequeue } : {}),
+            ...(this.takeover && this.takeoverOpts ? { autoHunt: this.takeoverOpts.autoHunt, autoRequeue: this.takeoverOpts.autoRequeue, controller: this.takeoverOpts.controller } : { hunt: !!this.playHunt }),
             onChat: (user, msg) => this.handleChat(user, msg).catch((e) => log.warn('chat command failed:', e.message)),
             onProblem: (text, level) => this.report(text, level),
           });
           this.play.targetKey = key;
-        }
+        } else if (this.play.takeover && this.takeoverOpts) {
+          // the same bot on the same server: this start's Auto-Hunt / Auto-Re-Match / first driver apply live
+          this.play.setHunt(this.takeoverOpts.autoHunt);
+          this.play.setRequeue(this.takeoverOpts.autoRequeue);
+          if (!this.takeoverOpts.autoHunt && this.takeoverOpts.controller) this.play.setController(this.takeoverOpts.controller);
+        } else if (!this.play.takeover) this.play.setHunt(!!this.playHunt);
         try {
           await this.play.start();
         } catch (err) {
@@ -753,7 +761,7 @@ class Manager {
   // ---- Bot Takeover (bot/takeover.js) ---------------------------------------------------
   _takeover() {
     if (this.mode !== 'play' || !this.play || !this.play.takeover) {
-      const err = new Error('Start Bot Takeover first (Fight Bot > BOT TAKEOVER): the bot has to join a server before you can drive it.');
+      const err = new Error('Start Bot Takeover first (1v1 Match > Me (Human Player), 1v1): the bot has to join a server before you can drive it.');
       err.status = 409;
       throw err;
     }

@@ -5,7 +5,7 @@
 //   node scripts/launcher.js                    START.bat / start.sh: NO menu and NO question. Self-heals config/, restores /
 //                                               backs up the external vault, starts the dashboard at http://localhost:3001 in
 //                                               its idle "choose a mode" state (no PaperMC yet) and opens the browser. Training,
-//                                               Screen Control, 1v1 Match and Fight Bot are picked there in one click.
+//                                               Screen Control and 1v1 Match are picked there in one click.
 //   node scripts/launcher.js --choice 3         UPDATE_REPAIR.bat / update-repair.sh: update & repair (--choice 4 = alias)
 //   For scripts and tests (all optional):
 //   --mode train|screen|match|idle              open the dashboard straight into that mode (--choice 1 = train, 2 = screen)
@@ -55,7 +55,7 @@ const CHOICES = {
 const UPDATE_REPAIR = 3;
 const DASHBOARD = 6; // the default: START.bat / start.sh with no flags
 const ALIASES = { 4: UPDATE_REPAIR }; // the old "4) Update Repository" keeps working for scripts and muscle memory
-const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', [DASHBOARD]: 'Dashboard (pick Training, Screen Control, 1v1 Match or Fight Bot at the top)' };
+const HIDDEN = { 5: 'Fight Against a Brain (1v1 duel on the local server)', [DASHBOARD]: 'Dashboard (pick Training, Screen Control or 1v1 Match at the top)' };
 const LABEL = { ...CHOICES, ...HIDDEN };
 const NEEDS_RUNTIME = new Set([1, 2, 5, DASHBOARD]);
 /** --mode for scripts -> [choice, the dashboard view it opens]. */
@@ -95,7 +95,7 @@ function checkPrerequisites(choice) {
   if (javaOptional) result.java = { ...result.java, ok: true };
   const { missing, lines } = report(result);
   if (!missing.length) {
-    if (noJava && choice === DASHBOARD) console.log('Note: Java 21+ was not found. Screen Control works without it; Training, Fight Bot and a localhost 1v1 Match need it (install Java 21, then run UPDATE_REPAIR.bat / ./update-repair.sh).');
+    if (noJava && choice === DASHBOARD) console.log('Note: Java 21+ was not found. Screen Control works without it; Training and a localhost 1v1 Match need it (install Java 21, then run UPDATE_REPAIR.bat / ./update-repair.sh).');
     return true;
   }
   console.log(lines.join('\n'));
@@ -229,7 +229,7 @@ function buildPlan(choice, opts, settings) {
   const viewerPort = (settings.viewer && settings.viewer.port) || 3001;
   return {
     request: { mode: 'idle' },
-    text: `The dashboard opens at http://localhost:${viewerPort}: pick Training, Screen Control, 1v1 Match (No Training) or Fight Bot (1v1 Me) at the top.\nNothing else starts until you pick: the local PaperMC server boots only when Training, Fight Bot or a localhost match needs it.`,
+    text: `The dashboard opens at http://localhost:${viewerPort}: pick Training, Screen Control or 1v1 Match (No Training; Me (Human Player) fights the bot) at the top.\nNothing else starts until you pick: the local PaperMC server boots only when Training, Fight Bot or a localhost match needs it.`,
   };
 }
 

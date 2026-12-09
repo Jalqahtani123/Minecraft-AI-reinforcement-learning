@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { translateError, describeNotice, connScope } from '/errors.js';
 import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel, pillText, xrayView, frameSee } from '/pov.js';
 import { LiveBuffer, speedOf, nextSpeed, dvrStatus, advancePlayhead, bookmarkJump, replayFrames, KINDS as DVR_KINDS } from '/dvr.js';
+import { HUMAN, HUMAN_LABEL, LOCAL_ADDRESS, splitHostPort, resolveSides, humanSide, humanPlan } from '/match.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -1133,7 +1134,7 @@ function drawXray(el, xray, side, memoKey) {
   if (xr.memo[memoKey] === key) return;
   xr.memo[memoKey] = key;
   if (!v) {
-    el.innerHTML = '<span class="xr-none" title="The policy only streams for the learner bot (Training) and for each brain of a 1v1 Match / Fight Bot">X-Ray: no policy data for this bot</span>';
+    el.innerHTML = '<span class="xr-none" title="The policy only streams for the learner bot (Training) and for each brain of a 1v1 Match / server bot">X-Ray: no policy data for this bot</span>';
     return;
   }
   const tone = v.win >= 60 ? 'good' : v.win <= 40 ? 'bad' : 'mid';
@@ -2074,7 +2075,7 @@ function drawCharts() {
   }
 }
 
-// ---- access, views (training / Screen Control panel), Fight Bot dialog ----------------------------------------
+// ---- access, views (training / Screen Control / 1v1 Match panels) ---------------------------------------------
 let access = { role: 'host', can_control: true, this_pc: true };
 let lastNotice = 0;
 let wasIdle = null;
@@ -2194,7 +2195,7 @@ function showScreenBinds(b) {
 }
 /** Highlights the current mode in the top-bar switch (the only mode switcher): an open panel wins over the running mode. */
 function markMode(mode) {
-  const on = screenWanted ? 'screen' : matchWanted ? 'match' : isTraining(mode) ? 'train' : mode === 'match' ? 'match' : mode === 'play' ? 'fight' : null;
+  const on = screenWanted ? 'screen' : matchWanted ? 'match' : isTraining(mode) ? 'train' : mode === 'match' || mode === 'play' ? 'match' : null; // server bots live in 1v1 Match
   document.querySelectorAll('[data-go]').forEach((b) => {
     b.classList.toggle('on', b.dataset.go === on);
     b.setAttribute('aria-pressed', String(b.dataset.go === on));
@@ -2295,19 +2296,15 @@ document.querySelectorAll('.btn-starter').forEach((btn) => btn.addEventListener(
     document.querySelectorAll('.btn-starter').forEach((x) => (x.disabled = false));
   }
 }));
-function openFight() {
-  $('fight-dialog').hidden = false;
-  loadDemos().catch(() => {});
-}
-// Learn From My Duels (Fight Bot dialog) and the recorded-duel count shown in Brains
+// Learn From My Duels (1v1 Match > Server Bot) and the recorded-duel count shown in Brains
 let demosState = { enabled: false, files: 0 };
 async function loadDemos() {
   const r = await fetch('/api/demos', { cache: 'no-store' });
   if (!r.ok) return;
   demosState = await r.json();
-  $('fight-learn').checked = !!demosState.enabled;
+  $('match-learn').checked = !!demosState.enabled;
   $('demos-info').textContent = `Fine-Tune on My Duels: ${demosState.files} recorded duel${demosState.files === 1 ? '' : 's'} in ${demosState.dir || 'replays/human_demos'}/ ` +
-    `(Learn From My Duels is ${demosState.enabled ? 'on' : 'off'} - toggle it in Fight Bot). Clone default_brain first, then use the clone's Fine-Tune on My Duels button.`;
+    `(Learn From My Duels is ${demosState.enabled ? 'on' : 'off'} - toggle it in 1v1 Match > Server Bot). Clone default_brain first, then use the clone's Fine-Tune on My Duels button.`;
 }
 // Arena width / height / layout (Control Hub > Tuning > Arena)
 const ARENA_ABOUT = {
@@ -2340,18 +2337,18 @@ $('arena-apply').addEventListener('click', async () => {
     status('arena-status', e.message, 'err');
   }
 });
-$('fight-learn').addEventListener('change', async () => {
+$('match-learn').addEventListener('change', async () => {
   try {
-    const d = await post('/api/demos/learn', { enabled: $('fight-learn').checked });
-    status('fight-status', d.message, 'ok');
+    const d = await post('/api/demos/learn', { enabled: $('match-learn').checked });
+    status('match-status', d.message, 'ok');
     demosState = d.demos || demosState;
   } catch (e) {
-    $('fight-learn').checked = !$('fight-learn').checked;
-    status('fight-status', e.message, 'err');
+    $('match-learn').checked = !$('match-learn').checked;
+    status('match-status', e.message, 'err');
   }
 });
 /** No terminal menu and no second mode bar: START.bat / start.sh open the dashboard idle and the top-bar switch (Training /
- *  1v1 Match / Fight Bot / Screen Control) is the one place to pick a mode. --mode train starts Training by itself, --mode
+ *  1v1 Match / Screen Control) is the one place to pick a mode. --mode train starts Training by itself, --mode
  *  screen opens the Screen Control panel, --mode match the 1v1 Match panel. */
 function updateView(fr) {
   const idle = fr.mode === 'idle';
@@ -2361,20 +2358,24 @@ function updateView(fr) {
     if (fr.launch === 'match' && idle) openMatch();
   }
   $('boot').hidden = fr.server_ready !== false;
-  for (const id of ['go-train', 'go-fight', 'btn-run']) $(id).disabled = fr.server_ready === false; // a match on another server needs no PaperMC
+  for (const id of ['go-train', 'btn-run']) $(id).disabled = fr.server_ready === false; // a match on another server needs no PaperMC
   if (screenWanted === null) screenWanted = fr.launch === 'screen' || fr.mode === 'screen';
   if (!idle) everStarted = true;
   const kind = isTraining(fr.mode) ? 'train' : fr.mode; // a stage change inside training is not a new mode
   if (kind !== lastViewMode && ['train', 'play', 'match'].includes(kind)) {
     screenWanted = false; // a training / match / fight just started: show the arena
-    if (matchWanted) setMatchView(false);
+    if (matchWanted && !(kind === 'play' && humanMatch)) setMatchView(false); // vs you: the join line and Server Bot stay in view
   }
   lastViewMode = kind;
   if (fr.mode === 'screen') screenWanted = true;
   setScreenView(!!screenWanted);
   document.body.classList.toggle('idle', idle && !screenWanted && !matchWanted);
   refreshGuide();
-  if (idle && wasIdle === false) status('quick-status', 'Stopped. Pick Training, 1v1 Match, Fight Bot or Screen Control in the top bar.', 'ok');
+  if (idle && wasIdle === false) {
+    status('quick-status', 'Stopped. Pick Training, 1v1 Match or Screen Control in the top bar.', 'ok');
+    humanMatch = null;
+    showJoin(null);
+  }
   else if (idle && !everStarted && fr.launch === 'train') status('quick-status', 'Starting the learning cycle...', 'ok');
   wasIdle = idle;
   markMode(fr.mode);
@@ -2404,6 +2405,7 @@ const eloText = (e) => (e === null || e === undefined ? '--' : Math.round(e));
 function openMatch() {
   setMatchView(true);
   loadBrains().catch((e) => status('match-status', e.message, 'err'));
+  loadDemos().catch(() => {}); // Learn From My Duels (Server Bot)
 }
 const BASELINES = { standing_dummy: ['standing_dummy (stands still)', 'Baseline: stands still and never swings'], random: ['random (random buttons)', 'Baseline: presses random buttons every tick'] };
 let matchData = null;
@@ -2412,7 +2414,8 @@ function matchSideMeta(side) {
   const d = matchData;
   const v = $(`match-${side}`).value;
   let text = 'Plays its best move every tick';
-  if (d && v === '') {
+  if (v === HUMAN) text = 'You, in Minecraft: only the other team\'s AI bot joins and hunts you';
+  else if (d && v === '') {
     const m = d.models.find((x) => x.name === d.active);
     text = m ? `Follows the active brain (${m.display_name || m.name}): ${brainMeta(m)}` : 'The active brain is not trained yet';
   } else if (BASELINES[v]) text = BASELINES[v][1];
@@ -2440,8 +2443,11 @@ function fillMatchForm(d) {
     const base = document.createElement('optgroup');
     base.label = 'Built-in baselines';
     base.append(...(d.baselines || Object.keys(BASELINES)).map((b) => new Option(BASELINES[b] ? BASELINES[b][0] : b, b)));
+    const you = document.createElement('optgroup');
+    you.label = 'You';
+    you.append(new Option(HUMAN_LABEL, HUMAN)); // fight the AI yourself in Minecraft
     const want = el.dataset.touched ? el.value : picks[side] ?? (side === 'red' ? '' : 'standing_dummy');
-    el.replaceChildren(brains, base);
+    el.replaceChildren(you, brains, base);
     const ok = (v) => [...el.options].some((o) => o.value === v && !o.disabled);
     el.value = ok(want) ? want : ok(picks[side]) ? picks[side] : side === 'blue' ? 'standing_dummy' : d.models.length ? d.models[0].name : 'random';
     matchSideMeta(side);
@@ -2455,25 +2461,177 @@ function fillMatchForm(d) {
     f.elements.team_size.value = String(Math.min(2, Math.max(1, Number(saved.team_size) || 1)));
     const kit = kitValue();
     f.elements.kit.value = kit === 'axe_shield' ? 'axe' : Object.keys(KITS).includes(kit) ? kit : 'utility';
-    showMatchTarget();
   }
+  showMatchTarget();
 }
+/** The AI brain a "Me (Human Player)" side faces by default: the active brain while it has weights, else the first saved one. */
+function matchAiDefault() {
+  const d = matchData;
+  if (!d) return '';
+  const activeSaved = d.active_saved ?? d.models.some((m) => m.name === d.active);
+  return activeSaved ? '' : d.models.length ? d.models[0].name : '';
+}
+function matchBrainName(v) {
+  const d = matchData;
+  if (!v) return d && d.active ? d.active : 'the active brain';
+  const m = d && d.models.find((x) => x.name === v);
+  return m ? m.display_name || m.name : v;
+}
+/** Server Host / IP, Me (Human Player) and the Server Bot block follow the form: the block shows with you on a side or with
+ *  Connect to Server; Bot Takeover / username / Auto-Re-Match are for the one 1v1 bot, Auto-Hunt for every bot that hunts you. */
 function showMatchTarget() {
-  $('match-server').hidden = $('match-form').elements.target.value !== 'server';
+  const f = $('match-form');
+  const server = f.elements.target.value === 'server';
+  $('match-server').hidden = !server;
+  const human = humanSide(f.elements.red_brain.value, f.elements.blue_brain.value);
+  const one = f.elements.team_size.value !== '2';
+  $('match-bot').hidden = !human && !server;
+  $('match-bot').classList.toggle('inert', !human);
+  for (const el of f.querySelectorAll('#match-drive input, #match-requeue, #match-username')) el.disabled = !human || !one;
+  for (const el of f.querySelectorAll('#match-hunt, #match-auth, #match-learn')) el.disabled = !human;
+  if (!one && f.elements.auth.value === 'microsoft') f.elements.auth.value = 'offline';
+  f.elements.auth.querySelector('option[value="microsoft"]').disabled = !one;
+  $('match-bot-sub').textContent = human ? `the ${human === 'red' ? 'Blue' : 'Red'} AI bot${one ? '' : 's'} that join${one ? 's' : ''} to fight you` : 'pick Me (Human Player) on one side to fight a bot yourself';
+  $('match-bot-hint').textContent = !human
+    ? 'Red and Blue bots (PvpRed / PvpBlue) join the server and fight each other. Pick Me (Human Player) on one side to fight the AI yourself: Bot Takeover [F7], Auto-Hunt and Auto-Re-Match apply to that bot.'
+    : one ? 'F7 (or the AI Brain / Drive It Yourself switch) swaps who drives the bot at any moment while it runs. Auto-Hunt hands it to the AI brain.'
+      : 'Bot Takeover drives one bot: with 2v2 both AI bots hunt you and the brain fights (pick 1v1 for Drive It Yourself).';
+  $('match-start').textContent = human ? 'Start Match (Fight the AI)' : 'Start Match';
 }
 $('match-form').addEventListener('change', (e) => {
-  if (e.target.name === 'target') showMatchTarget();
-  if (e.target.tagName === 'SELECT') {
+  if (e.target.id === 'match-red' || e.target.id === 'match-blue') {
+    const side = e.target.id === 'match-red' ? 'red' : 'blue';
     e.target.dataset.touched = '1';
-    matchSideMeta(e.target.id === 'match-red' ? 'red' : 'blue');
+    const f = $('match-form');
+    const r = resolveSides(f.elements.red_brain.value, f.elements.blue_brain.value, side, matchAiDefault());
+    if (r.switched) {
+      const other = $(`match-${r.switched}`);
+      other.value = r[r.switched];
+      other.dataset.touched = '1';
+      matchSideMeta(r.switched);
+      status('match-status', `${r.switched === 'red' ? 'Red' : 'Blue'} Team Brain switched to ${matchBrainName(r[r.switched])}: you fight an AI brain`, 'ok');
+    }
+    matchSideMeta(side);
+  }
+  if (e.target.id === 'match-drive' || e.target.name === 'controller') {
+    if (e.target.value === 'human' && $('match-hunt').checked) $('match-hunt').checked = false; // you drive: no Auto-Hunt
+    if (tk.state && tk.state.active) matchControl(e.target.value); // live: the same as F7
+  }
+  if (e.target.id === 'match-hunt' && tk.state && tk.state.active) liveSwitch('/api/takeover/hunt', $('match-hunt'));
+  if (e.target.id === 'match-requeue' && tk.state && tk.state.active) liveSwitch('/api/takeover/requeue', $('match-requeue'));
+  showMatchTarget();
+});
+async function matchControl(to) {
+  try {
+    const r = await post('/api/takeover/control', { to });
+    tk.keys = {};
+    status('match-status', r.message, 'ok');
+    showTakeover(r.takeover);
+  } catch (err) {
+    status('match-status', err.message, 'err');
+  }
+}
+async function liveSwitch(route, box) {
+  try {
+    status('match-status', (await post(route, { enabled: box.checked })).message, 'ok');
+  } catch (err) {
+    box.checked = !box.checked;
+    status('match-status', err.message, 'err');
+  }
+}
+/** Auto-Split host:port: "192.168.1.20:25565" pasted (or typed) into Server Host / IP keeps the host there and moves the port. */
+function splitMatchHost(text) {
+  const { host, port } = splitHostPort(text);
+  const f = $('match-form');
+  if (port === null) return false;
+  f.elements.host.value = host;
+  f.elements.port.value = String(port);
+  status('match-status', `Server ${host}, port ${port} (split from the address you pasted)`, 'ok');
+  return true;
+}
+$('match-host').addEventListener('paste', (e) => {
+  const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+  if (!text || !/:\d/.test(text) || $('match-host').selectionStart !== 0 || $('match-host').selectionEnd !== $('match-host').value.length) return;
+  if (splitHostPort(text).port !== null) {
+    e.preventDefault();
+    splitMatchHost(text);
   }
 });
+for (const ev of ['change', 'blur']) $('match-host').addEventListener(ev, () => splitMatchHost($('match-host').value));
+/** 1-click Copy of the local server address (127.0.0.1:25565) for Minecraft > Multiplayer > Direct Connection. */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {
+    /* fall back below */
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+async function copyAddress(text, btn) {
+  const ok = await copyText(text);
+  btn.textContent = ok ? 'Copied' : 'Copy';
+  btn.classList.toggle('done', ok);
+  setTimeout(() => {
+    btn.textContent = 'Copy';
+    btn.classList.remove('done');
+  }, 1600);
+  status('match-status', ok ? `Copied ${text}: Minecraft > Multiplayer > Direct Connection, paste it, Join Server` : `Copy did not work in this browser: type ${text} in Minecraft`, ok ? 'ok' : 'err');
+}
+$('match-copy').addEventListener('click', (e) => {
+  e.preventDefault();
+  copyAddress(LOCAL_ADDRESS, $('match-copy'));
+});
+/** The join line of a match against you ("Join 127.0.0.1:25565 in Minecraft to fight <AI Brain>"), with its own Copy. */
+let humanMatch = null;
+function showJoin(plan) {
+  const el = $('match-join');
+  el.hidden = !plan;
+  if (!plan) return el.replaceChildren();
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'mini';
+  b.textContent = 'Copy';
+  b.title = `Copy ${plan.where}`;
+  b.addEventListener('click', () => copyAddress(plan.where, b));
+  const t = document.createElement('b');
+  t.textContent = plan.join;
+  el.replaceChildren(t, b);
+}
+$('match-takeover-open').addEventListener('click', () => setTakeoverView(true));
 $('match-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const body = { mode: 'match', target: f.get('target'), host: f.get('host'), port: f.get('port'), team_size: Number(f.get('team_size')),
+  splitMatchHost(String(f.get('host') || '')) && f.set('host', $('match-form').elements.host.value);
+  const body = { mode: 'match', target: f.get('target'), host: $('match-form').elements.host.value, port: $('match-form').elements.port.value, team_size: Number(f.get('team_size')),
     red_brain: f.get('red_brain'), blue_brain: f.get('blue_brain'), kit: f.get('kit') };
   if (body.target === 'server' && !String(body.host || '').trim()) return status('match-status', 'Enter the Server Host / IP (or pick Localhost Only)', 'err');
+  const plan = humanPlan({ red: body.red_brain, blue: body.blue_brain, target: body.target, host: body.host, port: body.port, teamSize: body.team_size,
+    brainName: matchBrainName(body.red_brain === HUMAN ? body.blue_brain : body.red_brain) });
+  if (plan) {
+    Object.assign(body, { controller: f.get('controller') || 'brain', auto_hunt: $('match-hunt').checked, auto_requeue: $('match-requeue').checked,
+      username: String(f.get('username') || '').trim(), auth: f.get('auth') || 'offline' });
+    if (body.auth === 'microsoft' && plan.bots !== 1) return status('match-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
+    humanMatch = plan;
+    return startMode(body, `${plan.join}: sending the ${plan.ai === 'red' ? 'Red' : 'Blue'} AI bot${plan.bots > 1 ? 's' : ''}`, 'match-status');
+  }
+  humanMatch = null;
+  showJoin(null);
   startMode(body, 'Starting the match (no training)', 'match-status');
 });
 $('match-stop').addEventListener('click', async () => {
@@ -2502,9 +2660,13 @@ async function startMode(body, label, where = 'quick-status') {
     const r = await post('/api/start', body);
     status(where, r.message || 'started', 'ok');
     if (where !== 'quick-status') status('quick-status', r.message || 'started', 'ok');
-    if (body.mode === 'fight' || body.mode === 'takeover') $('fight-dialog').hidden = true;
-    if (body.mode === 'takeover') setTakeoverView(true);
+    if (r.join && humanMatch) {
+      humanMatch = { ...humanMatch, join: r.join, where: r.where || humanMatch.where };
+      showJoin(humanMatch);
+      if (r.takeover && body.controller === 'human' && !body.auto_hunt) setTakeoverView(true); // you drive: the Virtual Controller
+    }
   } catch (e) {
+    if (body.mode === 'match') humanMatch = null;
     status(where, e.message, 'err');
     if (where !== 'quick-status') status('quick-status', e.message, 'err');
   }
@@ -2514,26 +2676,10 @@ const startLearning = () => {
   return startMode({ mode: 'train' }, 'Starting the learning cycle (resumes at your current stage)');
 };
 $('go-train').addEventListener('click', () => (isTraining(run.mode) ? setScreenView((screenWanted = false)) : startLearning()));
-$('go-fight').addEventListener('click', openFight);
 $('go-match').addEventListener('click', openMatch);
 $('go-screen').addEventListener('click', () => setScreenView((screenWanted = true)));
 $('screen-close').addEventListener('click', () => setScreenView((screenWanted = false)));
 $('match-close').addEventListener('click', () => setMatchView(false));
-$('fight-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const microsoft = f.get('auth') === 'microsoft';
-  if (microsoft && f.get('team') !== '1') return status('fight-status', 'Microsoft login works with 1 bot (one Minecraft account per bot) - pick 1v1', 'err');
-  startMode({ mode: 'fight', server: f.get('server'), team: Number(f.get('team')), kit: f.get('kit'), microsoft },
-    `Sending ${f.get('team')} bot(s) to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
-});
-$('btn-takeover').addEventListener('click', () => {
-  const f = new FormData($('fight-form'));
-  const microsoft = f.get('auth') === 'microsoft';
-  startMode({ mode: 'takeover', server: f.get('server'), kit: f.get('kit'), auth: f.get('auth'), username: String(f.get('username') || '').trim(),
-    auto_hunt: f.get('auto_hunt') === 'on', auto_requeue: f.get('auto_requeue') === 'on' },
-    `Bot Takeover: sending your bot to ${f.get('server')}${microsoft ? ' (watch for the Microsoft sign-in code)' : ''}`, 'fight-status');
-});
 // ---- Bot Takeover: Virtual Controller (keys, pointer-lock mouse look, LMB / RMB, hotbar 1-9, chat) and F7 ----
 // sprint is R, not Ctrl: Ctrl+W closes the browser tab and no page can stop that
 const TK_KEYS = { KeyW: 'forward', KeyS: 'back', KeyA: 'left', KeyD: 'right', Space: 'jump', ShiftLeft: 'sneak', ShiftRight: 'sneak', KeyR: 'sprint' };
@@ -2618,6 +2764,11 @@ document.querySelectorAll('.tk-key').forEach((b) => {
 });
 document.querySelectorAll('.tk-slot').forEach((b) => b.addEventListener('click', () => tkSend({ slot: Number(b.dataset.slot) })));
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F7' && !takeoverWanted && tk.state && tk.state.active) { // 1v1 Match vs you: F7 works from the match panel too
+    e.preventDefault();
+    if (!e.repeat) matchControl('toggle');
+    return;
+  }
   if (!takeoverWanted) return;
   if (e.key === 'F7') {
     e.preventDefault();
@@ -2687,6 +2838,7 @@ function showTakeover(st) {
   $('tk-toggle').classList.toggle('brain', brain);
   $('tk-toggle').disabled = !st;
   $('tk-pad').classList.toggle('brain', brain);
+  showMatchLive(st);
   if (st && document.activeElement !== $('tk-record')) $('tk-record').checked = !!st.record;
   const keys = (st && st.keys) || {};
   const map = { forward: 'w', back: 's', left: 'a', right: 'd', jump: 'jump', sprint: 'sprint' };
@@ -2695,6 +2847,23 @@ function showTakeover(st) {
   $('tk-rmb').classList.toggle('on', !!keys.rmb);
   document.querySelectorAll('.tk-slot').forEach((b) => b.classList.toggle('on', !!st && Number(b.dataset.slot) === st.slot));
   renderSpectator(st);
+}
+/** 1v1 Match > Server Bot while the bot runs: who drives (the AI Brain [F7] / Drive It Yourself switch follows F7), Auto-Hunt. */
+let matchLiveKey = '';
+function showMatchLive(st) {
+  const live = !!(st && st.active);
+  const key = live ? `${st.controller}|${st.hunt && st.hunt.on}|${st.requeue && st.requeue.enabled}|${huntText(st)}|${st.bot}` : '';
+  if (key === matchLiveKey) return;
+  matchLiveKey = key;
+  $('match-live').hidden = !live;
+  if (!live) return;
+  $('match-live-state').textContent = `${st.bot}: ${st.controller === 'brain' ? 'AI brain (PPO policy) drives' : 'you drive'}${huntText(st) ? ` · ${huntText(st)}` : ''}`;
+  const f = $('match-form');
+  if (!f.contains(document.activeElement)) {
+    f.elements.controller.value = st.controller === 'brain' ? 'brain' : 'human';
+    $('match-hunt').checked = !!(st.hunt && st.hunt.on);
+    $('match-requeue').checked = !!(st.requeue && st.requeue.enabled);
+  }
 }
 // ---- Bot Spectator View: radar, nearby players, chat log, the open server GUI (click a slot to click it in game) ----
 let tkChatKey = '';
@@ -3036,11 +3205,10 @@ fetch('/api/takeover', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : nul
   const v = s && Number(s.mouse_deg_per_px);
   if (v > 0) tk.degPerPx = v; // takeover.mouse_deg_per_px (config/settings.json)
   if (!s) return;
-  const f = $('fight-form'); // the saved Standalone Server Bot choices
+  const f = $('match-form'); // the saved Server Bot choices (takeover.*; Auto-Hunt stays on by default when you fight it)
   if (s.username) f.elements.username.value = s.username;
   f.elements.auth.value = s.auth === 'microsoft' ? 'microsoft' : 'offline';
-  $('fight-hunt').checked = !!s.auto_hunt;
-  $('fight-requeue').checked = !!s.auto_requeue;
+  $('match-requeue').checked = !!s.auto_requeue;
 }).catch(() => {});
 $('screen-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -3923,7 +4091,7 @@ async function loadBrains() {
       return post('/api/models/rename', { name: m.name, to: to.trim() });
     }));
     btns.push(brainButton('Clone Brain', `Copies ${m.name} to ${m.name}_pro in one click: an independent copy to experiment on (${m.name} is never changed)`, () => post('/api/models/clone', { name: m.name })));
-    btns.push(brainButton('Fine-Tune on My Duels', `Behaviour cloning on your recorded Fight Bot duels (replays/human_demos/), then an optional self-play polish. Elo, steps and best_peak/ stay as they are.${m.name === 'default_brain' ? ' Clone this brain first: fine-tuning default_brain itself asks for confirmation.' : ''}`, async () => {
+    btns.push(brainButton('Fine-Tune on My Duels', `Behaviour cloning on your recorded duels against the bot (replays/human_demos/), then an optional self-play polish. Elo, steps and best_peak/ stay as they are.${m.name === 'default_brain' ? ' Clone this brain first: fine-tuning default_brain itself asks for confirmation.' : ''}`, async () => {
       const confirmMain = m.name === 'default_brain';
       if (confirmMain && !(await confirmDialog('Fine-tune default_brain itself? Cloning it first (Clone Brain) is safer. Its current weights are kept in default_brain/best_peak/ either way.', 'Fine-tune default_brain', 'Fine-tune your main brain?'))) {
         throw cancelled('fine-tune cancelled');
@@ -4380,7 +4548,7 @@ async function loadCoach() {
       chip('Win %', numText(m.win_pct, '%')) +
       chip('Avg combo', numText(m.avg_combo)) +
       chip('Dmg ratio', numText(m.damage_ratio), 'damage dealt / damage taken')
-    : '<span class="meta">Waiting for training rounds: the coach reads the learner in every training arena (not 1v1 Match, Fight Bot or the Gauntlet).</span>';
+    : '<span class="meta">Waiting for training rounds: the coach reads the learner in every training arena (not 1v1 Match, server bots or the Gauntlet).</span>';
   const list = $('coach-findings');
   list.replaceChildren();
   if (m.engagements && m.engagements < d.min_engagements) {

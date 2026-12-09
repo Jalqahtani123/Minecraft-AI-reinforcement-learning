@@ -1,6 +1,6 @@
 'use strict';
 // Drawer tabs: every tab reveals its own controls (never an empty panel) and hides the others. There is no Deploy tab:
-// Fight Bot in the top bar sends the bot to a server, and 1v1 Match has its own panel.
+// 1v1 Match has its own panel (also how the bot goes to a server and fights you: Me (Human Player)).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

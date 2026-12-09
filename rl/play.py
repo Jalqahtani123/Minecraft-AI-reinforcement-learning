@@ -52,7 +52,7 @@ def _notice(bridge, text, level="error") -> None:
     bridge.notify({"type": "notice", "level": level, "text": text})
 
 
-HELLO_KEYS = ("host", "port", "kit", "microsoft", "takeover", "username", "auto_hunt", "auto_requeue")
+HELLO_KEYS = ("host", "port", "kit", "microsoft", "takeover", "username", "auto_hunt", "auto_requeue", "controller")
 
 
 def screen_step(screen):
@@ -96,6 +96,15 @@ def _hud_update(overlay, screen, brain, elo, paused) -> None:
         pass
 
 
+def play_brain(ckpts, request) -> str:
+    """The brain a Fight Bot / Bot Takeover session plays: the AI side of a 1v1 Match with Me (Human Player) names one
+    (`brain`, read-only, never made active); otherwise, or when that folder is gone, the active brain."""
+    want = str((request or {}).get("brain") or "").strip()
+    if want and "/" not in want and "\\" not in want and not want.startswith(".") and ckpts.exists(want):
+        return want
+    return ckpts.selection()["active"]
+
+
 def run_inference(bridge, settings, device, request=None, terminal=None, controller_factory=None) -> dict:
     """Drive k PvpBot bots (one team) - or your own Minecraft window in screen mode - with one batched
     policy call per 50 ms tick. Writes nothing."""
@@ -103,7 +112,7 @@ def run_inference(bridge, settings, device, request=None, terminal=None, control
     mode = "screen" if request.get("mode") == "screen" else "play"
     terminal = terminal or Terminal(read_stdin=False, install_sigint=False)
     ckpts = ensure_brains(settings)  # also migrates legacy .zip checkpoints once
-    ckpt = ckpts.selection()["active"]  # brain folder name: models/<name>/
+    ckpt = play_brain(ckpts, request)  # brain folder name: models/<name>/
     if not ckpts.exists(ckpt):
         print("No trained brain found in models/. Start the learning cycle first. Pausing.")
         _notice(bridge, "No trained model found in models/ - click Training (top of the dashboard) first.")

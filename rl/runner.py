@@ -25,7 +25,7 @@ MATCH_MODES = ("match", "gauntlet", "tournament")  # inference only: never reach
 
 def wait_for_mode(bridge: Bridge, terminal: Terminal) -> dict:
     """Block until a mode request. Compute Hardware changes made while idle are applied right away."""
-    print("Idle. Pick Training / 1v1 Match / Fight Bot / Screen Control at the top of the dashboard "
+    print("Idle. Pick Training / 1v1 Match / Screen Control at the top of the dashboard "
           "(http://localhost:3001), use a !bot command in-game, or type 'quit'...")
     while True:
         cmds, events = terminal.poll(bridge)
