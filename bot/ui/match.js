@@ -1,5 +1,6 @@
 // 1v1 Match form helpers (pure, no DOM): served at /match.js and imported by app.js and scripts/tests/match-human.test.js.
 //   splitHostPort  "192.168.1.20:25565" pasted into Server Host / IP -> {host: "192.168.1.20", port: 25565}
+//   serverAddress  Server Host / IP + Port -> "host:port" for the Copy button (127.0.0.1 / 25565 when empty)
 //   resolveSides   Me (Human Player) on one side keeps the other side an AI brain (never two humans, never a baseline vs you)
 //   humanPlan      what Start Match does when one side is you: the AI team that joins, Auto-Hunt, Bot Takeover, the join line
 
@@ -26,6 +27,12 @@ export function splitHostPort(text) {
     if (port !== null) return { host: s.slice(0, i), port };
   }
   return { host: s, port: null };
+}
+
+/** The host:port the external server Copy button puts on the clipboard: trimmed host (127.0.0.1 when empty), port 1-65535 (25565 otherwise). */
+export function serverAddress(host, port) {
+  const h = String(host === undefined || host === null ? '' : host).trim() || '127.0.0.1';
+  return `${h}:${okPort(String(port === undefined || port === null ? '' : port).trim()) || 25565}`;
 }
 
 function okPort(p) {

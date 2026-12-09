@@ -259,3 +259,20 @@ test('page: Training | 1v1 Match | Screen Control only, no Fight Bot dialog; 1v1
   assert.match(STYLE, /\.match-join \{/);
   assert.match(STYLE, /\.drive-seg \{/);
 });
+
+test('serverAddress: trimmed host, 127.0.0.1 when empty, 25565 for an empty / invalid port, a valid port is kept', async () => {
+  const { serverAddress } = await esm('match.js');
+  assert.strictEqual(serverAddress('  play.example.net ', '25570'), 'play.example.net:25570');
+  assert.strictEqual(serverAddress('', '25566'), '127.0.0.1:25566');
+  assert.strictEqual(serverAddress('   ', ''), '127.0.0.1:25565');
+  for (const bad of ['', 'abc', '0', '65536', '-5', '1.5', undefined, null]) assert.strictEqual(serverAddress('h', bad), 'h:25565');
+  assert.strictEqual(serverAddress('h', 65535), 'h:65535');
+});
+
+test('page: one match-copy-server button next to the external server inputs, wired in app.js', () => {
+  const html = typeof PAGE === 'function' ? PAGE() : String(PAGE.html || PAGE.page || PAGE);
+  assert.strictEqual((html.match(/id="match-copy-server"/g) || []).length, 1);
+  const row = (html.match(/id="match-server"[\s\S]*?<\/div>/) || [''])[0];
+  assert.ok(/id="match-host"/.test(row) && /id="match-port"/.test(row) && /id="match-copy-server"/.test(row), 'the Copy button sits inside #match-server');
+  assert.ok(/\$\('match-copy-server'\)\.addEventListener\('click'/.test(APP) && /serverAddress\(/.test(APP));
+});

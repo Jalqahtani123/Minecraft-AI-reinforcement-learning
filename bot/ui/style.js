@@ -665,6 +665,8 @@ body.spectator #match-panel > .view-only { display: block; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
 .pair[hidden] { display: none; }
 .pair label.field { margin: 0; }
+#match-server { grid-template-columns: minmax(0, 1fr) 84px auto; align-items: end; }
+#match-server button.mini { margin: 0 0 1px; padding: 6px 10px; font-size: 11px; }
 .pair input { width: 100%; }
 .match-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .match-actions .giant { flex: 1 1 260px; }

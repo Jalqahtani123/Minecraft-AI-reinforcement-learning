@@ -5,7 +5,7 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { translateError, describeNotice, connScope } from '/errors.js';
 import { EYE_HEIGHT, POV_FOV, RETICLE_COLORS, povMode, pickEye, resolveEye, vignetteStep, tookDamage, viewmodelPose, coneRadiusPx, reachFraction, featureStrip, eyeLabel, pillText, xrayView, frameSee } from '/pov.js';
 import { LiveBuffer, speedOf, nextSpeed, dvrStatus, advancePlayhead, bookmarkJump, replayFrames, KINDS as DVR_KINDS } from '/dvr.js';
-import { HUMAN, HUMAN_LABEL, LOCAL_ADDRESS, splitHostPort, resolveSides, humanSide, humanPlan } from '/match.js';
+import { HUMAN, HUMAN_LABEL, LOCAL_ADDRESS, splitHostPort, serverAddress, resolveSides, humanSide, humanPlan } from '/match.js';
 
 const TEAM = {
   TeamA: { body: 0xff4757, accent: 0xff8fa3 },
@@ -2596,6 +2596,10 @@ async function copyAddress(text, btn) {
 $('match-copy').addEventListener('click', (e) => {
   e.preventDefault();
   copyAddress(LOCAL_ADDRESS, $('match-copy'));
+});
+$('match-copy-server').addEventListener('click', (e) => {
+  e.preventDefault();
+  copyAddress(serverAddress($('match-host').value, $('match-port').value), $('match-copy-server'));
 });
 /** The join line of a match against you ("Join 127.0.0.1:25565 in Minecraft to fight <AI Brain>"), with its own Copy. */
 let humanMatch = null;

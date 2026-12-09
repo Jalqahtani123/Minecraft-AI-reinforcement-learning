@@ -401,6 +401,7 @@ module.exports = String.raw`<!doctype html>
             <div id="match-server" class="pair" hidden>
               <label class="field">Server Host / IP <input name="host" id="match-host" spellcheck="false" placeholder="play.example.net or 192.168.1.20:25565" aria-label="Server host or IP" title="Paste host:port (192.168.1.20:25565): the port moves to Port by itself"></label>
               <label class="field">Port <input name="port" id="match-port" type="number" min="1" max="65535" value="25565" aria-label="Server port"></label>
+              <button type="button" class="mini" id="match-copy-server" title="Copy host:port (127.0.0.1 and 25565 when empty)">Copy</button>
             </div>
             <fieldset class="choice chips">
               <legend>Team Size</legend>
