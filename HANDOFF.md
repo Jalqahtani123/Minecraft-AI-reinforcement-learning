@@ -1,0 +1,45 @@
+# Handoff
+
+Resume point for a fresh session. Rules live in `CLAUDE.md`; read it first.
+
+## 1. Latest pushed commit
+`b0edcfd` "Unify 1v1 Match with server-bot control; remove Fight Bot"
+(on `claude/relaxed-mccarthy-1rny88` and `main`; this HANDOFF commit sits on top of it).
+
+## 2. Completed
+- 1v1 Match: `Me (Human Player)` in the Red and Blue Team Brain selects; the other
+  side auto-switches to an AI brain; only the AI side joins the chosen server with
+  the KIT and TEAM SIZE, Auto-Hunt on, plus the `Join <host:port> ...` line.
+- Pasted `host:port` auto-splits into Server Host / IP + Port; Copy button next to
+  `127.0.0.1:25565`.
+- Server-bot controls inside 1v1 Match (`#match-bot`): AI Brain [F7] / Drive It
+  Yourself, Auto-Hunt, Auto-Re-Match, Bot Username, Offline / Microsoft login,
+  Learn From My Duels, Bot Spectator View.
+- Fight Bot header button and modal removed; backend routes still work.
+- 2v2 Auto-Hunt (`PlaySession.huntAll`), `play_brain` in `rl/play.py`.
+- Checks at commit time: `npm test` exit 0, `npm run test:showcase` 141/141,
+  `npm run doctor` OK, `test_contract.py` 7 OK, `py_compile rl/*.py` OK, 0 `.zip`
+  in `models/`.
+
+## 3. Files touched (b0edcfd, 34 files)
+- Docs: `CLAUDE.md`, `README.md`
+- Launchers: `START.bat`, `start.sh`, `scripts/launcher.js`
+- Node: `bot/manager.js`, `bot/play.js`, `bot/takeover.js`, `bot/viewer.js`
+- UI: `bot/ui/app.js`, `errors.js`, `page.js`, `style.js`, `match.js` (new)
+- Python: `rl/demos.py`, `hub.py`, `play.py`, `runner.py`, `screen_control.py`
+- Tests: `scripts/e2e_showcase_test.js` (new Test L), `scripts/tests/match-human.test.js`
+  (new), and selector updates in `best-optimization`, `brain-xray`, `dashboard`,
+  `doctor`, `drawer-tabs`, `human-demos`, `launcher-noprompt`, `launchers`, `match`,
+  `replay-vault`, `repo`, `server-bot`, `takeover` tests.
+- This commit: `HANDOFF.md` (new), `scripts/tests/repo.test.js` (root allowlist),
+  `CLAUDE.md` (root-file note).
+
+## 4. Single next step
+No open work. To verify the tree before anything new, run `npm test` and confirm
+exit 0; then start the next feature on `claude/relaxed-mccarthy-1rny88`.
+
+## Notes
+- Commit on `claude/relaxed-mccarthy-1rny88`, fast-forward `main`, push both, no
+  force-push, no PR unless asked.
+- Never touch `models/` (no `.zip`), `config/settings.json` or `config/rewards.json`.
+- Commit trailer: `Claude-Session:` line only; no model name in repo artifacts.
