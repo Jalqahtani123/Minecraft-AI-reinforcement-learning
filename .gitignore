@@ -45,3 +45,4 @@ local_server/*
 # Claude Code: only the tracked subagent definitions; local settings stay private
 .claude/*
 !.claude/agents/
+!.claude/settings.json
