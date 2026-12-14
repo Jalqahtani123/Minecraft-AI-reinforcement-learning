@@ -554,10 +554,33 @@ class Viewer {
       /* never breaks the HUD */
     }
     try {
+      this.persistDrillStep(partial);
+    } catch (_) {
+      /* the ladder bookkeeping never breaks the HUD */
+    }
+    try {
       this.tapeInfo(partial);
     } catch (_) {
       /* the scorecard never breaks the HUD */
     }
+  }
+
+  /**
+   * Drill Ladder: the trainer reports the drill it moved to in the HUD; the dashboard server (the settings writer) saves it as
+   * `drills.active`. A user pick is never overwritten: it is saved before the trainer reports it, so live and saved already agree.
+   */
+  persistDrillStep(partial) {
+    const live = partial && partial.drills;
+    if (!live || typeof live !== 'object' || typeof live.active !== 'string') return;
+    const prev = this._drillLive;
+    this._drillLive = live.active;
+    if (prev === undefined || prev === live.active || live.ladder !== true) return;
+    const saved = cleanDrills((readSettings(this.settingsFile) || {}).drills);
+    if (saved.active === live.active || !saved.ladder.enabled) return;
+    updateSettings(this.settingsFile, (st) => {
+      st.drills = { ...cleanDrills(st.drills), active: live.active };
+    });
+    this.cfg.drills = { ...cleanDrills(this.cfg.drills), active: live.active };
   }
 
   /**

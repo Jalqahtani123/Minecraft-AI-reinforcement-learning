@@ -90,7 +90,7 @@ def feed(stats, ticks, on_target, swings=0, hits=0, early=0):
     for _ in range(on_target):
         stats.record_tick([0.0], [ev], [False])
     for _ in range(ticks - on_target):
-        stats.record_tick([0.0], [{}], [False])
+        stats.record_tick([0.0], [{"ray_on_hitbox": False}], [False])
     for i in range(swings):
         stats.record_tick([0.0], [{"swing": True, "hit": i < hits, "early_swing": i < early}], [False])
 
@@ -197,6 +197,48 @@ class SessionWiring(unittest.TestCase):
         s.apply_drills({"active": "", "locks": {"look": True}})
         self.assertEqual(s.applied, [])
         self.assertEqual(sorted(s.venv.drill_plan), [5, 6])
+
+    def test_a_drill_kit_never_outlives_a_restart(self):
+        s = self._session()
+        s.n, s.team, s.paused, s.blend = 1, 1, False, None
+        s.apply_drills({"active": "mace_swap"})
+        self.assertEqual(s.kit, "mace")
+        s.paused, s.fixed, s.variant = False, False, "stand"
+        carried = s.carry()
+        self.assertEqual(carried["kit"], "sword")
+        s2 = self._session()
+        s2.kit = carried["kit"]
+        s2.apply_drills({"active": "mace_swap"})
+        s2.apply_drills({"active": ""})
+        self.assertEqual(s2.kit, "sword")
+
+    def test_drill_rounds_are_unrated_and_skip_pinned_pro_sparring(self):
+        from rl.env import ArenaVecEnv
+
+        class Bridge:
+            def request(self, *a, **k):
+                return {}
+
+        s = self._session()
+        env = ArenaVecEnv(Bridge(), load_settings(), 2, 1, TrainingStats(2))
+        s.venv = env
+        s.n, s.model, s.node_mode, s.fixed, s.league, s.blend = 2, None, "scripted", False, None, {"from": "standing_dummy", "at": 0}
+        s.spar_counts = {}
+        s.apply_drills({"active": "wtap_reset"})
+        s.apply_sparring()  # (the real apply_stage calls it; the test stubs apply_stage)
+        self.assertTrue(env.drill_unrated)
+        self.assertEqual(env._round_ratings([{"done": True}, {"done": True}]), [None, None])
+        self.assertIsNone(s.blend)
+        self.assertEqual(list(env.spar), [None, None])
+        s.apply_drills({"active": ""})
+        self.assertFalse(env.drill_unrated)
+
+    def test_advance_drill_switches_to_the_next_drill(self):
+        s = self._session()
+        s.apply_drills({"active": "aim_stare", "ladder": {"enabled": True}})
+        s.advance_drill("aim_click")
+        self.assertEqual(s.drills.active, "aim_click")
+        self.assertEqual(s.drills.plan()[4], 1)
 
     def test_handle_event_routes_drills(self):
         s = self._session()

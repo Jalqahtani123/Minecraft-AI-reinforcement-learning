@@ -1442,6 +1442,7 @@ function updateKeys(fr) {
 function updateHud(fr) {
   const i = fr.info || {};
   syncStage(isTraining(fr.mode) ? i.curriculum : null);
+  if (isTraining(fr.mode) && i.drills && typeof i.drills.active === 'string') showDrills({ active: i.drills.active, ladder: { enabled: !!i.drills.ladder }, locks: i.drills.locks || {} }, i.drills);
   if (fr.mode === 'screen') {
     if (i.screen) $('screen-state').textContent = `${i.screen}${i.screen_warning ? ` | WARNING: ${i.screen_warning}` : ''}`;
     if (i.screen_binds) showScreenBinds(i.screen_binds);
@@ -1667,7 +1668,7 @@ function showDrills(saved, live) {
   if (document.activeElement !== $('drill-select')) $('drill-select').value = saved.active || '';
   $('drill-ladder').classList.toggle('on', !!saved.ladder.enabled);
   $('drill-ladder').setAttribute('aria-pressed', saved.ladder.enabled ? 'true' : 'false');
-  for (const k of DRILL_LOCKS) $(`drill-lock-${k}`).checked = !!saved.locks[k];
+  for (const k of DRILL_LOCKS) $(`drill-lock-${k}`).checked = !!(saved.locks && saved.locks[k]);
   if (live && live.active) $('drill-note').textContent = `${live.title}: ${live.metric} ${live.value === null ? '-' : Number(live.value).toFixed(1)} (goal ${live.target}) after ${live.steps.toLocaleString()} steps`;
 }
 async function sendDrills(body) {

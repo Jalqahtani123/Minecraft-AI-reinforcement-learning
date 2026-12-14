@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { findPython } = require('../../bot/python');
 const { DRILLS, DRILL_IDS, LOCK_ORDER, LOCK_GROUPS, parseDrillRequest, cleanDrills, applyPatch } = require('../../bot/drills');
 const { CANONICAL_SETTINGS } = require('../../bot/defaults');
 const { Viewer } = require('../../bot/viewer');
@@ -31,7 +32,7 @@ test('the lock heads cover the nine frozen action heads once and never touch an 
 });
 
 test('rl/drills.py lists exactly the same registry', () => {
-  const r = spawnSync('python3', ['-c', 'import json; from rl import drills; print(json.dumps({"d": drills.DRILLS, "g": drills.LOCK_GROUPS, "o": list(drills.LOCK_ORDER)}))'],
+  const r = spawnSync(findPython(), ['-c', 'import json; from rl import drills; print(json.dumps({"d": drills.DRILLS, "g": drills.LOCK_GROUPS, "o": list(drills.LOCK_ORDER)}))'],
     { cwd: ROOT, encoding: 'utf8' });
   assert.strictEqual(r.status, 0, r.stderr);
   const py = JSON.parse(r.stdout);
@@ -104,4 +105,27 @@ test('POST /api/drills saves the section, pushes {type: drills} while training a
   manager.hasTrainer = () => false;
   r = await viewer._post('/api/drills', { locks: { attack: true } }, {});
   assert.match(r.message, /used when training starts/);
+});
+
+test('the ladder step reported in the HUD is saved once; a user pick is never overwritten', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcrl-ladder-'));
+  const settingsFile = path.join(dir, 'settings.json');
+  fs.copyFileSync(path.join(ROOT, 'config', 'settings.default.json'), settingsFile);
+  const rewardsFile = path.join(dir, 'rewards.json');
+  fs.copyFileSync(path.join(ROOT, 'config', 'rewards.default.json'), rewardsFile);
+  const cfg = { ...JSON.parse(fs.readFileSync(settingsFile)), viewer: { enabled: false, port: 0, ws_port: 0 } };
+  const viewer = new Viewer(cfg, { arenas: [], push: () => true, hasTrainer: () => true, mode: 'selfplay' }, { settingsFile, rewardsFile, share: { pinHint: null }, access: { pin: '0000' } });
+  const saved = () => JSON.parse(fs.readFileSync(settingsFile)).drills;
+  const hud = (active, ladder = true) => viewer.setInfo({ type: 'hud', drills: { active, ladder, locks: {} } });
+  hud(''); // first report: nothing to persist
+  assert.strictEqual(saved().active, '');
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile)), drills: { ...saved(), active: 'aim_stare', ladder: { enabled: true } } }));
+  hud('aim_stare');
+  hud('aim_click'); // the trainer moved on
+  assert.strictEqual(saved().active, 'aim_click');
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile)), drills: { ...saved(), active: 'wtap_reset' } })); // the user picks another drill
+  hud('aim_click'); // the trainer has not applied it yet
+  assert.strictEqual(saved().active, 'wtap_reset');
+  hud('wtap_reset');
+  assert.strictEqual(saved().active, 'wtap_reset');
 });

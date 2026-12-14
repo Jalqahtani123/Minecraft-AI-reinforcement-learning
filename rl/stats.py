@@ -78,7 +78,7 @@ class TrainingStats:
             swings += 1 if ev.get("swing") else 0
             hits += 1 if ev.get("hit") else 0
             early += 1 if ev.get("early_swing") else 0
-            ticks += 1
+            ticks += 1 if "ray_on_hitbox" in ev else 0  # only live observed ticks count (no ray field = no round in play)
             on_target += 1 if ev.get("ray_on_hitbox") else 0
             if i < len(self._chain):
                 self._track_chain(i, ev, done)

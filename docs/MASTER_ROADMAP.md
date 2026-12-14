@@ -13,11 +13,11 @@ repo root stays clean; the 37 reward key names are preserved; no overlays over t
 - [x] 1. Aim-Only Stare Drill (movement / swaps locked off; pure smooth enemy tracking)
 - [x] 2. Aim + Auto-Click Drill (AI aims while the optimal-cooldown auto-clicker fires)
 - [x] 3. Range & Spacing Drill (2.85-block reach control)
-- [x] 4. Cooldown-Only Swing Gate Drill (>= 90% charge discipline)
+- [x] 4. Cooldown-Only Swing Gate Drill (>= 90% charge discipline; limit: the Smart Swing Gate already enforces it, so with the gate on this verifies rather than teaches)
 - [x] 5. W-Tap & Sprint-Reset Drill
 - [x] 6. Strafe & Hit-Select Drill
 - [x] 7. Shield-Break Swap Drill (Axe stun -> Sword follow-up)
-- [x] 8. Spear-to-Mace Momentum Swap Drill
+- [x] 8. Spear-to-Mace Momentum Swap Drill (limit: the item head has no spear, so Wind Charge -> Mace in the Mace & Wind kit)
 - [x] 9. Auto-Advancing Drill Ladder (auto-promotes when the mastery threshold is met)
 - [x] 10. Custom Action-Head Lock Matrix (toggle Move, Look, Sprint, Jump, Attack, Shield, Hotbar individually)
 

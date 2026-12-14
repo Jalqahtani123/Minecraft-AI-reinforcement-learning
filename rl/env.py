@@ -58,6 +58,7 @@ class ArenaVecEnv(VecEnv):
         self.blue_delay = ObsDelay(n, self.obs_dim, delay)
         self.blue_stack = FrameStacker(n, self.obs_dim, int(ec["frame_stack"]))
         self.rewards = RewardCalculator()
+        self.drill_unrated = False  # a drill is running: every finished round is unrated (no Elo / win-window update)
         self.drill_plan: dict = {}  # {head index: forced value} from rl/drills.py (empty = no lock)
         self.stats = stats
         self.opponents = None  # OpponentPool when Team B is driven by the policy
@@ -134,6 +135,8 @@ class ArenaVecEnv(VecEnv):
     def _round_ratings(self, res) -> list | None:
         """Per finished arena: the opponent's rating, or None for an unrated round (pinned pro sparring, a blended previous
         stage, a Pro League archetype). The pinned pro arenas move on to the next core archetype."""
+        if self.drill_unrated:
+            return [None] * len(res)
         league = self._league_round_end(res)
         if league is not None:
             return league

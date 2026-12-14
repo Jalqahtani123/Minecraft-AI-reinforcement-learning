@@ -2,8 +2,9 @@
 
 Everything here sits OUTSIDE the frozen network contract (obs 43 x 4 = 172, heads [3,3,2,2,2,9,7,2,10], pi / vf [256,256]):
 the policy still samples all nine heads; a lock only rewrites the sampled head values before they reach the arenas
-(`ArenaVecEnv.step_async`, next to the skills item mask). Locked heads therefore carry no learning signal; drills are short,
-focused phases, and the ladder moves on as soon as the mastery metric is met. No reward keys or reward math are added: the
+(`ArenaVecEnv.step_async`, next to the skills item mask). focused phases, and the ladder moves on as soon as the mastery metric is met. Caveat (same as the skills item mask): the PPO
+rollout still stores the SAMPLED actions, so a locked head gets advantage credit for a value that was never executed; the
+entropy bonus slowly flattens locked heads during long drills. Drills are therefore short and the lock is not a permanent mask. No reward keys or reward math are added: the
 drills reuse the shipped rewards, the Smart Swing Gate and the rolling stats.
 
 The registry is mirrored by `bot/drills.js` (a test keeps both equal). Pure Python, no torch at import time.

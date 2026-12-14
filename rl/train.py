@@ -24,7 +24,7 @@ from stable_baselines3.common.vec_env import VecFrameStack
 
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
-from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings, write_json_atomic
+from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
 from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, resolve_stage, team_size_for, warmup_done
 from rl.dashboard import Dashboard
 from rl.drills import DrillRun
@@ -41,6 +41,9 @@ from rl.stats import TrainingStats
 from rl.terminal import HELP, Terminal
 
 MANNEQUIN_STAGE = {"stand": "standing_dummy", "strafe": "strafing_dummy", "jump": "jump_dummy"}
+
+
+GATE_DRILLS = ("aim_click", "range_spacing")  # drills that force the attack head and rely on the Smart Swing Gate to time the click
 
 
 class Session:
@@ -106,6 +109,11 @@ class Session:
     def apply_sparring(self, announce: bool = False) -> None:
         """Pinned pro sparring (>= 25 % of the arenas, every stage but the LEARN 1/6 warm-up spar phase, a fixed mannequin run
         and the Pro League, whose PFSP already mixes the pros in) and the fading 20 % blend of the previous stage's opponent."""
+        if self.drills.running:  # a drill's opponent is exactly the one it names: no pinned pros, no blended previous stage
+            self.blend = None
+            self.venv.set_sparring([None] * self.n)
+            self.spar_counts = {"pinned": 0, "blended": 0, "arenas": self.n}
+            return
         c = cfg_of(self.settings)
         steps = int(self.model.num_timesteps) if self.model is not None else 0
         blend = self.blend if isinstance(self.blend, dict) else None
@@ -288,7 +296,8 @@ class Session:
 
     def carry(self) -> dict:
         """State to resume with after a restart (team size / arena count change)."""
-        base = {"arenas": self.n, "team_size": self.team, "kit": self.kit, "resume": True, "paused": self.paused,
+        kit = self.kit_before_drill if self.kit_before_drill is not None else self.kit  # a drill's own kit never outlives a restart
+        base = {"arenas": self.n, "team_size": self.team, "kit": kit, "resume": True, "paused": self.paused,
                 "warmed": self.warmed, "blend": self.blend}  # continue this model
         if self.fixed:
             return {**base, "mode": "mannequin", "variant": self.variant}
@@ -380,6 +389,7 @@ class Session:
         steps = int(self.model.num_timesteps) if self.model is not None else 0
         self.drills = run
         self.venv.drill_plan = run.plan()
+        self.venv.drill_unrated = run.running  # drill rounds never move Elo / best_peak / the stability rollback
         if run.active == prev:  # only the lock matrix / ladder switch changed: the drill keeps running
             run.start_steps = old.start_steps
             if self.model is not None:
@@ -396,6 +406,9 @@ class Session:
             elif self.kit_before_drill is not None:
                 self.kit = self.kit_before_drill
             node, variant = STAGE_NODE[drill["opponent"]]
+            if drill["id"] in GATE_DRILLS and not (self.settings.get("combat") or {}).get("smart_swing_gate", True):
+                self.bridge.notify({"type": "notice", "level": "info",
+                                    "text": f"Drill {drill['title']} needs combat.smart_swing_gate on: the gate times the swings (Tuning)."})
             print(f"\n[drill] {drill['title']}: opponent {drill['opponent']}, mastery {drill['metric']} {drill['op']} {drill['value']:g}")
             self.apply_stage(node, variant, drill["opponent"])
         else:
@@ -420,19 +433,12 @@ class Session:
         self.apply_drills(fresh.get("drills"))
 
     def advance_drill(self, next_id: str) -> None:
-        """Drill Ladder: the mastery metric is met - persist the next drill ("" = ladder finished) and switch to it."""
+        """Drill Ladder: the mastery metric is met - switch to the next drill ("" = ladder finished). Only the live HUD reports it:
+        the dashboard server persists `drills.active` (runtime settings writers go through Node's updateSettings)."""
         old = self.drills.active
         cfg = self.settings.get("drills") if isinstance(self.settings.get("drills"), dict) else {}
         cfg = {**cfg, "active": next_id}
         self.settings["drills"] = cfg
-        try:  # only drills.active is touched: read-modify-write of the user's settings, atomically
-            path = CONFIG_DIR / "settings.json"
-            saved = read_json(path, None)
-            if isinstance(saved, dict):
-                saved.setdefault("drills", {})["active"] = next_id
-                write_json_atomic(path, saved)
-        except Exception as exc:  # noqa: BLE001 - never stop training over a settings write
-            print(f"\n[drill] could not save the ladder step: {exc}")
         print(f"\n[drill] mastered {old} -> {next_id or 'ladder finished'}")
         self.apply_drills(cfg)
 
