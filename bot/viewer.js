@@ -45,6 +45,7 @@ const { runPython } = require('./python');
 const { arenaGeometry, LAYOUTS, LAYOUT_IDS, ARENA_WIDTH, ARENA_HEIGHT } = require('./arena_layout');
 const { tournamentOptions, validateParticipants, TOURNAMENT_MAX } = require('./tournament');
 const { parseCurriculumRequest, stageList, STAGE_IDS } = require('./curriculum');
+const { LOCK_ORDER, LOCK_LABELS, parseDrillRequest, cleanDrills, applyPatch, drillList } = require('./drills');
 const { Share } = require('./share');
 const { Models, tuningSnapshot, tuningDiff } = require('./models');
 const { SkillStore } = require('./skills');
@@ -328,6 +329,13 @@ class Viewer {
     const saved = (readSettings(this.settingsFile) || {}).curriculum || {};
     const auto = live ? !!live.auto : saved.enabled !== false;
     return { stages: stageList(), stage: live ? live.index : this.pendingStage, live: !!live, auto, pending: this.pendingStage };
+  }
+
+  /** Micro-skill drills + the action-head lock matrix: the catalogue, the saved section and the live trainer state (HUD `drills`). */
+  drillsState() {
+    const saved = cleanDrills((readSettings(this.settingsFile) || {}).drills);
+    const live = this.info && this.info.drills && typeof this.info.drills === 'object' ? this.info.drills : null;
+    return { drills: drillList(), lock_order: LOCK_ORDER, lock_labels: LOCK_LABELS, saved, live };
   }
 
   /** Learn From My Duels: the toggle, the duel being recorded and the files in replays/human_demos/. */
@@ -1014,6 +1022,7 @@ class Viewer {
       }
       if (p === '/api/coach') return send(res, 200, this.coachState());
       if (p === '/api/curriculum') return send(res, 200, this.curriculumState());
+      if (p === '/api/drills') return send(res, 200, this.drillsState());
       const rec = () => m0().replays || NO_REPLAYS; // a bare manager (tests, older builds) has no recorder
       if (p === '/api/replays') return send(res, 200, { replays: rec().list(), recording: rec().recording(), keep: rec().cfg.keep });
       if (p === '/api/demos') return send(res, 200, this.demosState());
@@ -1206,6 +1215,21 @@ class Viewer {
         }
         if (stage) this.pendingStage = stage;
         return { ...this.curriculumState(), message: stage ? `${label} picked: used when training starts${autoText}` : `Curriculum${autoText} (saved to config/settings.json)` };
+      }
+      case '/api/drills': {
+        // Micro-skill drills (Phase 1) + custom action-head lock matrix. Saved in config/settings.json `drills`; a running trainer
+        // applies it at once ({type: 'drills'} -> Session.reload_drills), else it is used at the next Start Training.
+        const patch = parseDrillRequest(body);
+        let saved = null;
+        updateSettings(this.settingsFile, (st) => {
+          saved = applyPatch(st.drills, patch);
+          st.drills = saved;
+        });
+        this.cfg.drills = saved;
+        const training = typeof m.hasTrainer === 'function' && m.hasTrainer() && !['idle', 'play', 'match', 'screen', 'gauntlet', 'tournament'].includes(m.mode);
+        const live = training && m.push({ type: 'drills', source: 'dashboard' });
+        const what = saved.active ? `Drill ${saved.active}${saved.ladder.enabled ? ' (ladder on)' : ''}` : 'No drill';
+        return { ...this.drillsState(), message: `${what} saved${live ? ': applied to the running trainer' : ': used when training starts'}` };
       }
       case '/api/speed': {
         const r = m.setSpeed(body.preset);

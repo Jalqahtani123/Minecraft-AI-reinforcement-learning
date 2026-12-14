@@ -516,6 +516,21 @@ module.exports = String.raw`<!doctype html>
             <button type="button" id="stage-auto-hub" class="step auto stage-auto on" aria-pressed="true" title="Automatic stage promotion on / off">Auto</button>
             <span class="meta" id="stage-hub-note">Jump to any stage at once; Auto keeps promoting from there.</span>
           </div>
+          <div class="hub-stage hub-drills" id="hub-drills" data-control>
+            <b>Micro-skill drill</b>
+            <select id="drill-select" aria-label="Micro-skill drill" title="Locks the action heads a drill does not train and pins a simple opponent. Off = normal curriculum."><option value="">Off (normal training)</option></select>
+            <button type="button" id="drill-ladder" class="step auto stage-auto" aria-pressed="false" title="Drill Ladder: moves to the next drill automatically once the mastery goal is met">Ladder</button>
+            <span class="meta" id="drill-note">Pick a drill to isolate one skill; Ladder advances when its goal is met.</span>
+            <div class="drill-locks" id="drill-locks" role="group" aria-label="Action-head lock matrix">
+              <label title="Lock Move: no forward / back / strafe"><input type="checkbox" id="drill-lock-move"> Move</label>
+              <label title="Lock Jump"><input type="checkbox" id="drill-lock-jump"> Jump</label>
+              <label title="Lock Sprint"><input type="checkbox" id="drill-lock-sprint"> Sprint</label>
+              <label title="Lock Attack: no swings"><input type="checkbox" id="drill-lock-attack"> Attack</label>
+              <label title="Lock Look: yaw and pitch stay centred"><input type="checkbox" id="drill-lock-look"> Look</label>
+              <label title="Lock Shield"><input type="checkbox" id="drill-lock-shield"> Shield</label>
+              <label title="Lock Hotbar: no item swaps"><input type="checkbox" id="drill-lock-hotbar"> Hotbar</label>
+            </div>
+          </div>
           <div class="buttons brain-tools"><button type="button" id="btn-compare" title="Side by side: Elo, steps, Hit %, Win %, Early-Swing %, Avg Combo and the latest Pro Gauntlet tier of two brains, with a radar chart">Compare Brains</button></div>
           <ul id="brain-list" class="rows"></ul>
           <ul id="trash-list" class="rows" hidden></ul>

@@ -1659,6 +1659,37 @@ async function sendStage(body, statusId) {
 STAGE_SELECTS.forEach((id, k) => $(id).addEventListener('change', () => sendStage({ stage: Number($(id).value) }, k ? 'brains-status' : 'quick-status')));
 STAGE_AUTOS.forEach((id, k) => $(id).addEventListener('click', () => sendStage({ auto: $(id).getAttribute('aria-pressed') !== 'true' }, k ? 'brains-status' : 'quick-status')));
 fetch('/api/curriculum').then((r) => r.json()).then((c) => showStage(c.stage, c.auto)).catch(() => {});
+// ---- Micro-skill drills + action-head lock matrix (Control Hub > Brains) ----------------------------------------------
+const DRILL_LOCKS = ['move', 'jump', 'sprint', 'attack', 'look', 'shield', 'hotbar'];
+let drillPending = 0; // a change just sent: frames / polls never snap the controls back before the save lands
+function showDrills(saved, live) {
+  if (!saved || Date.now() < drillPending) return;
+  if (document.activeElement !== $('drill-select')) $('drill-select').value = saved.active || '';
+  $('drill-ladder').classList.toggle('on', !!saved.ladder.enabled);
+  $('drill-ladder').setAttribute('aria-pressed', saved.ladder.enabled ? 'true' : 'false');
+  for (const k of DRILL_LOCKS) $(`drill-lock-${k}`).checked = !!saved.locks[k];
+  if (live && live.active) $('drill-note').textContent = `${live.title}: ${live.metric} ${live.value === null ? '-' : Number(live.value).toFixed(1)} (goal ${live.target}) after ${live.steps.toLocaleString()} steps`;
+}
+async function sendDrills(body) {
+  drillPending = Date.now() + 4000;
+  try {
+    const r = await post('/api/drills', body);
+    drillPending = 0;
+    showDrills(r.saved, r.live);
+    status('brains-status', r.message, 'ok');
+  } catch (e) {
+    drillPending = 0;
+    status('brains-status', e.message, 'err');
+  }
+}
+fetch('/api/drills').then((r) => r.json()).then((d) => {
+  const opts = d.drills.map((x) => `<option value="${esc(x.id)}">${esc(x.title)}</option>`).join('');
+  $('drill-select').insertAdjacentHTML('beforeend', opts);
+  showDrills(d.saved, d.live);
+}).catch(() => {});
+$('drill-select').addEventListener('change', () => sendDrills({ drill: $('drill-select').value }));
+$('drill-ladder').addEventListener('click', () => sendDrills({ ladder: $('drill-ladder').getAttribute('aria-pressed') !== 'true' }));
+for (const k of DRILL_LOCKS) $(`drill-lock-${k}`).addEventListener('change', () => sendDrills({ locks: { [k]: $(`drill-lock-${k}`).checked } }));
 
 // ---- 2-column Live Reward & Penalty Feed (bottom HUD) -----------------------------------------------------------------
 const signed = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}`;

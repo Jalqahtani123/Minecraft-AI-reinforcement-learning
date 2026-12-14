@@ -251,6 +251,21 @@ const CANONICAL_SETTINGS = deepFreeze({
     "min_episodes": 100,
     "window": 100
   },
+  "drills": {
+    "active": "",
+    "ladder": {
+      "enabled": false
+    },
+    "locks": {
+      "move": false,
+      "jump": false,
+      "sprint": false,
+      "attack": false,
+      "look": false,
+      "shield": false,
+      "hotbar": false
+    }
+  },
   "elo": {
     "start": 1000,
     "k": 16,

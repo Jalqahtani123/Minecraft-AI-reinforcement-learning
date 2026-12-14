@@ -24,9 +24,10 @@ from stable_baselines3.common.vec_env import VecFrameStack
 
 from rl.bridge import BridgeError
 from rl.brains import clean_name, ensure_brains, read_json
-from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings
+from rl.config import CONFIG_DIR, DEFAULT_REACTION_DELAY_TICKS, ROOT, load_settings, write_json_atomic
 from rl.curriculum import STAGE_NODE, WARMUP_HIT_PCT, WARMUP_STAGE, Curriculum, resolve_stage, team_size_for, warmup_done
 from rl.dashboard import Dashboard
+from rl.drills import DrillRun
 from rl.xray import XrayStreamer
 from rl.device import device_label, get_device, hud_info, memory_info, move_model, select_device
 from rl.env import ArenaVecEnv
@@ -52,6 +53,8 @@ class Session:
         self.ckpts, self.terminal = ckpts, terminal
         self.loaded_name = ckpts.selection()["active"]  # the brain folder this model is saved to
         self.kit = settings["kit"]["preset"]
+        self.drills = DrillRun(None, settings["env"])  # (apply_drills at start loads settings["drills"]) micro-skill drills + action-head locks (rl/drills.py)
+        self.kit_before_drill = None
         self.model = None
         self.pool = None
         self.league = None  # Pro League (PFSP over self-play, checkpoints and the 8 pro archetypes) in LEARN 6/6
@@ -363,9 +366,75 @@ class Session:
             "reward_breakdown": self.venv.rewards.breakdown(),
             "league": {"rows": self.league.table()} if self.league is not None else None,
             "stability": self.stability_info(),
+            "drills": self.drills.hud(self.stats, int(self.model.num_timesteps)),
             **memory_info(self.device),
             **(self.hw.hud() if self.hw is not None and self.hw.device == self.device else hud_info(self.device)),
         })
+
+    def apply_drills(self, cfg) -> None:
+        """Dashboard drill / lock-matrix change (POST /api/drills, `{type: 'drills'}`): a new drill swaps in its scripted opponent and
+        kit (and clears the old drill's rolling samples); locks are applied at once; no drill hands the curriculum stage back."""
+        old = self.drills
+        prev = old.active
+        run = DrillRun(cfg, self.settings["env"])
+        steps = int(self.model.num_timesteps) if self.model is not None else 0
+        self.drills = run
+        self.venv.drill_plan = run.plan()
+        if run.active == prev:  # only the lock matrix / ladder switch changed: the drill keeps running
+            run.start_steps = old.start_steps
+            if self.model is not None:
+                self.notify_hud()
+            return
+        run.begin(steps)
+        self.stats.reset_drill_windows()
+        drill = run.drill
+        if drill:
+            if self.kit_before_drill is None:
+                self.kit_before_drill = self.kit
+            if drill["kit"]:
+                self.kit = drill["kit"]
+            elif self.kit_before_drill is not None:
+                self.kit = self.kit_before_drill
+            node, variant = STAGE_NODE[drill["opponent"]]
+            print(f"\n[drill] {drill['title']}: opponent {drill['opponent']}, mastery {drill['metric']} {drill['op']} {drill['value']:g}")
+            self.apply_stage(node, variant, drill["opponent"])
+        else:
+            if self.kit_before_drill is not None:
+                self.kit, self.kit_before_drill = self.kit_before_drill, None
+            node, variant = self.cur.node_mode()
+            if self.warmed and self.cur.stage == WARMUP_STAGE:
+                node, variant = "selfplay", "stand"
+            print(f"\n[drill] off - back to {self.cur.stage}")
+            self.apply_stage(node, variant, self.cur.stage)
+        if self.model is not None:
+            self.notify_hud()
+
+    def reload_drills(self) -> None:
+        try:
+            fresh = load_settings()
+        except Exception as exc:  # noqa: BLE001 - a half-edited file must not stop training
+            print(f"\n[drill] could not reload config/settings.json: {exc}")
+            return
+        self.settings.clear()
+        self.settings.update(fresh)
+        self.apply_drills(fresh.get("drills"))
+
+    def advance_drill(self, next_id: str) -> None:
+        """Drill Ladder: the mastery metric is met - persist the next drill ("" = ladder finished) and switch to it."""
+        old = self.drills.active
+        cfg = self.settings.get("drills") if isinstance(self.settings.get("drills"), dict) else {}
+        cfg = {**cfg, "active": next_id}
+        self.settings["drills"] = cfg
+        try:  # only drills.active is touched: read-modify-write of the user's settings, atomically
+            path = CONFIG_DIR / "settings.json"
+            saved = read_json(path, None)
+            if isinstance(saved, dict):
+                saved.setdefault("drills", {})["active"] = next_id
+                write_json_atomic(path, saved)
+        except Exception as exc:  # noqa: BLE001 - never stop training over a settings write
+            print(f"\n[drill] could not save the ladder step: {exc}")
+        print(f"\n[drill] mastered {old} -> {next_id or 'ladder finished'}")
+        self.apply_drills(cfg)
 
     def reload_brain(self) -> None:
         """Dashboard / launcher changed the active or sparring brain: save the current one, then switch live."""
@@ -533,6 +602,9 @@ class Session:
             return None
         if kind == "settings":  # dashboard "Save": config/settings.json is re-read at the end of the rollout
             self.pending_settings = True
+            return None
+        if kind == "drills":  # dashboard Drills card (POST /api/drills): applied at once
+            self.reload_drills()
             return None
         if kind == "device":  # applied at the end of the current rollout
             self.pending_device = (ev.get("compute_device", "auto"), ev.get("custom_device", ""))
@@ -707,7 +779,11 @@ class TrainCallback(BaseCallback):
             return self._stop("restart")
         if time.time() - self._last_hud >= 1.0:
             self._last_hud = time.time()
-            if s.cur.should_promote(s.stats.win_rate, s.stats.episodes):
+            if s.drills.running:  # a drill pins its own opponent: no curriculum promotion / warm-up swap meanwhile
+                nxt = s.drills.advance(s.stats, int(self.num_timesteps))
+                if nxt is not None:
+                    s.advance_drill(nxt)
+            elif s.cur.should_promote(s.stats.win_rate, s.stats.episodes):
                 rate = s.stats.win_rate
                 new = s.cur.promote()
                 print(f"\n[curriculum] win rate {rate:.0%} > {s.cur.cfg['promote_win_rate']:.0%} -> promoting to {new}")
@@ -902,6 +978,7 @@ def run_training(bridge, settings, device, request, resume=True, terminal=None) 
     sess.pin_sparring()
     sess.apply_stage(node, variant, stage)  # also brings Node to N arenas of team v team
     sess.warmed = bool(request.get("warmed")) and stage == WARMUP_STAGE
+    sess.apply_drills(settings.get("drills"))  # a saved drill / lock matrix is active from the first step (rl/drills.py)
     sess.paused = bool(request.get("paused"))  # a pause survives an arena / team-size restart
     sess._node({"type": "pause", "value": sess.paused})  # ...and Node always learns the truth (it would otherwise keep the old session's pause)
     print(

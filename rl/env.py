@@ -25,6 +25,7 @@ from stable_baselines3.common.vec_env import VecEnv
 from rl.bridge import BridgeError
 from rl.config import DEFAULT_REACTION_DELAY_TICKS
 from rl.delay import FrameStacker, ObsDelay
+from rl.drills import lock_actions
 from rl.rewards import RewardCalculator
 from rl.stability import is_archetype, next_archetype
 
@@ -57,6 +58,7 @@ class ArenaVecEnv(VecEnv):
         self.blue_delay = ObsDelay(n, self.obs_dim, delay)
         self.blue_stack = FrameStacker(n, self.obs_dim, int(ec["frame_stack"]))
         self.rewards = RewardCalculator()
+        self.drill_plan: dict = {}  # {head index: forced value} from rl/drills.py (empty = no lock)
         self.stats = stats
         self.opponents = None  # OpponentPool when Team B is driven by the policy
         self.league = None  # rl.league.League in the Pro League stages (LEARN 6/6): per-arena PFSP opponents
@@ -219,6 +221,8 @@ class ArenaVecEnv(VecEnv):
     def step_async(self, actions):
         acts = np.asarray(actions, dtype=np.int64).reshape(self.n_arenas, self.team_size, -1)
         self._actions = self.rewards.skills.mask_actions(acts)  # items of switched-off skills become "keep item"
+        if self.drill_plan:  # micro-skill drills / the custom action-head lock matrix (rl/drills.py)
+            self._actions = lock_actions(self._actions, self.drill_plan)
 
     def step_wait(self):
         msg = {"type": "step_all", "red": self._actions.tolist(), "blue": self._blue_actions(), "blue_ctrl": self._blue_ctrl()}

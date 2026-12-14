@@ -19,6 +19,7 @@ class TrainingStats:
         self._returns: deque = deque(maxlen=return_window)
         self._running = [0.0] * n_envs
         self._swing_hit: deque = deque(maxlen=step_window)
+        self._aim: deque = deque(maxlen=step_window)  # (bot ticks, ticks with the crosshair ray on the enemy hitbox) per step (drills)
         self._early: deque = deque(maxlen=step_window)  # early swings (below the 0.90 charge) per tick
         self._chain = [0] * n_envs  # hits in a row per bot, broken by taking damage or a fresh combo
         self._chains: deque = deque(maxlen=return_window * 5)  # finished hit chains (Avg Combo)
@@ -66,7 +67,7 @@ class TrainingStats:
     def _record_tick(self, rewards, events_list, dones, winners=(), ratings=None) -> None:
         rewards, events_list, dones = list(rewards), list(events_list), list(dones)
         self._grow(len(rewards))
-        swings = hits = early = 0
+        swings = hits = early = ticks = on_target = 0
         for i, (r, ev, done) in enumerate(zip(rewards, events_list, dones)):
             ev = ev if isinstance(ev, dict) else {}
             try:
@@ -77,6 +78,8 @@ class TrainingStats:
             swings += 1 if ev.get("swing") else 0
             hits += 1 if ev.get("hit") else 0
             early += 1 if ev.get("early_swing") else 0
+            ticks += 1
+            on_target += 1 if ev.get("ray_on_hitbox") else 0
             if i < len(self._chain):
                 self._track_chain(i, ev, done)
             if done:
@@ -91,6 +94,7 @@ class TrainingStats:
                 self.record_result(w == "red", ratings[i])
         self._swing_hit.append((swings, hits))
         self._early.append(early)
+        self._aim.append((ticks, on_target))
 
     def _track_chain(self, i: int, ev: dict, done: bool) -> None:
         if ev.get("hit"):
@@ -121,6 +125,29 @@ class TrainingStats:
     def hit_pct(self):
         swings = sum(s for s, _ in self._swing_hit)
         return 100.0 * sum(h for _, h in self._swing_hit) / swings if swings else None
+
+    @property
+    def aim_ticks(self):
+        """Bot ticks in the rolling window (the sample size of aim_pct)."""
+        return sum(t for t, _ in self._aim)
+
+    @property
+    def aim_pct(self):
+        """Share of bot ticks with the crosshair ray on the enemy hitbox (the Aim-Only Stare drill's mastery metric)."""
+        ticks = sum(t for t, _ in self._aim)
+        return 100.0 * sum(o for _, o in self._aim) / ticks if ticks else None
+
+    @property
+    def chain_count(self):
+        """Finished hit chains in the rolling window (the sample size of avg_combo)."""
+        return len(self._chains)
+
+    def reset_drill_windows(self) -> None:
+        """A new drill starts: forget the previous drill's rolling swing / aim / combo samples."""
+        self._swing_hit.clear()
+        self._early.clear()
+        self._aim.clear()
+        self._chains.clear()
 
     @property
     def early_pct(self):

@@ -33,7 +33,7 @@ test('the repository root stays clean: only the allowed entries, no .zip anywher
   const allowedFiles = new Set(['START.bat', 'start.sh', 'UPDATE_REPAIR.bat', 'update-repair.sh', 'README.md', 'CLAUDE.md', 'HANDOFF.md', 'LICENSE', '.gitignore', '.gitattributes', 'package.json', 'package-lock.json']);
   // .claude/ holds the tracked subagent definitions in .claude/agents/
   // replays/ is git-ignored runtime data (Replay Studio, replays/human_demos/, the doctor's replays/quarantine/), created on demand
-  const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs', 'replays', '.claude']);
+  const allowedDirs = new Set(['bot', 'rl', 'scripts', 'config', 'models', 'skills', 'local_server', 'node_modules', '.git', '.venv', 'logs', 'replays', '.claude', 'docs']);
   for (const e of fs.readdirSync(ROOT, { withFileTypes: true })) {
     assert.ok(e.isDirectory() ? allowedDirs.has(e.name) : allowedFiles.has(e.name), `unexpected root entry: ${e.name}`);
   }

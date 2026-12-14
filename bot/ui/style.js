@@ -258,6 +258,9 @@ body[data-ui="simple"] .modeswitch [data-ui="simple"], body[data-ui="advanced"] 
 .hub-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line);
   border-radius: 8px; background: var(--panel2); }
 .hub-stage .meta { flex: 1 1 100%; }
+.drill-locks { display: flex; flex-wrap: wrap; gap: 4px 12px; flex: 1 1 100%; font-size: 12px; }
+.drill-locks label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+#drill-select { max-width: 100%; }
 #quick-status { flex-basis: 100%; min-height: 0; margin: 0; }
 #quick-status:empty { display: none; }
 
